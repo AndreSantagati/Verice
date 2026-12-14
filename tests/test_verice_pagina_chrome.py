@@ -135,6 +135,19 @@ def _porta_libera() -> int:
 INFO_FINTE: dict[str, dict] = {}
 
 
+# Modelli installati in più nell'Ollama finto (un test li aggiunge, la fixture li azzera) e download finto
+# di /api/modelli/scarica: senza, il download risponde con un errore e non tocca mai l'Ollama vero.
+MODELLI_IN_PIU: list[str] = []
+SCARICA_FINTA: dict = {}
+
+
+def _scarica_finta(motore, modello, controllo=None):
+    if "fn" not in SCARICA_FINTA:
+        yield {"tipo": "errore", "testo": "test: nessun download finto impostato"}
+        return
+    yield from SCARICA_FINTA["fn"](motore, modello, controllo)
+
+
 @pytest.fixture
 def modello_senza_vista(monkeypatch):
     monkeypatch.setitem(INFO_FINTE, "gemma4:e4b", {"verice.capabilities": ["completion", "tools"]})
@@ -149,8 +162,14 @@ def verice(tmp_path, monkeypatch):
         yield {"tipo": "fine", "motivo": "stop", "avvisi": []}
 
     monkeypatch.setattr(server, "chat_stream", modello)
-    e4b = motori.Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["gemma4:e4b"], {"gemma4:e4b": int(8.9 * GIB)})
-    app = crea_app(tmp_path / "dati", scopri_motori=lambda: [e4b], docker=False, rileva_hardware=lambda: HW_INTEGRATA,
+    MODELLI_IN_PIU.clear()
+    SCARICA_FINTA.clear()
+
+    def scopri():
+        return [motori.Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["gemma4:e4b", *MODELLI_IN_PIU],
+                              {"gemma4:e4b": int(8.9 * GIB)})]
+    app = crea_app(tmp_path / "dati", scopri_motori=scopri, docker=False, rileva_hardware=lambda: HW_INTEGRATA,
+                   scarica=_scarica_finta,
                    info=lambda m, n: dict(INFO_FINTE.get(n, {})), rileva_kv=lambda: {"tipo": "f16"},
                    in_memoria=lambda m: {"gestibile": True, "raggiungibile": True, "modelli": []})
     porta = _porta_libera()
@@ -168,6 +187,8 @@ def verice(tmp_path, monkeypatch):
     if t.is_alive():                    # una connessione appesa (es. un titolo in corso): chiusura forzata
         srv.force_exit = True
         t.join(5)
+    MODELLI_IN_PIU.clear()
+    SCARICA_FINTA.clear()
 
 
 def _leggi_porta_devtools(file_porta: Path, processo, scadenza_s: float = 30) -> str:
@@ -2169,3 +2190,202 @@ def test_beacon_vero_ricaricare_non_spegne_chiudere_la_pagina_si(pagina, tmp_pat
     finally:
         srv.should_exit = True
         t.join(10)
+
+
+# ── Download da Hugging Face: barra stabile, niente trabocchi, «Installato», etichette compatte ──
+
+TAG_HF = "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q4_K_M"
+TAG_OMONIMO = "hf.co/altra-org/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q8_0"
+DIGEST = "3fa9" * 16                                  # 64 caratteri esadecimali, come uno stato vero di Ollama
+EVENTI_DOWNLOAD = 18
+
+
+def _download_finto(motore, modello, controllo=None):
+    """18 eventi ravvicinati con lo stato grezzo «pulling <digest>», poi il modello risulta installato."""
+    time.sleep(0.15)
+    totale = 4_100_000_000
+    for i in range(1, EVENTI_DOWNLOAD + 1):
+        yield {"tipo": "progresso", "stato": f"pulling {DIGEST}", "stato_ollama": f"pulling {DIGEST}",
+               "scaricati": totale * i // EVENTI_DOWNLOAD, "totale": totale,
+               "percentuale": round(100 * i / EVENTI_DOWNLOAD, 1)}
+        time.sleep(0.02)
+    MODELLI_IN_PIU.append(modello)
+    yield {"tipo": "fine", "modello": modello}
+
+
+def _ricerca_hf_con_nemotron(pagina, monkeypatch):
+    from verice import catalogo_remoto as R
+
+    def rete_finta(self, url, params=None):
+        return [{"id": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB", "downloads": 1234,
+                 "siblings": [{"rfilename": "NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-Q4_K_M.gguf"}]}]
+    monkeypatch.setattr(R.Remoto, "scarica_json", rete_finta)
+    pagina.valuta(ASPETTA_JS + """(async () => {
+      $("#nuova").click(); impostaModo("chat"); impostaAvanzata(true);
+      $("#computer").style.display = "block"; await caricaComputer();
+      await aspetta(() => document.querySelector("#consenso-online"));
+      if (!$("#consenso-online").checked) $("#consenso-online").click();
+      await aspetta(() => document.querySelector("#cerca-hf"));
+      $("#cerca-hf-q").value = "nemotron"; $("#cerca-hf").requestSubmit();
+      await aspetta(() => document.querySelector("#cerca-hf-risultati td.dl-catalogo"));
+      return 1; })()""")
+
+
+SCARICA_E_OSSERVA_JS = """(async (tag) => {
+  const sel = `td.dl-catalogo[data-tag="${tag}"]`;
+  await aspetta(() => [...document.querySelectorAll(sel + " button")].some((b) => b.textContent === "Scarica" && !b.disabled));
+  // L'avviso del modello consigliato mostra lo stesso download con il suo pannello.
+  stato.avvio = { caso: "nessun_consigliato", scaricabile: true,
+                  suggerito: { modello: tag, nome: tag, byte: 4.1e9, motivo: "prova" } };
+  const td = document.querySelector(sel);
+  [...td.querySelectorAll("button")].find((b) => b.textContent === "Scarica").click();
+  const barre = [td.querySelector(".barra"), document.querySelector("#avviso-modello .barra")];
+  const primo = document.querySelector("#messaggi").firstElementChild;
+  // Si contano solo i ridisegni della schermata fatti MENTRE il download corre (la fine ne fa, giustamente).
+  let mostre = 0; const mostraVera = mostra;
+  mostra = (...a) => { if (stato.download && stato.download.corre) mostre++; return mostraVera(...a); };
+  const r = { barre: barre.map(Boolean), stesse: true, stessoBenvenuto: true, trabocco: 0, asideSx: 0, larghezze: [],
+              statoVisto: "", perc: "", tabulari: [] };
+  try {
+    while (stato.download && stato.download.corre) {
+      if (td.querySelector(".barra") !== barre[0] || document.querySelector("#avviso-modello .barra") !== barre[1]) r.stesse = false;
+      if (document.querySelector("#messaggi").firstElementChild !== primo) r.stessoBenvenuto = false;
+      r.trabocco = Math.max(r.trabocco, document.documentElement.scrollWidth - innerWidth);
+      r.asideSx = Math.min(r.asideSx, $("#barra-laterale").getBoundingClientRect().left);
+      const w = barre[0] && barre[0].firstElementChild.style.width;
+      if (w && !r.larghezze.includes(w)) r.larghezze.push(w);
+      const s = td.querySelector(".dl-stato"); if (s) r.statoVisto = s.textContent;
+      // Lo stato lungo resta nel suo riquadro, troncato con «…» (riga HF e pannello dell'avviso).
+      r.contenuti = [[s, td], [document.querySelector("#avviso-modello .dl-stato"), document.querySelector("#avviso-modello .download")]]
+        .map(([n, box]) => !!n && n.scrollWidth > n.clientWidth && n.getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5
+             && getComputedStyle(n).textOverflow === "ellipsis");
+      const p = td.querySelector(".dl-perc"); if (p) r.perc = p.textContent;
+      r.tabulari = [...document.querySelectorAll("td.dl-catalogo .dl-perc, #avviso-modello .dl-quanto")]
+        .map((n) => getComputedStyle(n).fontVariantNumeric);
+      await new Promise((ok) => setTimeout(ok, 16));      // rAF in una scheda headless può non scattare
+      r.campioni = (r.campioni || 0) + 1;
+    }
+  } finally { mostra = mostraVera; }
+  r.mostreDurante = mostre;
+  await aspetta(() => document.querySelector(sel + " .installato"));
+  const riga = document.querySelector(sel).closest("tr");
+  r.installato = riga.querySelector(".installato").textContent;
+  r.scaricaAttivi = [...riga.querySelectorAll("button")].filter((b) => /scarica/i.test(b.textContent) && !b.disabled).length;
+  r.copia = !!riga.querySelector("button.copia-tag");
+  r.traboccoFine = document.documentElement.scrollWidth - innerWidth;
+  return JSON.stringify(r); })"""
+
+OPZIONI_HF_JS = """JSON.stringify([...$("#modello").options].filter((o) => o.value && o.value !== "auto")
+  .map((o) => ({ modello: JSON.parse(o.value).modello, testo: o.textContent, titolo: o.title }))
+  .filter((o) => o.modello.startsWith("hf.co/")))"""
+
+
+def test_download_hf_sse_rapido_barra_stabile_senza_trabocchi_poi_installato_ed_etichetta_compatta(pagina, monkeypatch):
+    """Diciotto eventi ravvicinati con «pulling <digest>»: la barra (riga HF e avviso) resta la stessa
+    istanza, la schermata non si ridisegna, niente trabocchi e barra laterale a posto, a 1280/900/520 px
+    nei due temi. A fine download la riga HF dice «Installato» senza rifare la ricerca; la tendina tiene
+    il tag intero nel valore e nel titolo e mostra il nome compatto (con l'organizzazione solo se omonimo)."""
+    SCARICA_FINTA["fn"] = _download_finto
+    errori = _ricarica_con_errori(pagina)
+    _ricerca_hf_con_nemotron(pagina, monkeypatch)
+    for tema in ("chiaro", "scuro"):
+        pagina.valuta(f"impostaTema('{tema}')")
+        for larghezza in (1280, 900, 520):
+            _ridimensiona(pagina, larghezza)
+            esito = json.loads(pagina.valuta(ASPETTA_JS + SCARICA_E_OSSERVA_JS + f"({json.dumps(TAG_HF)})"))
+            caso = (tema, larghezza)
+            assert esito["barre"] == [True, True], caso
+            assert esito["stesse"] is True and esito["stessoBenvenuto"] is True and esito["mostreDurante"] == 0, caso
+            assert esito["campioni"] >= 10, esito                  # osservato davvero durante lo stream
+            assert esito["trabocco"] <= 0 and esito["traboccoFine"] <= 0 and esito["asideSx"] >= 0, (caso, esito)
+            assert len(esito["larghezze"]) >= 2, esito                       # la barra avanza davvero
+            assert esito["statoVisto"] == f"pulling {DIGEST}" and esito["perc"].endswith("%"), esito
+            if larghezza == 520:                       # più stretto: lo stato intero non ci sta, si tronca
+                assert esito["contenuti"] == [True, True], esito
+            assert esito["tabulari"] and set(esito["tabulari"]) == {"tabular-nums"}, esito
+            assert esito["installato"] == "Installato" and esito["scaricaAttivi"] == 0 and esito["copia"] is True, esito
+            # Per il giro successivo: il modello torna «non installato».
+            MODELLI_IN_PIU.remove(TAG_HF)
+            pagina.valuta("caricaStato().then(() => 1)")
+    # Installato già al momento della ricerca, non solo a fine download (confronto senza maiuscole).
+    MODELLI_IN_PIU.append(TAG_HF.lower())
+    esito = json.loads(pagina.valuta(ASPETTA_JS + f"""(async () => {{
+      await caricaStato(); $("#cerca-hf").requestSubmit();
+      await aspetta(() => document.querySelector('td.dl-catalogo[data-tag="{TAG_HF}"] .installato'));
+      const td = document.querySelector('td.dl-catalogo[data-tag="{TAG_HF}"]');
+      return JSON.stringify({{ testo: td.textContent, bottoni: td.querySelectorAll("button").length }}); }})()"""))
+    assert esito == {"testo": "Installato", "bottoni": 0}
+    MODELLI_IN_PIU[:] = [TAG_HF]
+    pagina.valuta("caricaStato().then(() => 1)")
+    assert json.loads(pagina.valuta(OPZIONI_HF_JS)) == [
+        {"modello": TAG_HF, "testo": "NVIDIA-Nemotron-3.5-Bolt-E4B-4GB · Q4_K_M (HF)", "titolo": TAG_HF}]
+    stile = json.loads(pagina.valuta("""JSON.stringify((() => { const s = getComputedStyle($("#modello"));
+      return { ellissi: s.textOverflow, max: s.maxWidth, destra: $("#modello").getBoundingClientRect().right <= innerWidth }; })())"""))
+    assert stile["ellissi"] == "ellipsis" and stile["max"] != "none" and stile["destra"] is True, stile
+    # Due repository omonimi di organizzazioni diverse: l'organizzazione torna nell'etichetta.
+    MODELLI_IN_PIU.append(TAG_OMONIMO)
+    pagina.valuta("caricaStato().then(() => 1)")
+    assert json.loads(pagina.valuta(OPZIONI_HF_JS)) == [
+        {"modello": TAG_HF, "testo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB · Q4_K_M (HF)", "titolo": TAG_HF},
+        {"modello": TAG_OMONIMO, "testo": "altra-org/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB · Q8_0 (HF)", "titolo": TAG_OMONIMO}]
+    # Il modello in memoria: la pill e la tabella della memoria mostrano il nome compatto.
+    pill = pagina.valuta(f"""(() => {{ stato.memoria = {{ gestibile: true, raggiungibile: true, keep_alive_predefinito: "5m",
+      modelli: [{{ nome: {json.dumps(TAG_HF)}, size_gib: 3.2, size_vram_gib: 0, secondi_rimasti: 240,
+                   motore_url: "http://127.0.0.1:11434" }}] }}; disegnaMemoria(); return $("#chip-memoria").textContent; }})()""")
+    assert pill == "In memoria: nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB · Q4_K_M (HF) · Libera"
+    for larghezza in (1280, 900, 520):
+        assert _misura(pagina, larghezza) == {"trabocco": False, "fuori": []}, larghezza
+        assert pagina.valuta("""(() => { const c = $("#chip-memoria").getBoundingClientRect();
+          return c.right <= innerWidth + 0.5 && $("#barra-laterale").getBoundingClientRect().left >= 0; })()"""), larghezza
+    pagina.valuta("impostaAvanzata(false)")
+    assert errori == [], errori
+
+
+# ── nomi dei modelli: funzioni pure, provate da sole in Chrome headless ─────
+
+def _funzioni_nomi_modelli() -> str:
+    testo = SCRIPT.read_text(encoding="utf-8")
+    inizio = testo.index("// ── Nomi dei modelli")
+    return testo[inizio:testo.index("// ── fine nomi dei modelli", inizio)]
+
+
+CASI_NOMI = [
+    ["etichetta", [TAG_HF, [TAG_HF]], "NVIDIA-Nemotron-3.5-Bolt-E4B-4GB · Q4_K_M (HF)"],
+    ["etichetta", [TAG_HF, [TAG_HF, TAG_OMONIMO]], "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB · Q4_K_M (HF)"],
+    # stessa organizzazione (anche con maiuscole diverse), quantizzazioni diverse: niente omonimia
+    ["etichetta", [TAG_HF, [TAG_HF, "hf.co/NVIDIA/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q8_0"]],
+     "NVIDIA-Nemotron-3.5-Bolt-E4B-4GB · Q4_K_M (HF)"],
+    ["etichetta", ["hf.co/a/Repo-GGUF", []], "Repo-GGUF (HF)"],
+    ["etichetta", ["hf.co/a/Repo-GGUF:latest", []], "Repo-GGUF (HF)"],
+    ["etichetta", ["huggingface.co/a/Repo-GGUF:Q8_0", []], "Repo-GGUF · Q8_0 (HF)"],
+    ["etichetta", ["gemma4:e4b", [TAG_HF]], "gemma4:e4b"],
+    ["etichetta", [None, []], ""],
+    ["stesso", [TAG_HF, TAG_HF.lower()], True],
+    ["stesso", ["hf.co/a/Repo", "hf.co/a/repo:latest"], True],
+    ["stesso", ["huggingface.co/a/Repo:Q4_K_M", "hf.co/a/repo:q4_k_m"], True],
+    ["stesso", [TAG_HF, "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q8_0"], False],
+    ["stesso", [TAG_HF, TAG_HF.replace("/nvidia/", "/altra/")], False],
+    ["stesso", ["gemma4:e4b", "gemma4"], False],
+]
+
+
+@pytest.fixture(scope="module")
+def nomi_modelli(tmp_path_factory):
+    cartella = tmp_path_factory.mktemp("nomi")
+    prova = cartella / "prova.html"
+    prova.write_text(
+        "<!DOCTYPE html><html><body><pre id=\"esito\"></pre><script>\n" + _funzioni_nomi_modelli() +
+        f"\nconst casi = {json.dumps(CASI_NOMI)};\n"
+        "const f = { etichetta: (t, el) => etichettaModello(t, el), stesso: (a, b) => stessoModello(a, b) };\n"
+        "document.getElementById('esito').textContent = JSON.stringify(casi.map(([n, a]) => f[n](...a)));\n"
+        "</script></body></html>", encoding="utf-8")
+    p = subprocess.run([CHROME, *OPZIONI, f"--user-data-dir={cartella / 'profilo'}", "--dump-dom", prova.as_uri()],
+                       capture_output=True, text=True, encoding="utf-8", timeout=60)
+    m = re.search(r'<pre id="esito">(.*?)</pre>', p.stdout, re.S)
+    assert m and m[1], p.stderr[-2000:]
+    return json.loads(html.unescape(m[1]))
+
+
+@pytest.mark.parametrize("i", range(len(CASI_NOMI)), ids=[f"{c[0]}-{n}" for n, c in enumerate(CASI_NOMI)])
+def test_nomi_dei_modelli_etichetta_compatta_e_confronto_normalizzato(nomi_modelli, i):
+    assert nomi_modelli[i] == CASI_NOMI[i][2], CASI_NOMI[i]

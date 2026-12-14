@@ -124,6 +124,10 @@ aside { background: var(--side); border-right: 1px solid var(--line); display: f
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100vh; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 9px 16px; border-bottom: 1px solid var(--line); background: var(--bg); }
 select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--pane); max-width: 340px; }
+/* Scelta del modello in barra: mai più larga della barra, i nomi lunghi finiscono con «…» (intero nel titolo). */
+#modello { min-width: 0; max-width: min(340px, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chip-memoria:not([hidden]) { display: inline-block; min-width: 0; max-width: min(360px, 100%); overflow: hidden;
+  text-overflow: ellipsis; vertical-align: middle; }
 .modi { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .modi::-webkit-scrollbar { display: none; }
 .modi button { flex: none; border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; color: var(--muted); font-weight: 550;
@@ -187,7 +191,17 @@ button.chip:hover, button.chip.on { color: var(--text); border-color: var(--line
 #computer .catalogo-azioni .scarica { margin-top: 0; }
 #cerca-hf-q { flex: 1 1 220px; min-width: 0; max-width: 420px; padding: 4px 8px; font-size: 13px; border: 1px solid var(--line);
   border-radius: var(--r-s); background: var(--bg); color: var(--text); }
-#cerca-hf-risultati td:first-child { overflow-wrap: anywhere; }
+#cerca-hf-risultati td:first-child, #cerca-hf-risultati code { overflow-wrap: anywhere; }
+/* Ultima colonna: download in corso (barra, stato, numeri) o «Installato». */
+#cerca-hf-risultati td.dl-catalogo { min-width: 0; }
+.dl-riga { display: flex; flex-direction: column; gap: 3px; min-width: 0; width: 130px; max-width: 100%; }
+.dl-riga .barra { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.dl-riga .barra div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+.dl-riga .dl-stato { font-size: 12px; color: var(--muted); }
+.dl-numeri { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.installato { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 9px; border: 1px solid var(--accent);
+  color: var(--accent-testo); white-space: nowrap; cursor: default; }
+.installato::before { content: "✓ "; }
 #cerca-hf-risultati button, #cerca-hf-risultati td:nth-child(2) { white-space: nowrap; }
 .badge-dove { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 9px; border: 1px solid var(--line); white-space: nowrap; }
 .badge-dove.gpu { border-color: var(--accent); color: var(--accent-testo); }
@@ -344,7 +358,12 @@ button.chip:hover, button.chip.on { color: var(--text); border-color: var(--line
 .bottone.secondario:hover { border-color: var(--line-forte); background: var(--sotto); }
 .download .barra { height: 8px; background: var(--line); border-radius: 4px; margin-top: 10px; overflow: hidden; }
 .download .barra div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
-.download .testo { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.download .testo { font-size: 13px; color: var(--muted); margin-top: 6px; display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; }
+/* Stati lunghi di Ollama («pulling <sha256>») e nomi hf.co/…: una riga, con «…», mai oltre il contenitore. */
+.dl-stato { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Numeri a larghezza fissa: percentuale e MB/GB non fanno tremolare la riga mentre cambiano. */
+.dl-quanto, .dl-perc { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.avviso-modello, .scheda { overflow-wrap: anywhere; min-width: 0; }
 
 /* ── Compositore: una card sola (allegati, testo, azioni) ───────────────────────────────────── */
 footer { padding: 8px 20px 14px; }

@@ -113,6 +113,40 @@ async function api(percorso, opzioni = {}) {
 const urlVestito = (vid, resto = "") => `/api/vestiti/${encodeURIComponent(vid)}${resto}`;
 const urlLavoro = (vid, lid, resto = "") => urlVestito(vid, `/lavori/${encodeURIComponent(lid)}${resto}`);
 
+// ── Nomi dei modelli ──
+// I tag di Hugging Face («hf.co/<org>/<repo>:<quant>») restano interi dove contano (valore della
+// tendina, titoli, richieste al server); a video si mostra «<repo> · <quant> (HF)», con «<org>/» solo se
+// fra i modelli installati due organizzazioni hanno un repository con lo stesso nome. Funzioni pure:
+// i test le provano da sole in Chrome headless.
+const TAG_HF = /^(?:hf\.co|huggingface\.co)\/([^/\s:]+)\/([^/\s:]+)(?::([^/\s:]+))?$/i;
+// Ollama confronta i nomi senza maiuscole e aggiunge «:latest» se manca la variante.
+function tagModelloNormalizzato(tag) {
+  let t = String(tag ?? "").trim().toLowerCase().replace(/^huggingface\.co\//, "hf.co/");
+  if (t && !/:[^/]*$/.test(t)) t += ":latest";
+  return t;
+}
+function stessoModello(a, b) {
+  const x = tagModelloNormalizzato(a);
+  return !!x && x === tagModelloNormalizzato(b);
+}
+function etichettaModello(tag, installati = []) {
+  const s = String(tag ?? ""), m = s.match(TAG_HF);
+  if (!m) return s;
+  const [, org, repo, quant] = m;
+  const omonimo = (installati || []).some((x) => {
+    const n = String(x ?? "").match(TAG_HF);
+    return !!n && n[2].toLowerCase() === repo.toLowerCase() && n[1].toLowerCase() !== org.toLowerCase();
+  });
+  const variante = quant && quant.toLowerCase() !== "latest" ? ` · ${quant}` : "";
+  return `${omonimo ? org + "/" : ""}${repo}${variante} (HF)`;
+}
+// ── fine nomi dei modelli ──
+// I modelli installati, di tutti i motori (etichette) o solo di Ollama (quelli che Verice scarica).
+function modelliInstallati(soloOllama) {
+  return (stato.motori || []).filter((m) => !soloOllama || m.tipo === "ollama").flatMap((m) => m.modelli || []);
+}
+function eInstallato(tag) { return modelliInstallati(true).some((x) => stessoModello(x, tag)); }
+
 async function caricaStato() {
   const s = await api("/api/stato");
   stato.motori = s.motori;
@@ -132,8 +166,10 @@ async function caricaStato() {
     const g = document.createElement("optgroup"); g.label = m.nome;
     for (const mod of m.modelli) {
       const o = document.createElement("option");
+      // Il valore porta il tag intero (lo legge l'invio); a video il nome compatto, intero nel titolo.
       o.value = JSON.stringify({ tipo: m.tipo, url: m.url, modello: mod });
-      o.textContent = mod; if (o.value === salvato) o.selected = true; g.appendChild(o);
+      o.textContent = etichettaModello(mod, modelliInstallati()); o.title = mod;
+      if (o.value === salvato) o.selected = true; g.appendChild(o);
     }
     sel.appendChild(g);
   }
@@ -154,7 +190,7 @@ function preselezionaModello() {
   const o = $("#modello-auto");
   if (!o) return;
   const auto = ((vestito(stato.modo) || CHAT).modello_auto || {}).nome;
-  o.textContent = `Automatico (per compito) · ${auto || "nessun modello adatto"}`;
+  o.textContent = `Automatico (per compito) · ${auto ? etichettaModello(auto, modelliInstallati()) : "nessun modello adatto"}`;
   o.title = "Verice sceglie il modello installato migliore per il vestito attivo";
 }
 
@@ -1710,7 +1746,8 @@ function bolla(m) {
     const meta = document.createElement("div"); meta.className = "meta";
     // dettagli.etichetta: come il vestito ha lavorato (es. «Rapida», «Approfondita · 3 candidati»).
     const come = m.dettagli && typeof m.dettagli.etichetta === "string" ? m.dettagli.etichetta : "";
-    meta.textContent = [m.modello, modo && modo !== "chat" ? ((vestito(modo) || {}).nome || modo) : "", come, m.secondi ? `${String(m.secondi).replace(".", ",")} s` : ""].filter(Boolean).join(" · ");
+    meta.textContent = [etichettaModello(m.modello, modelliInstallati()), modo && modo !== "chat" ? ((vestito(modo) || {}).nome || modo) : "", come, m.secondi ? `${String(m.secondi).replace(".", ",")} s` : ""].filter(Boolean).join(" · ");
+    if (m.modello && TAG_HF.test(m.modello)) meta.title = m.modello;
     d.appendChild(meta);
     for (const a of m.avvisi || []) { const w = document.createElement("div"); w.className = "avviso"; w.textContent = "⚠ " + a; d.appendChild(w); }
     if (m.errore) { const e = document.createElement("div"); e.className = "errore"; e.textContent = "Errore: " + m.errore; d.appendChild(e); }
@@ -1855,14 +1892,51 @@ function bottone(testo, azione, secondario) {
 }
 function riprova() { caricaStato().then(() => caricaVestiti()).catch((e) => { $("#nota").textContent = "Errore: " + e.message; }); }
 
+// Avanzamento di un download: gli eventi arrivano anche a decine al secondo. La struttura (barra, stato,
+// numeri) la disegna una volta sola disegnaAvvio; qui si cambiano sul posto solo testi e larghezza della
+// barra, al più ogni PASSO_AVANZAMENTO_MS. Ridisegnare tutto a ogni evento faceva ripartire l'animazione
+// d'ingresso della schermata vuota (lo «sfarfallio»). Gli eventi finali non aspettano: vedi scaricaModello.
+const PASSO_AVANZAMENTO_MS = 100;
+function programmaAvanzamento() {
+  if (programmaAvanzamento.timer) return;
+  programmaAvanzamento.timer = setTimeout(() => { programmaAvanzamento.timer = null; aggiornaAvanzamento(); }, PASSO_AVANZAMENTO_MS);
+}
+function fermaAvanzamento() { clearTimeout(programmaAvanzamento.timer); programmaAvanzamento.timer = null; }
+const testoStatoDownload = (d) => d.testo || "Avvio il download…";
+const testoQuantoDownload = (d) => d.totale ? `— ${gb(d.scaricati)} di ${gb(d.totale)} (${Math.floor(d.percentuale || 0)}%)` : "";
+const testoPercentuale = (d) => d.totale ? `${Math.floor(d.percentuale || 0)}%` : "…";
+function aggiornaAvanzamento() {
+  const d = stato.download;
+  if (!d || !d.corre) return;
+  for (const box of document.querySelectorAll("[data-download]")) {
+    if (box.dataset.download !== d.modello) continue;
+    const riempi = box.querySelector(".barra > div");
+    if (riempi) riempi.style.width = (d.percentuale || 0) + "%";
+    const s = box.querySelector(".dl-stato");
+    if (s && s.textContent !== testoStatoDownload(d)) { s.textContent = testoStatoDownload(d); s.title = s.textContent; }
+    const q = box.querySelector(".dl-quanto");
+    if (q) q.textContent = testoQuantoDownload(d);
+    const p = box.querySelector(".dl-perc");
+    if (p) p.textContent = testoPercentuale(d);
+  }
+}
+// Barra e righe di testo di un download in corso, aggiornate poi da aggiornaAvanzamento.
+function barraDownload(d) {
+  const barra = nodo("div", "barra"), riempi = nodo("div");
+  riempi.style.width = (d.percentuale || 0) + "%"; barra.appendChild(riempi);
+  return barra;
+}
+function statoDownload(d) { const s = nodo("span", "dl-stato", testoStatoDownload(d)); s.title = s.textContent; return s; }
+
 // Barra, testo e pulsanti del download: uguali nella scheda e nell'avviso.
 function pannelloDownload(sugg, etichetta) {
   const box = nodo("div", "download"), d = stato.download, azioni = nodo("div", "azioni");
   if (d && d.corre) {
-    const barra = nodo("div", "barra"), riempi = nodo("div");
-    riempi.style.width = (d.percentuale || 0) + "%"; barra.appendChild(riempi); box.appendChild(barra);
-    const quanto = d.totale ? ` — ${gb(d.scaricati)} di ${gb(d.totale)} (${Math.floor(d.percentuale || 0)}%)` : "";
-    box.appendChild(nodo("div", "testo", (d.testo || "Avvio il download…") + quanto));
+    box.dataset.download = d.modello;
+    box.appendChild(barraDownload(d));
+    const testo = nodo("div", "testo");
+    testo.append(statoDownload(d), nodo("span", "dl-quanto", testoQuantoDownload(d)));
+    box.appendChild(testo);
     azioni.appendChild(bottone("Annulla", annullaDownload, true));
   } else if (stato.avvio && stato.avvio.download_in_corso) {
     box.appendChild(nodo("div", "testo", "C'è già un download in corso (aperto da un'altra finestra o prima di ricaricare la pagina)."));
@@ -1935,7 +2009,7 @@ async function scaricaModello(modello) {
   const controller = new AbortController();
   stato.download = { modello, corre: true, controller, testo: "Avvio il download…" };
   disegnaAvvio();
-  let ultimo = 0, esito = null;
+  let esito = null;
   try {
     const r = await fetch("/api/modelli/scarica", { method: "POST", signal: controller.signal,
       headers: { "Content-Type": "application/json", "X-Verice": "1" }, body: JSON.stringify({ modello }) });
@@ -1953,8 +2027,7 @@ async function scaricaModello(modello) {
         if (ev.tipo === "progresso") {
           Object.assign(stato.download, { testo: ev.stato, scaricati: ev.scaricati, totale: ev.totale,
             percentuale: ev.percentuale ?? stato.download.percentuale });
-          const ora = performance.now();
-          if (ora - ultimo > 200) { disegnaAvvio(); ultimo = ora; }
+          programmaAvanzamento();                // sul posto, al più ogni 100 ms
         } else if (["fine", "errore", "annullato"].includes(ev.tipo)) esito = ev;
       }
       if (done) break;
@@ -1963,9 +2036,12 @@ async function scaricaModello(modello) {
   } catch (e) {
     esito = e.name === "AbortError" ? { tipo: "annullato" } : { tipo: "errore", testo: e.message };
   }
+  fermaAvanzamento();                          // l'esito finale passa subito, senza attese
   stato.download = { modello, corre: false, errore: esito.tipo === "errore" ? esito.testo : null, annullato: esito.tipo === "annullato" };
   if (esito.tipo === "fine") {
     stato.download = null;
+    // caricaStato ridisegna anche le righe dei risultati Hugging Face in pagina: il modello appena
+    // scaricato vi compare «Installato» senza rifare la ricerca.
     await caricaStato().catch(() => {});
     await caricaVestiti().catch(() => {});
     if ($("#computer").style.display === "block") caricaComputer();
@@ -2514,12 +2590,22 @@ function disegnaRicercaHF() {
   disegnaDownloadCatalogo();
 }
 
+// Ultima colonna dei risultati Hugging Face: download in corso (barra aggiornata sul posto),
+// «Installato» se Ollama ha già quel modello (confronto senza maiuscole), altrimenti «Scarica».
 function disegnaDownloadCatalogo() {
   for (const td of document.querySelectorAll("td.dl-catalogo")) {
     td.innerHTML = "";
     const tag = td.dataset.tag, d = stato.download;
     if (d && d.modello === tag && d.corre) {
-      td.append(nodo("span", "nota-pc", d.totale ? `${Math.floor(d.percentuale || 0)}% ` : "… "), bottone("Annulla", annullaDownload, true));
+      const riga = nodo("div", "dl-riga"); riga.dataset.download = tag;
+      const numeri = nodo("div", "dl-numeri");
+      numeri.append(nodo("span", "dl-perc", testoPercentuale(d)), bottone("Annulla", annullaDownload, true));
+      riga.append(barraDownload(d), statoDownload(d), numeri);
+      td.appendChild(riga);
+    } else if (eInstallato(tag)) {
+      const b = nodo("span", "installato", "Installato");
+      b.title = "Già scaricato: lo trovi fra i modelli di Ollama";
+      td.appendChild(b);
     } else if (td.dataset.scaricabile !== "1") {
       td.appendChild(nodo("span", "nota-pc", "serve Ollama"));
     } else {
@@ -2546,7 +2632,7 @@ function disegnaMemoria() {
     chip.hidden = !caricati.length;
     chip.disabled = false;
     // Standard: parole semplici. Avanzata: quali modelli e quanto occupano (nel titolo e nel pannello).
-    chip.textContent = stato.avanzata && caricati.length ? `In memoria: ${caricati.length === 1 ? caricati[0].nome : caricati.length + " modelli"} · Libera`
+    chip.textContent = stato.avanzata && caricati.length ? `In memoria: ${caricati.length === 1 ? etichettaModello(caricati[0].nome, modelliInstallati()) : caricati.length + " modelli"} · Libera`
       : "In memoria · Libera";
     chip.title = stato.avanzata ? caricati.map((x) => `${x.nome}: ${gib(x.size_gib)} (sulla GPU ${gib(x.size_vram_gib)})`).join("\n") + "\nClic per liberare la memoria"
       : "Il modello resta pronto in memoria per rispondere subito. Clic per liberarla, se serve ad altri programmi.";

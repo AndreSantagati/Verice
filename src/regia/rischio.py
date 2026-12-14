@@ -85,6 +85,43 @@ def pulisci_sezione(testo):
     return "\n".join(r for r in (testo or "").splitlines()
                      if not r.lstrip().startswith(("#", "|"))).strip()
 
+_MARCATORE = re.compile(r"\A\[\s*DA FORNIRE\s*:\s*(.*)\]\Z|\ADA FORNIRE\s*:\s*(.*)\Z", re.I | re.S)
+
+
+def voce_da_fornire(testo):
+    """Una voce della sezione «Informazioni da fornire» con un solo marcatore: il prompt chiede di
+    scrivere «[DA FORNIRE: che cosa]» e il modello a volte lo mette già nelle voci di «mancanti»
+    (QA 14/12: «[DA FORNIRE: [DA FORNIRE: ...]]»). Toglie trattino di elenco e marcatori, anche
+    annidati; None se dentro non resta niente."""
+    t = (testo or "").strip()
+    t = re.sub(r"\A[-*•]\s+", "", t)
+    while (m := _MARCATORE.match(t)):
+        dentro = (m[1] if m[1] is not None else m[2]).strip()
+        if m[1] is not None and not _bilanciate(dentro):
+            break                       # «[DA FORNIRE: a] e [DA FORNIRE: b]»: due marcatori, non uno esterno
+        t = dentro
+    if _MARCATORE_OVUNQUE.search(t):
+        return t                        # i marcatori li ha già messi il modello: non se ne aggiunge un altro
+    return f"[DA FORNIRE: {t}]" if t else None
+
+
+_MARCATORE_OVUNQUE = re.compile(r"\[\s*DA FORNIRE\s*:", re.I)
+
+
+def _bilanciate(testo):
+    profondita = 0
+    for c in testo:
+        profondita += {"[": 1, "]": -1}.get(c, 0)
+        if profondita < 0:
+            return False
+    return profondita == 0
+
+
+def elenco_da_fornire(mancanti):
+    """Il corpo della sezione «Informazioni da fornire»: una voce per riga, senza voci vuote."""
+    return "\n".join(f"- {v}" for v in map(voce_da_fornire, mancanti) if v)
+
+
 SISTEMA = """Sei un analista di sicurezza che applica la NIST SP 800-30 Rev. 1.
 Due regole diverse:
 - FATTI sul sistema: solo dalle frasi della documentazione che ricevi, identificate da un numero (S12). Nessuna
@@ -371,7 +408,7 @@ JSON: {{"mancanti": ["...", "..."]}}""", valida)
                   + ", ".join(f"{v} {n}" for v, n in conteggio.items() if n)
                   + ". Overall Likelihood e Risk sono calcolati con le Table G-5 e I-2.\n\n"
                   + "### Motivazioni dei valori\n\n" + motivazioni)
-        corpo6 = "\n".join(f"- [DA FORNIRE: {t}]" for t in mancanti)
+        corpo6 = elenco_da_fornire(mancanti)
         corpi = [self.cita(pulisci_sezione(testi[0])), self.cita(pulisci_sezione(testi[1])),
                  self.cita(pulisci_sezione(testi[2])), corpo4, self.cita(pulisci_sezione(testi[4])), corpo6]
         return "\n\n".join(f"## {i + 1}. {t}\n\n{c}" for i, (t, c) in enumerate(zip(titoli, corpi)))

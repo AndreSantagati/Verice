@@ -18,7 +18,7 @@ import json
 
 from regia.intera import (_AFFERMAZIONI, _CONSEGNA_AFFERMAZIONI, _TESTO, ESITI_ASSENZA, RegiaIntera,
                           _affermazioni_dichiarate, _elenco, _ids, _lista_di_testi, _ogg)
-from regia.rischio import NON_DOC, ErroreRegia, pulisci_sezione
+from regia.rischio import NON_DOC, ErroreRegia, elenco_da_fornire, pulisci_sezione
 
 from . import definizioni as D
 
@@ -260,7 +260,7 @@ JSON: {{"esiti": [{{"id": "A1", "pertinenti": "S.. che cosa fa", "esito": "sment
                         f"«{self.d['nome']}», non dal modello.\n\n### Motivazioni dei valori\n\n" + motivazioni)
         else:
             corpo4 = "Nessuno scenario di rischio è sostenuto dalla documentazione per gli elementi dell'ambito."
-        corpo6 = "\n".join(f"- [DA FORNIRE: {t}]" for t in mancanti)
+        corpo6 = elenco_da_fornire(mancanti)
         corpi = [self.cita(pulisci_sezione(testi[0])), self.cita(pulisci_sezione(testi[1])),
                  self.cita(pulisci_sezione(testi[2])), corpo4, self.cita(pulisci_sezione(testi[4])), corpo6]
         testo = "\n\n".join(f"## {i + 1}. {t}\n\n{c}" for i, (t, c) in enumerate(zip(titoli, corpi)))

@@ -1204,3 +1204,25 @@ def test_nist_in_crea_documento_resta_sulla_regia_21_invariata(tmp_path, scelta)
     assert set(temperature) == {0.2} and len(temperature) == len(registro) > 10
     testo = c.get(f"/api/vestiti/grc/lavori/{lid}/scarica").text
     assert "| Threat Event | Threat Sources | Capability |" in testo and "fase per fase" not in testo
+
+
+# ── QA dal vivo (14 dicembre 2026): owasp_risk stampava «[DA FORNIRE: [DA FORNIRE: ...]]» ───────
+
+@pytest.mark.parametrize("scelta", ["owasp_risk", "nist_800_30"])
+def test_mancanti_gia_marcati_dal_modello_un_solo_marcatore(tmp_path, monkeypatch, scelta):
+    originale = _risposta
+
+    def marcati(utente, schema):
+        if "mancanti" in schema["properties"]:
+            return {"mancanti": ["[DA FORNIRE: dati del committente]", "DA FORNIRE: data della valutazione",
+                                 "[DA FORNIRE: [DA FORNIRE: tolleranza al rischio]]"]}
+        return originale(utente, schema)
+    monkeypatch.setitem(globals(), "_risposta", marcati)
+    c = _app(tmp_path, _modello_simulato([]))
+    lid, _, s = _esegui(c, scelta)
+    assert s["stato"] == "completato", s
+    testo = c.get(f"/api/vestiti/grc/lavori/{lid}/scarica").text
+    assert "- [DA FORNIRE: dati del committente]" in testo
+    assert "- [DA FORNIRE: data della valutazione]" in testo
+    assert "- [DA FORNIRE: tolleranza al rischio]" in testo
+    assert "[DA FORNIRE: [" not in testo and "DA FORNIRE: DA FORNIRE" not in testo

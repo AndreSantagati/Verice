@@ -208,6 +208,28 @@ class Scansione:
 _PREFISSO = re.compile(r"\A\s*(PATH|PERCORSO|FILE)[ \t]*:[ \t]*([^\n]*?)[ \t]*(?:\r?\n|\Z)", re.I)
 _FORMA_PERCORSO = re.compile(r"""\A["']?(?:[A-Za-z]:[\\/]|\\\\[^\\\s]|~[\\/]|\.{1,2}[\\/]|/(?![/*]))""")
 _RIGA_CHIAVE = re.compile(r"(?m)^\s*-?\s*[\w.\"'-]+\s*:")
+# Percorso relativo senza «./» («src/verice/locale.py», «src\app.py»): pezzi di lettere, cifre, «._-»
+# (con spazi singoli in mezzo) separati da «/» o «\». Niente «=», parentesi, «:», virgolette
+# interne: una riga di codice come «x = a/b» o «eval(x)/2» non ha questa forma.
+_SEGMENTO = r"[\w.-]+(?: [\w.-]+)*"
+_FORMA_RELATIVA = re.compile(rf"\A{_SEGMENTO}(?:[\\/]{_SEGMENTO})*[\\/]?\Z")
+_ESTENSIONE = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,9}\Z")
+
+
+def _percorso_relativo(riga: str) -> bool:
+    """Una riga sola, già senza virgolette, che è un percorso relativo senza «./» davanti: se esiste
+    su disco (rispetto alla cartella di lavoro) basta la forma; se non esiste serve una forma
+    inequivocabile, senza spazi e con un'estensione o la barra finale («src/app.py», «docs/»),
+    così «totale/conteggio» o «1/2» restano materiale da analizzare."""
+    if not re.search(r"[\\/]", riga) or not _FORMA_RELATIVA.match(riga):
+        return False
+    try:
+        if Path(os.path.expandvars(riga)).expanduser().exists():
+            return True
+    except (OSError, ValueError):
+        pass
+    ultimo = re.split(r"[\\/]", riga.rstrip("\\/"))[-1]
+    return " " not in riga and (riga[-1] in "\\/" or bool(_ESTENSIONE.search(ultimo)))
 
 
 def percorso_richiesto(testo: str) -> str | None:
@@ -224,8 +246,13 @@ def percorso_richiesto(testo: str) -> str | None:
             raise ErroreInput(f"Dopo «{m[1]}:» manca il percorso del file o della cartella da analizzare.")
         return percorso
     riga = t.strip()
-    if riga and "\n" not in riga and _FORMA_PERCORSO.match(riga):
+    if not riga or "\n" in riga:
+        return None
+    if _FORMA_PERCORSO.match(riga):
         return riga.strip("\"'").strip()
+    senza_virgolette = re.sub(r"""\A(["'])(.*)\1\Z""", r"\2", riga).strip()
+    if _percorso_relativo(senza_virgolette):
+        return senza_virgolette
     return None
 _BLOCCO = re.compile(r"```([^\n`]*)\n(.*?)(?:```|\Z)", re.S)
 

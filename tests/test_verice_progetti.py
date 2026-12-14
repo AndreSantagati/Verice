@@ -745,3 +745,18 @@ def test_titoli_path_percorso_puliti_in_provvisorio_pulisci_e_deterministico():
     assert titoli.deterministico(
         "codice", _manifest("codice"), {}, {"modalita": "analisi_repo"}, "PATH: src/verice\nanalizza"
     ) == "Programmatore · Analisi verice"
+
+
+# QA dal vivo (14 dicembre 2026): il percorso relativo senza «./» dava il titolo del testo grezzo.
+@pytest.mark.parametrize("testo,atteso", [
+    ("src/verice/locale.py", "Scanner · locale.py"), ('"src/verice/locale.py"', "Scanner · locale.py"),
+    (r"src\verice\locale.py", "Scanner · locale.py"), ("progetto con spazi/src/", "Scanner · src"),
+    ("x = a/b", "Scanner · x = a/b"),
+])
+def test_titolo_scanner_con_percorso_relativo(testo, atteso):
+    assert titoli.deterministico("vuln_scanner", _manifest("vuln_scanner"), {}, {}, testo, "m") == atteso
+
+
+def test_titolo_analisi_repo_con_percorso_relativo():
+    assert titoli.deterministico("codice", _manifest("codice"), {}, {"modalita": "analisi_repo"},
+                                 "src/verice/locale.py") == "Programmatore · Analisi locale.py"

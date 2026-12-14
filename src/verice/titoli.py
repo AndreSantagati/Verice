@@ -127,12 +127,22 @@ def _nome_valore(manifest: dict, opzione: str, valore) -> str:
 
 _PERCORSO = re.compile(r"""(?:^|\s)["']?((?:[A-Za-z]:[\\/]|[\\/]|~[\\/]|\.{1,2}[\\/])[^\n"']+?)["']?\s*$""", re.M)
 _RIGA_PERCORSO = re.compile(r"""^\s*(?:PATH|PERCORSO)\s*:\s*["']?([^\n"']+?)["']?\s*$""", re.I | re.M)
+# Il messaggio intero è un percorso relativo senza «./» («src/verice/locale.py»), come lo riconosce
+# lo scanner: pezzi di lettere, cifre e «._-» separati da «/» o «\», niente sintassi di codice.
+_SEGMENTO = r"[\w.-]+(?: [\w.-]+)*"
+_PERCORSO_RELATIVO = re.compile(rf"""\A\s*["']?({_SEGMENTO}(?:[\\/]{_SEGMENTO})+[\\/]?)["']?\s*\Z""")
+
+
+def _percorso_nel_testo(testo: str):
+    """Il match del percorso nel messaggio (percorso al gruppo 1), o None."""
+    t = testo or ""
+    return _RIGA_PERCORSO.search(t) or _PERCORSO.search(t) or _PERCORSO_RELATIVO.match(t)
 
 
 def _cartella_o_estratto(testo: str) -> str:
     """Scanner: il nome dell'ultima cartella (o file) di un percorso incollato; altrimenti il
     primo file allegato o incollato; altrimenti un estratto del testo."""
-    m = _RIGA_PERCORSO.search(testo or "") or _PERCORSO.search(testo or "")
+    m = _percorso_nel_testo(testo)
     if m:
         parti = [p for p in re.split(r"[\\/]+", m.group(1).strip()) if p and p not in (".", "..", "~")]
         if parti:
@@ -163,7 +173,7 @@ def deterministico(modo: str, manifest: dict | None, opzioni: dict | None, detta
         # Programmatore v2: l'analisi di codice esistente prende il nome della cartella (o «file allegati»).
         if dettagli.get("modalita") == "analisi_repo" and dettagli.get("cartella"):
             parti.append("Analisi " + accorcia(str(dettagli["cartella"]), 40))
-        elif dettagli.get("modalita") == "analisi_repo" and (_RIGA_PERCORSO.search(testo or "") or _PERCORSO.search(testo or "")):
+        elif dettagli.get("modalita") == "analisi_repo" and _percorso_nel_testo(testo):
             parti.append("Analisi " + accorcia(_cartella_o_estratto(testo), 40))
         else:
             parti.append(accorcia(pulisci(testo), 48))

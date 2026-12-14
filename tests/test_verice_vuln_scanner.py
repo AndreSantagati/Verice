@@ -868,3 +868,65 @@ def test_js_inner_html_ignora_svuotamento_ma_segnala_assegnazioni_dinamiche(libr
     )
     s_ko = MS.scansiona(f"```js file=rotto.js\n{pericoloso}```", "auto", libreria)
     assert len([f for f in s_ko.finding if f["regola"] == "js_inner_html"]) == 4
+
+
+# ── QA dal vivo (14 dicembre 2026): percorso relativo senza «./» ─────────────────────────────
+# «src/verice/locale.py» da solo nel messaggio era preso per 19 caratteri di codice incollato:
+# niente file letto, «Nessun problema trovato» e revisione IA saltata, un falso esito pulito.
+
+@pytest.mark.parametrize("forma", ["src/app/app.py", '"src/app/app.py"', "'src/app/app.py'", "  src/app/app.py  ",
+                                   "src/app", "src/app/", "src/../src/app/app.py"])
+def test_percorso_relativo_senza_punto_letto_da_disco(tmp_path, libreria, monkeypatch, forma):
+    _cartella_vulnerabile(tmp_path / "src" / "app")
+    monkeypatch.chdir(tmp_path)
+    s = MS.scansiona(forma, "auto", libreria)
+    assert s.radice and [a["nome"] for a in s.analizzati] == ["app.py"]
+    assert ("py_os_system", 2) in _regole_trovate(s)
+
+
+def test_percorso_relativo_con_spazi_esistente(tmp_path, libreria, monkeypatch):
+    _cartella_vulnerabile(tmp_path / "progetto con spazi" / "src")
+    monkeypatch.chdir(tmp_path)
+    s = MS.scansiona("progetto con spazi/src/app.py", "auto", libreria)
+    assert [a["nome"] for a in s.analizzati] == ["app.py"] and ("py_os_system", 2) in _regole_trovate(s)
+
+
+@pytest.mark.parametrize("riga,atteso", [
+    ("src/verice/locale.py", "src/verice/locale.py"), ('"src/verice/locale.py"', "src/verice/locale.py"),
+    (r"src\verice\locale.py", r"src\verice\locale.py"), ("docs/", "docs/"), ("pacchetto/sotto/", "pacchetto/sotto/"),
+    (".github/workflows/ci.yml", ".github/workflows/ci.yml"), ("src/my-app_2/main.test.js", "src/my-app_2/main.test.js"),
+    # non sono percorsi (e non esistono): restano materiale da analizzare
+    ("a/b", None), ("totale/conteggio", None), ("x = a/b", None), ("return a / b", None), ("eval(x)/2", None),
+    ("https://example.com/a.py", None), ("1/2", None), ("os.path.join(a, 'b/c.py')", None),
+    ("Analizza src/verice/locale.py", None), ("src/verice/locale.py\nseconda riga", None),
+    ("cartella con spazi/che non esiste", None), ("<script src='a/b.js'>", None),
+])
+def test_forma_del_percorso_relativo(tmp_path, monkeypatch, riga, atteso):
+    monkeypatch.chdir(tmp_path)
+    assert MS.percorso_richiesto(riga) == atteso
+
+
+def test_percorso_relativo_inesistente_mai_falso_esito_pulito(tmp_path, libreria, modello, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(MS.ErroreInput, match="non esiste"):
+        MS.scansiona("src/manca/app.py", "auto", libreria)
+    m = modello()
+    ev = _esegui(libreria, testo="src/manca/app.py")
+    assert ev[-1]["tipo"] == "errore" and "Non ho analizzato niente" in ev[-1]["testo"]
+    assert not any("Nessun problema trovato" in (e.get("testo") or "") for e in ev) and not m.chiamate
+
+
+def test_percorso_relativo_dal_server_titolo_e_file_letto(tmp_path, monkeypatch):
+    _cartella_vulnerabile(tmp_path / "src" / "verice")
+    (tmp_path / "src" / "verice" / "app.py").rename(tmp_path / "src" / "verice" / "locale.py")
+    monkeypatch.chdir(tmp_path)
+    c = _app(tmp_path)
+    conv = c.post("/api/conversazioni", json={"modo": "vuln_scanner"}).json()["id"]
+    fine = _eventi(c.post("/api/chat", json={"conversazione": conv, "testo": "src/verice/locale.py",
+                                              "modo": "vuln_scanner", "opzioni": {"analisi": "solo_regole"}}))[-1]
+    assert fine["tipo"] == "fine", fine
+    assert "incollato" not in fine["dettagli"]["etichetta"]
+    risultati = json.loads(next(c.get(f"/api/artefatti/{conv}/{a['id']}").text for a in fine["artefatti"]
+                                if a["nome"] == "risultati_vuln_scan.json"))
+    assert any(f["regola"] == "py_os_system" for f in risultati["finding"]), risultati
+    assert c.get(f"/api/conversazioni/{conv}").json()["titolo"] == "Scanner · locale.py"

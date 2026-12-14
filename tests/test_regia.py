@@ -149,3 +149,33 @@ def test_frasi_mostrate_al_modello_tengono_il_testo_dei_link():
     from regia.frasi import Frase
     out = R.Regia._mostra(None, [Frase("S1", "a.md", "See [the parameter](x.md) and [EKF2](y.md) docs for details.")])
     assert out == "S1 [a.md] See the parameter and EKF2 docs for details."
+
+
+# ── QA dal vivo (14 dicembre 2026): «[DA FORNIRE: [DA FORNIRE: ...]]» nella sezione 6 ─────────
+# Il prompt chiede di scrivere «[DA FORNIRE: che cosa]»: il modello a volte mette il marcatore
+# già nelle voci di «mancanti», e il montaggio lo avvolgeva una seconda volta.
+
+@pytest.mark.parametrize("voce,attesa", [
+    ("team", "team"), ("[DA FORNIRE: team]", "team"), ("  [da fornire:team]  ", "team"),
+    ("DA FORNIRE: team", "team"), ("[DA FORNIRE: [DA FORNIRE: team]]", "team"), ("- [DA FORNIRE: team]", "team"),
+    ("[DA FORNIRE: elenco [con parentesi] interne]", "elenco [con parentesi] interne"),
+    ("[nota] team", "[nota] team"),
+])
+def test_voce_da_fornire_ha_un_solo_marcatore(voce, attesa):
+    assert R.voce_da_fornire(voce) == f"[DA FORNIRE: {attesa}]"
+
+
+def test_voce_con_piu_marcatori_resta_com_e():
+    assert R.voce_da_fornire("[DA FORNIRE: a] e [DA FORNIRE: b]") == "[DA FORNIRE: a] e [DA FORNIRE: b]"
+
+
+def test_mancanti_gia_marcati_dal_modello_non_si_raddoppiano():
+    testo_sez = "testo della sezione " * 25 + "(S1)"
+    risposta = {"ambito": testo_sez, "assunzioni": testo_sez, "modello": testo_sez, "incertezze": testo_sez,
+                "righe": [riga_json() | {"evento": f"Evento di minaccia {i}", "elemento": "x"} for i in range(5)],
+                "mancanti": ["[DA FORNIRE: data]", "DA FORNIRE: team", "missione", "[DA FORNIRE: ]"]}
+    md, _ = regia([risposta]).colpo_unico_assistito()
+    sezione6 = md.split("## 6. ", 1)[1]
+    assert "- [DA FORNIRE: data]\n- [DA FORNIRE: team]\n- [DA FORNIRE: missione]" in sezione6
+    assert "[DA FORNIRE: [" not in md and "DA FORNIRE: DA FORNIRE" not in md
+    assert "- [DA FORNIRE: ]" not in sezione6

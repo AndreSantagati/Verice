@@ -1,0 +1,211 @@
+{
+ "formato": 1,
+ "id": "owasp_risk",
+ "nome": "OWASP Risk Rating — applicazioni web e API",
+ "descrizione": "Metodo OWASP per le applicazioni: probabilità dai fattori dell'agente di minaccia e della vulnerabilità, impatto dai fattori tecnici e di business, tutti da 0 a 9. Il programma fa le medie (sotto 3 Basso, sotto 6 Medio, poi Alto) e ricava la gravità dalla matrice OWASP. Qui l'impatto è la media di tecnico e business: semplificazione dichiarata.",
+ "versione": "OWASP Risk Rating Methodology",
+ "standard": "OWASP Risk Rating Methodology",
+ "fattori": [
+  {
+   "id": "agente_minaccia",
+   "nome": "Threat Agent",
+   "etichetta": "Agente di minaccia",
+   "tipo": "punteggio",
+   "min": 0,
+   "max": 9,
+   "descrizione": "Media di competenze, motivazione, opportunità e numerosità dell'agente (0-9)."
+  },
+  {
+   "id": "fattori_vulnerabilita",
+   "nome": "Vulnerability",
+   "etichetta": "Fattori della vulnerabilità",
+   "tipo": "punteggio",
+   "min": 0,
+   "max": 9,
+   "descrizione": "Media di facilità di scoperta, facilità di sfruttamento, notorietà e rilevamento delle intrusioni (0-9)."
+  },
+  {
+   "id": "impatto_tecnico",
+   "nome": "Technical Impact",
+   "etichetta": "Impatto tecnico",
+   "tipo": "punteggio",
+   "min": 0,
+   "max": 9,
+   "descrizione": "Media di perdita di riservatezza, integrità, disponibilità e tracciabilità (0-9)."
+  },
+  {
+   "id": "impatto_business",
+   "nome": "Business Impact",
+   "etichetta": "Impatto di business",
+   "tipo": "punteggio",
+   "min": 0,
+   "max": 9,
+   "descrizione": "Media di danno economico, reputazione, non conformità e violazione della privacy (0-9)."
+  }
+ ],
+ "assi": [
+  {
+   "id": "probabilita",
+   "nome": "Likelihood",
+   "etichetta": "Probabilità",
+   "descrizione": "Media di agente di minaccia e fattori della vulnerabilità.",
+   "valori": [
+    {
+     "valore": "Basso",
+     "descrizione": "media sotto 3"
+    },
+    {
+     "valore": "Medio",
+     "descrizione": "media da 3 a meno di 6"
+    },
+    {
+     "valore": "Alto",
+     "descrizione": "media da 6 a 9"
+    }
+   ],
+   "derivato": {
+    "tipo": "media",
+    "fattori": [
+     "agente_minaccia",
+     "fattori_vulnerabilita"
+    ],
+    "soglie": [
+     {
+      "sotto": 3,
+      "valore": "Basso"
+     },
+     {
+      "sotto": 6,
+      "valore": "Medio"
+     },
+     {
+      "valore": "Alto"
+     }
+    ]
+   }
+  },
+  {
+   "id": "impatto",
+   "nome": "Impact",
+   "etichetta": "Impatto",
+   "descrizione": "Media di impatto tecnico e impatto di business.",
+   "valori": [
+    {
+     "valore": "Basso",
+     "descrizione": "media sotto 3"
+    },
+    {
+     "valore": "Medio",
+     "descrizione": "media da 3 a meno di 6"
+    },
+    {
+     "valore": "Alto",
+     "descrizione": "media da 6 a 9"
+    }
+   ],
+   "derivato": {
+    "tipo": "media",
+    "fattori": [
+     "impatto_tecnico",
+     "impatto_business"
+    ],
+    "soglie": [
+     {
+      "sotto": 3,
+      "valore": "Basso"
+     },
+     {
+      "sotto": 6,
+      "valore": "Medio"
+     },
+     {
+      "valore": "Alto"
+     }
+    ]
+   }
+  }
+ ],
+ "livelli_rischio": [
+  {
+   "valore": "Note",
+   "definizione": "Solo informativo."
+  },
+  {
+   "valore": "Basso",
+   "definizione": "Da correggere nella normale manutenzione."
+  },
+  {
+   "valore": "Medio",
+   "definizione": "Da correggere in un rilascio pianificato."
+  },
+  {
+   "valore": "Alto",
+   "definizione": "Da correggere con priorità."
+  },
+  {
+   "valore": "Critico",
+   "definizione": "Da correggere subito; valutare misure temporanee."
+  }
+ ],
+ "matrice": {
+  "Basso": {
+   "Basso": "Note",
+   "Medio": "Basso",
+   "Alto": "Medio"
+  },
+  "Medio": {
+   "Basso": "Basso",
+   "Medio": "Medio",
+   "Alto": "Alto"
+  },
+  "Alto": {
+   "Basso": "Medio",
+   "Medio": "Alto",
+   "Alto": "Critico"
+  }
+ },
+ "campi_extra": [
+  {
+   "id": "contromisura",
+   "etichetta": "Contromisura applicativa",
+   "tipo": "testo",
+   "citazioni": false,
+   "descrizione": "La correzione o il controllo applicativo proposto (per esempio validazione degli input, controllo degli accessi lato server, limiti di frequenza)."
+  }
+ ],
+ "colonne": {
+  "evento": "Scenario di minaccia",
+  "elemento": "Componente",
+  "minaccia": "Agente di minaccia",
+  "vulnerabilita": "Vulnerabilità",
+  "rischio": "Gravità complessiva"
+ },
+ "sezioni_rapporto": [
+  {
+   "titolo": "Ambito dell'applicazione",
+   "consegna": "Descrivi l'applicazione, le funzioni e le interfacce incluse, quelle escluse e il confine."
+  },
+  {
+   "titolo": "Assunzioni e vincoli",
+   "consegna": "Elenca assunzioni e vincoli; distingui ciò che la documentazione non descrive (non documentato) da ciò che assumi assente."
+  },
+  {
+   "titolo": "Metodo OWASP Risk Rating",
+   "consegna": "Descrivi i fattori di probabilità e di impatto, le medie e le soglie usate, la matrice della gravità complessiva e come hai scelto i punteggi."
+  },
+  {
+   "titolo": "Valutazione dei rischi applicativi",
+   "consegna": ""
+  },
+  {
+   "titolo": "Incertezze e priorità delle contromisure",
+   "consegna": "Descrivi le incertezze principali, come influenzano le decisioni e in che ordine affrontare le contromisure."
+  },
+  {
+   "titolo": "Informazioni da fornire",
+   "consegna": ""
+  }
+ ],
+ "istruzioni_dominio": "Valuta l'applicazione come farebbe un revisore OWASP: autenticazione, gestione delle sessioni, controllo degli accessi, validazione degli input, esposizione dei dati e API. I punteggi dei quattro gruppi di fattori vanno da 0 a 9 e sono stime motivate, non dati della documentazione. Le contromisure sono applicative e concrete.",
+ "esempio_guida": "Portale fittizio di prenotazioni «DemoPrenota»: valuta login, recupero della password e API delle prenotazioni; escludi l'infrastruttura del fornitore di hosting."
+}

@@ -1,0 +1,69 @@
+{
+  "id": "codice",
+  "categoria": "Sviluppo",
+  "nome": "Programmatore",
+  "descrizione": "Scrive codice Python con i suoi test e lo verifica in un ambiente isolato; analizza e propone correzioni a codice che hai già",
+  "versione": "0.2.0",
+  "fascia_minima": "T1",
+  "richiede_docker": true,
+  "tipo_input": "chat",
+  "compito_hardware": "codice",
+  "num_ctx": 16384,
+  "ordine": 30,
+  "nota": "Scrive codice Python con i suoi test e lo prova in un ambiente isolato, senza rete. Con «Analisi repo» legge una cartella del tuo computer senza modificarla.",
+  "opzioni_messaggio": [
+    {
+      "id": "modalita",
+      "nome": "Modalità",
+      "predefinito": "rapida",
+      "valori": [
+        {"id": "rapida", "nome": "Rapida", "aiuto": "Scrive una soluzione, la prova e la corregge se qualcosa non va. Va bene per la maggior parte delle richieste."},
+        {"id": "approfondita", "nome": "Approfondita", "aiuto": "Scrive tre soluzioni diverse, le mette alla prova e tiene la migliore. Più lenta, perché scrive tre soluzioni invece di una: utile per i problemi difficili."},
+        {"id": "analisi_repo", "nome": "Analisi repo", "aiuto": "Legge il codice che hai già (una cartella con PATH:, o file allegati) senza modificarlo: ne spiega la struttura, trova i punti deboli e propone correzioni da scaricare."}
+      ]
+    }
+  ],
+  "contesto_progetto": true,
+  "guida": {
+    "cosa_fa": "Scrive programmi in Python insieme ai loro test e, se Docker è attivo, li prova in uno spazio chiuso e senza rete prima di mostrarteli. Sa anche leggere il codice che hai già, senza toccarlo, e proporti correzioni.",
+    "quando_usarlo": "Quando ti serve uno script che funzioni davvero (calcoli, conversioni di file, piccole automazioni) o vuoi capire, controllare e migliorare un progetto esistente. Per spiegazioni o idee basta la Chat.",
+    "opzioni": [
+      {
+        "nome": "Rapida",
+        "spiegazione": "Scrive una soluzione, la prova e la corregge se qualcosa non va. Va bene quasi sempre."
+      },
+      {
+        "nome": "Approfondita",
+        "spiegazione": "Scrive tre soluzioni diverse, le prova e tiene la migliore. Più lenta: utile per i problemi difficili."
+      },
+      {
+        "nome": "Analisi repo",
+        "spiegazione": "Legge una cartella del tuo computer, o i file che alleghi, senza modificarli. Costruisce la mappa di chi usa che cosa, controlla la sicurezza e ti dà un rapporto; se chiedi una correzione, la prepari come file da scaricare."
+      }
+    ],
+    "comandi": [
+      {
+        "prefisso": "PATH:",
+        "spiegazione": "Nella prima riga, seguito dal percorso di una cartella o di un file (per esempio PATH: src/verice). Sotto, scrivi che cosa vuoi sapere o correggere. Funziona con qualunque modalità."
+      }
+    ],
+    "esempi": [
+      {
+        "etichetta": "Codice fiscale",
+        "testo": "Scrivi una funzione che controlla se un codice fiscale italiano ha il formato giusto."
+      },
+      {
+        "etichetta": "Totali da CSV",
+        "testo": "Leggi un file CSV con le colonne data e importo e calcola il totale per ogni mese."
+      },
+      {
+        "etichetta": "Analizza una cartella",
+        "testo": "PATH: src/verice\nSpiegami come è organizzato il codice, quali file sono più importanti e quali sono più a rischio."
+      },
+      {
+        "etichetta": "Correggi un file",
+        "testo": "PATH: src/verice\nMigliora hardware.py: trova i punti fragili e proponi le correzioni senza rompere chi lo usa."
+      }
+    ]
+  }
+}

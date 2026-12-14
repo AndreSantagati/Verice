@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verice</title>
+<!-- Nessuna risorsa esterna: niente CDN, font o script remoti. Tutto resta sulla macchina. -->
+<link rel="stylesheet" href="/static/verice.css">
+<link rel="icon" href="/static/icona.svg" type="image/svg+xml">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#2f5d50">
+</head>
+<body>
+<aside id="barra-laterale">
+  <div class="brand">Verice <small id="versione"></small></div>
+  <button id="nuova">＋ Nuova conversazione</button>
+  <div id="elenco"></div>
+  <div class="piede-barra">
+    <div class="tema" id="tema" role="group" aria-label="Tema dell'interfaccia">
+      <button type="button" data-tema="sistema" aria-pressed="true" title="Segue il tema chiaro o scuro del computer">Sistema</button>
+      <button type="button" data-tema="chiaro" aria-pressed="false" title="Sempre chiaro">Chiaro</button>
+      <button type="button" data-tema="scuro" aria-pressed="false" title="Sempre scuro">Scuro</button>
+    </div>
+    <div class="privacy">🔒 Tutto resta su questo computer: modelli locali, conversazioni salvate in <span id="cartella"></span></div>
+  </div>
+</aside>
+<div id="barra-sfondo" hidden></div>
+<main>
+  <header>
+    <button class="chip" id="barra-btn" type="button" aria-label="Apri barra laterale" aria-expanded="false" aria-controls="barra-laterale" title="Progetti e conversazioni">☰</button>
+    <select id="modello" class="avanzato" title="Server e modello locale"></select>
+    <nav class="modi" id="modi" aria-label="Strumenti"></nav>
+    <button class="chip" id="guida-btn" type="button" aria-expanded="false" aria-controls="guida" title="Che cosa fa questo strumento e come si usa" hidden>? Guida</button>
+    <span class="spazio"></span>
+    <button class="chip" id="chip-memoria" type="button" hidden></button>
+    <button class="chip avanzato" id="chip-pc" type="button" title="Il tuo computer, i modelli consigliati per ogni compito e i vestiti">🖥 Il tuo computer</button>
+    <span class="chip avanzato" id="chip-docker" title="Stato di Docker, che serve ai vestiti con la sandbox">Docker…</span>
+    <span class="chip" id="chip-locale" title="Modelli e conversazioni restano su questo computer">Solo locale</span>
+    <label class="interruttore" title="Mostra la scelta manuale del modello e i dettagli del computer"><input type="checkbox" id="avanzata"> <span><span class="lungo">Modalità </span>avanzata</span></label>
+  </header>
+  <div id="computer" class="avanzato"></div>
+  <div id="avviso-vestito"></div>
+  <div id="avviso-modello"></div>
+  <section id="guida" aria-label="Guida" hidden></section>
+  <div id="selezione"></div>
+  <div id="modulo"></div>
+  <div id="messaggi"></div>
+  <footer>
+    <div class="compositore" id="compositore">
+      <div id="allegati-pronti"></div>
+      <textarea id="testo" rows="1" placeholder="Scrivi un messaggio…  (Invio per inviare, Maiusc+Invio per andare a capo)"></textarea>
+      <div class="azioni">
+        <input type="file" id="allega-input" multiple hidden accept=".txt,.md,.py,.js,.ts,.jsx,.tsx,.json,.csv,.log,.xml,.yaml,.yml,.ini,.cfg,.conf,.toml,.html,.css,.sh,.bat,.sql,.nmap,.out,.pdf,.docx,.png,.jpg,.jpeg,.webp">
+        <button type="button" id="allega" aria-label="Allega un file" title="Allega un file (testo, codice, log, PDF, DOCX) o, in Chat, un'immagine (PNG, JPEG, WEBP)">📎</button>
+        <label class="interruttore-chat" id="ragionamento-box" title="Il modello ragiona prima di rispondere: la risposta arriva più tardi ma a volte è più accurata. Il ragionamento si legge aprendo «Ragionamento» sopra la risposta."><input type="checkbox" id="ragionamento"> Ragionamento</label>
+        <div id="scelte"></div>
+        <button id="invia">Invia</button>
+      </div>
+    </div>
+    <div class="nota" id="nota"></div>
+    <div class="nota" id="nota-modello"></div>
+  </footer>
+</main>
+<dialog id="progetto-dialogo" aria-labelledby="pd-titolo"></dialog>
+<dialog id="gestione" aria-labelledby="gestione-titolo"></dialog>
+<dialog id="conferma" aria-labelledby="conferma-titolo" aria-describedby="conferma-testo"></dialog>
+<div id="notifica" role="status" aria-live="polite" hidden></div>
+<script src="/static/verice.js"></script>
+</body>
+</html>

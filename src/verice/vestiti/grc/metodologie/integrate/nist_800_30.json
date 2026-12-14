@@ -1,0 +1,328 @@
+{
+ "formato": 1,
+ "id": "nist_800_30",
+ "nome": "NIST SP 800-30 Rev. 1 — rischi avversari (Table I-5)",
+ "descrizione": "Valutazione dei rischi avversari secondo la NIST SP 800-30 Rev. 1: per ogni evento di minaccia capacità, intento e obiettivo dell'avversario, probabilità di avvio e di successo, impatto. La probabilità complessiva (Table G-5) e il rischio (Table I-2) li calcola il programma.",
+ "versione": "Rev. 1 (2012)",
+ "standard": "NIST SP 800-30 Rev. 1",
+ "fattori": [
+  {
+   "id": "likelihood_initiation",
+   "nome": "Likelihood of Attack Initiation",
+   "etichetta": "Probabilità di avvio",
+   "descrizione": "Quanto è probabile che l'avversario avvii l'attacco (Table G-2).",
+   "valori": [
+    {
+     "valore": "Very Low",
+     "descrizione": "avvio: molto basso"
+    },
+    {
+     "valore": "Low",
+     "descrizione": "avvio: basso"
+    },
+    {
+     "valore": "Moderate",
+     "descrizione": "avvio: moderato"
+    },
+    {
+     "valore": "High",
+     "descrizione": "avvio: alto"
+    },
+    {
+     "valore": "Very High",
+     "descrizione": "avvio: molto alto"
+    }
+   ]
+  },
+  {
+   "id": "likelihood_success",
+   "nome": "Likelihood Initiated Attack Succeeds",
+   "etichetta": "Probabilità di successo",
+   "descrizione": "Quanto è probabile che l'attacco avviato produca impatti avversi (Table G-4).",
+   "valori": [
+    {
+     "valore": "Very Low",
+     "descrizione": "successo: molto basso"
+    },
+    {
+     "valore": "Low",
+     "descrizione": "successo: basso"
+    },
+    {
+     "valore": "Moderate",
+     "descrizione": "successo: moderato"
+    },
+    {
+     "valore": "High",
+     "descrizione": "successo: alto"
+    },
+    {
+     "valore": "Very High",
+     "descrizione": "successo: molto alto"
+    }
+   ]
+  }
+ ],
+ "assi": [
+  {
+   "id": "probabilita",
+   "nome": "Overall Likelihood",
+   "etichetta": "Probabilità complessiva",
+   "descrizione": "Dalla Table G-5: righe = probabilità di avvio, colonne = probabilità di successo.",
+   "valori": [
+    {
+     "valore": "Very Low",
+     "descrizione": "probabilità complessiva: molto basso"
+    },
+    {
+     "valore": "Low",
+     "descrizione": "probabilità complessiva: basso"
+    },
+    {
+     "valore": "Moderate",
+     "descrizione": "probabilità complessiva: moderato"
+    },
+    {
+     "valore": "High",
+     "descrizione": "probabilità complessiva: alto"
+    },
+    {
+     "valore": "Very High",
+     "descrizione": "probabilità complessiva: molto alto"
+    }
+   ],
+   "derivato": {
+    "tipo": "matrice",
+    "righe": "likelihood_initiation",
+    "colonne": "likelihood_success",
+    "matrice": {
+     "Very Low": {
+      "Very Low": "Very Low",
+      "Low": "Very Low",
+      "Moderate": "Low",
+      "High": "Low",
+      "Very High": "Low"
+     },
+     "Low": {
+      "Very Low": "Very Low",
+      "Low": "Low",
+      "Moderate": "Low",
+      "High": "Moderate",
+      "Very High": "Moderate"
+     },
+     "Moderate": {
+      "Very Low": "Low",
+      "Low": "Low",
+      "Moderate": "Moderate",
+      "High": "Moderate",
+      "Very High": "High"
+     },
+     "High": {
+      "Very Low": "Low",
+      "Low": "Moderate",
+      "Moderate": "Moderate",
+      "High": "High",
+      "Very High": "Very High"
+     },
+     "Very High": {
+      "Very Low": "Low",
+      "Low": "Moderate",
+      "Moderate": "High",
+      "High": "Very High",
+      "Very High": "Very High"
+     }
+    }
+   }
+  },
+  {
+   "id": "impatto",
+   "nome": "Level of Impact",
+   "etichetta": "Livello di impatto",
+   "descrizione": "Gravità degli impatti avversi su operazioni, beni e persone (Table H-3).",
+   "valori": [
+    {
+     "valore": "Very Low",
+     "descrizione": "impatto: molto basso"
+    },
+    {
+     "valore": "Low",
+     "descrizione": "impatto: basso"
+    },
+    {
+     "valore": "Moderate",
+     "descrizione": "impatto: moderato"
+    },
+    {
+     "valore": "High",
+     "descrizione": "impatto: alto"
+    },
+    {
+     "valore": "Very High",
+     "descrizione": "impatto: molto alto"
+    }
+   ]
+  }
+ ],
+ "livelli_rischio": [
+  {
+   "valore": "Very Low",
+   "definizione": "Rischio molto basso (Table I-2)."
+  },
+  {
+   "valore": "Low",
+   "definizione": "Rischio basso (Table I-2)."
+  },
+  {
+   "valore": "Moderate",
+   "definizione": "Rischio moderato (Table I-2)."
+  },
+  {
+   "valore": "High",
+   "definizione": "Rischio alto (Table I-2)."
+  },
+  {
+   "valore": "Very High",
+   "definizione": "Rischio molto alto (Table I-2)."
+  }
+ ],
+ "matrice": {
+  "Very Low": {
+   "Very Low": "Very Low",
+   "Low": "Very Low",
+   "Moderate": "Very Low",
+   "High": "Low",
+   "Very High": "Low"
+  },
+  "Low": {
+   "Very Low": "Very Low",
+   "Low": "Low",
+   "Moderate": "Low",
+   "High": "Low",
+   "Very High": "Moderate"
+  },
+  "Moderate": {
+   "Very Low": "Very Low",
+   "Low": "Low",
+   "Moderate": "Moderate",
+   "High": "Moderate",
+   "Very High": "High"
+  },
+  "High": {
+   "Very Low": "Very Low",
+   "Low": "Low",
+   "Moderate": "Moderate",
+   "High": "High",
+   "Very High": "Very High"
+  },
+  "Very High": {
+   "Very Low": "Very Low",
+   "Low": "Low",
+   "Moderate": "Moderate",
+   "High": "High",
+   "Very High": "Very High"
+  }
+ },
+ "campi_extra": [
+  {
+   "id": "capability",
+   "etichetta": "Capability",
+   "tipo": "scelta",
+   "valori": [
+    "Very Low",
+    "Low",
+    "Moderate",
+    "High",
+    "Very High"
+   ],
+   "descrizione": "Capacità dell'avversario (Table D-3)."
+  },
+  {
+   "id": "intent",
+   "etichetta": "Intent",
+   "tipo": "scelta",
+   "valori": [
+    "Very Low",
+    "Low",
+    "Moderate",
+    "High",
+    "Very High"
+   ],
+   "descrizione": "Intento dell'avversario (Table D-4)."
+  },
+  {
+   "id": "targeting",
+   "etichetta": "Targeting",
+   "tipo": "scelta",
+   "valori": [
+    "Very Low",
+    "Low",
+    "Moderate",
+    "High",
+    "Very High"
+   ],
+   "descrizione": "Quanto l'avversario punta proprio a questo sistema (Table D-5)."
+  },
+  {
+   "id": "relevance",
+   "etichetta": "Relevance",
+   "tipo": "scelta",
+   "valori": [
+    "Confirmed",
+    "Expected",
+    "Anticipated",
+    "Predicted",
+    "Possible",
+    "N/A"
+   ],
+   "descrizione": "Rilevanza dell'evento (Table E-4): Confirmed o Expected solo se la documentazione riporta attacchi osservati."
+  },
+  {
+   "id": "severity",
+   "etichetta": "Severity and Pervasiveness",
+   "tipo": "scelta",
+   "valori": [
+    "Very Low",
+    "Low",
+    "Moderate",
+    "High",
+    "Very High"
+   ],
+   "descrizione": "Gravità e diffusione delle vulnerabilità (Table F-5)."
+  }
+ ],
+ "colonne": {
+  "evento": "Threat Event",
+  "elemento": "Elemento",
+  "minaccia": "Threat Sources",
+  "vulnerabilita": "Vulnerabilities and Predisposing Conditions",
+  "rischio": "Risk"
+ },
+ "sezioni_rapporto": [
+  {
+   "titolo": "Ambito e confine",
+   "consegna": "Descrivi oggetto, elementi inclusi ed esclusi e confine."
+  },
+  {
+   "titolo": "Assunzioni e vincoli",
+   "consegna": "Elenca assunzioni e vincoli; distingui ciò che la documentazione non descrive (non documentato) da ciò che assumi assente nello scenario."
+  },
+  {
+   "titolo": "Modello di rischio e approccio",
+   "consegna": "Descrivi fattori di rischio, scale usate e come si combinano (G-5 per la probabilità complessiva, I-2 per il rischio), e come hai scelto i valori."
+  },
+  {
+   "titolo": "Rischi avversari",
+   "consegna": ""
+  },
+  {
+   "titolo": "Incertezze",
+   "consegna": "Descrivi le incertezze principali e come influenzano le decisioni."
+  },
+  {
+   "titolo": "Informazioni da fornire",
+   "consegna": ""
+  }
+ ],
+ "istruzioni_dominio": "Valuta solo minacce avversarie (attacchi intenzionali). Per la fonte di minaccia usa i tipi della Table D-2: individuo (esterno, interno, interno fidato, interno privilegiato), gruppo (occasionale, strutturato), organizzazione (concorrente, fornitore, partner, cliente), stato nazionale. Overall Likelihood si ricava dalla Table G-5 e Risk dalla Table I-2: li calcola il programma.",
+ "esempio_guida": "Drone da ispezione fittizio «Airone-7»: valuta il collegamento radio di telemetria e l'aggiornamento del firmware; escludi meccanica, batterie e stazione di terra."
+}

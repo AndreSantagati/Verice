@@ -1,0 +1,494 @@
+{
+  "versione": 1,
+  "nota": "Regole del Vulnerability Scanner. Ogni regola ha «pattern» (espressione regolare applicata riga per riga) oppure «controllo» (un controllo sull'albero sintattico Python, in motore_scan.py). Il gruppo (?P<segreto>…) indica la parte da nascondere negli estratti. «estensioni»: estensioni (.py), nomi o inizi di nome (Dockerfile, requirements) o «*». «escludi» scarta i valori che sono solo segnaposto.",
+  "regole": [
+    {
+      "id": "seg_chiave_privata",
+      "titolo": "Chiave privata scritta nel file",
+      "categoria": "segreti",
+      "severita": "critica",
+      "cwe": "CWE-321",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----",
+      "rimedio_base": "Togli la chiave dal file e dalla cronologia del repository, considerala compromessa e generane una nuova."
+    },
+    {
+      "id": "seg_aws",
+      "titolo": "Chiave di accesso AWS",
+      "categoria": "segreti",
+      "severita": "critica",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "\\b(?P<segreto>(?:AKIA|ASIA)[0-9A-Z]{16})\\b",
+      "rimedio_base": "Revoca subito la credenziale e creane una nuova; poi leggila da una variabile d'ambiente o da un gestore di segreti, mai dal codice."
+    },
+    {
+      "id": "seg_github",
+      "titolo": "Credenziale di accesso GitHub",
+      "categoria": "segreti",
+      "severita": "critica",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "\\b(?P<segreto>gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\\b",
+      "rimedio_base": "Revoca subito la credenziale e creane una nuova; poi leggila da una variabile d'ambiente o da un gestore di segreti, mai dal codice."
+    },
+    {
+      "id": "seg_slack",
+      "titolo": "Credenziale di Slack",
+      "categoria": "segreti",
+      "severita": "alta",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "\\b(?P<segreto>xox[abprs]-[A-Za-z0-9-]{10,})",
+      "rimedio_base": "Revoca subito la credenziale e creane una nuova; poi leggila da una variabile d'ambiente o da un gestore di segreti, mai dal codice."
+    },
+    {
+      "id": "seg_stripe",
+      "titolo": "Chiave segreta Stripe di produzione",
+      "categoria": "segreti",
+      "severita": "critica",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "\\b(?P<segreto>(?:sk|rk)_live_[0-9A-Za-z]{16,})\\b",
+      "rimedio_base": "Revoca subito la credenziale e creane una nuova; poi leggila da una variabile d'ambiente o da un gestore di segreti, mai dal codice."
+    },
+    {
+      "id": "seg_google",
+      "titolo": "Chiave API di Google",
+      "categoria": "segreti",
+      "severita": "alta",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "\\b(?P<segreto>AIza[0-9A-Za-z_-]{35})\\b",
+      "rimedio_base": "Revoca subito la credenziale e creane una nuova; poi leggila da una variabile d'ambiente o da un gestore di segreti, mai dal codice."
+    },
+    {
+      "id": "seg_chiave_ia",
+      "titolo": "Chiave API di un servizio di IA",
+      "categoria": "segreti",
+      "severita": "alta",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "\\b(?P<segreto>sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,})",
+      "rimedio_base": "Revoca subito la credenziale e creane una nuova; poi leggila da una variabile d'ambiente o da un gestore di segreti, mai dal codice."
+    },
+    {
+      "id": "seg_jwt",
+      "titolo": "Credenziale di sessione (JWT) scritta nel file",
+      "categoria": "segreti",
+      "severita": "media",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "\\b(?P<segreto>eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})",
+      "rimedio_base": "Non salvare credenziali di sessione nel codice o nei file di configurazione: scadono, ma finché valgono danno accesso."
+    },
+    {
+      "id": "seg_url_credenziali",
+      "titolo": "Password dentro un indirizzo di connessione",
+      "categoria": "segreti",
+      "severita": "alta",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "\\b[a-z][a-z0-9+.-]{1,20}://[^\\s/:@'\\\"]+:(?P<segreto>[^\\s/@'\\\"]{3,})@[^\\s/'\\\"]+",
+      "escludi": "(?i)^(\\$\\{.*|\\$[A-Z_]+|\\{\\{.*|<.*>|%\\(.*|x{4,}|\\*{3,}|your[_-].*|.*example.*|.*esempio.*|.*placeholder.*|changeit_in_env)$",
+      "rimedio_base": "Revoca subito la credenziale e creane una nuova; poi leggila da una variabile d'ambiente o da un gestore di segreti, mai dal codice."
+    },
+    {
+      "id": "seg_password",
+      "titolo": "Password o chiave scritta nel codice",
+      "categoria": "segreti",
+      "severita": "alta",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "(?i)\\b(?:password|passwd|pwd|secret|secret_key|api_?key|access_?key|private_?key|client_?secret|auth_?token|token)\\b[\\\"']?\\s*[:=]\\s*[\\\"'](?P<segreto>[^\\\"'\\s]{6,})[\\\"']",
+      "escludi": "(?i)^(\\$\\{.*|\\$[A-Z_]+|\\{\\{.*|<.*>|%\\(.*|x{4,}|\\*{3,}|your[_-].*|.*example.*|.*esempio.*|.*placeholder.*|changeit_in_env)$",
+      "rimedio_base": "Revoca subito la credenziale e creane una nuova; poi leggila da una variabile d'ambiente o da un gestore di segreti, mai dal codice."
+    },
+    {
+      "id": "seg_env",
+      "titolo": "Segreto in chiaro in un file .env",
+      "categoria": "segreti",
+      "severita": "alta",
+      "cwe": "CWE-798",
+      "estensioni": [
+        ".env",
+        ".envrc"
+      ],
+      "pattern": "^\\s*(?:export\\s+)?[A-Za-z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)[A-Za-z0-9_]*\\s*=\\s*[\\\"']?(?P<segreto>[^\\s\\\"'#]{4,})",
+      "escludi": "(?i)^(\\$\\{.*|\\$[A-Z_]+|\\{\\{.*|<.*>|%\\(.*|x{4,}|\\*{3,}|your[_-].*|.*example.*|.*esempio.*|.*placeholder.*|changeit_in_env)$",
+      "rimedio_base": "Non versionare il file .env (mettilo in .gitignore) e tieni i segreti di produzione in un gestore di segreti."
+    },
+    {
+      "id": "py_eval_exec",
+      "titolo": "eval() o exec() su dati non costanti",
+      "categoria": "injection",
+      "severita": "alta",
+      "cwe": "CWE-95",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "eval_exec",
+      "rimedio_base": "Non eseguire testo come codice: per i dati usa json.loads o ast.literal_eval, per le scelte una tabella di funzioni ammesse."
+    },
+    {
+      "id": "py_subprocess_shell",
+      "titolo": "Comando di sistema lanciato con shell=True",
+      "categoria": "injection",
+      "severita": "alta",
+      "cwe": "CWE-78",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "subprocess_shell",
+      "rimedio_base": "Passa il comando come lista di argomenti senza shell=True; se un argomento arriva dall'utente, validalo con un elenco di valori ammessi."
+    },
+    {
+      "id": "py_os_system",
+      "titolo": "Comando di sistema con os.system o os.popen",
+      "categoria": "injection",
+      "severita": "alta",
+      "cwe": "CWE-78",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "os_system",
+      "rimedio_base": "Usa subprocess.run con una lista di argomenti e senza shell."
+    },
+    {
+      "id": "py_sql_costruita",
+      "titolo": "Query SQL costruita incollando testo",
+      "categoria": "injection",
+      "severita": "alta",
+      "cwe": "CWE-89",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "sql_costruita",
+      "rimedio_base": "Usa query parametrizzate (i segnaposto del driver, es. %s o ?) e passa i valori a parte; mai f-string, + o .format()."
+    },
+    {
+      "id": "js_eval",
+      "titolo": "eval() o new Function() in JavaScript",
+      "categoria": "injection",
+      "severita": "alta",
+      "cwe": "CWE-95",
+      "estensioni": [
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".jsx",
+        ".ts",
+        ".tsx"
+      ],
+      "pattern": "(?<![\\w.$])eval\\s*\\(|\\bnew\\s+Function\\s*\\(",
+      "rimedio_base": "Non eseguire testo come codice: usa JSON.parse per i dati e funzioni esplicite per la logica."
+    },
+    {
+      "id": "js_inner_html",
+      "titolo": "HTML inserito nella pagina senza filtro",
+      "categoria": "injection",
+      "severita": "media",
+      "cwe": "CWE-79",
+      "estensioni": [
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".jsx",
+        ".ts",
+        ".tsx"
+      ],
+      "pattern": "\\.(?:innerHTML|outerHTML)\\s*(?:\\+=|=(?!=)(?!\\s*(?:\"\"|''|``)\\s*(?:[;,\\n)}\\]]|//|/\\*|$)))|\\bdocument\\.write\\s*\\(|dangerouslySetInnerHTML",
+      "rimedio_base": "Usa textContent per il testo; se serve HTML, passalo da un filtro come DOMPurify."
+    },
+    {
+      "id": "py_pickle",
+      "titolo": "Deserializzazione con pickle o simili",
+      "categoria": "deserializzazione",
+      "severita": "alta",
+      "cwe": "CWE-502",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "pickle_loads",
+      "rimedio_base": "Non deserializzare con pickle dati che possono arrivare da fuori: usa JSON, o firma i dati e verificane la firma prima."
+    },
+    {
+      "id": "py_yaml_load",
+      "titolo": "yaml.load senza SafeLoader",
+      "categoria": "deserializzazione",
+      "severita": "alta",
+      "cwe": "CWE-502",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "yaml_load_insicuro",
+      "rimedio_base": "Usa yaml.safe_load (o Loader=yaml.SafeLoader)."
+    },
+    {
+      "id": "py_hash_debole",
+      "titolo": "Hash debole (MD5 o SHA-1)",
+      "categoria": "crittografia",
+      "severita": "media",
+      "cwe": "CWE-328",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "hash_debole",
+      "rimedio_base": "Per l'integrità usa SHA-256; per le password un algoritmo lento (argon2, bcrypt, scrypt). Se non è un uso di sicurezza, dichiaralo con usedforsecurity=False."
+    },
+    {
+      "id": "py_tls_non_verificato",
+      "titolo": "Certificato TLS non verificato",
+      "categoria": "crittografia",
+      "severita": "alta",
+      "cwe": "CWE-295",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "tls_non_verificato",
+      "rimedio_base": "Togli verify=False e CERT_NONE; per un certificato interno passa il suo file a verify=."
+    },
+    {
+      "id": "cfg_tls_obsoleto",
+      "titolo": "Protocollo TLS/SSL obsoleto ammesso",
+      "categoria": "crittografia",
+      "severita": "media",
+      "cwe": "CWE-327",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "(?i)\\b(?:ssl_protocols|sslprotocol|tls_min_version|min_tls_version|minimumtlsversion|ssl_version)\\b.*\\b(?:SSLv2|SSLv3|TLSv1(?:\\.[01])?(?![.\\d])|TLS1_0|TLS1_1|TLS10|TLS11)",
+      "rimedio_base": "Ammetti solo TLS 1.2 e 1.3."
+    },
+    {
+      "id": "py_debug_attivo",
+      "titolo": "Applicazione avviata in modalità debug",
+      "categoria": "configurazione",
+      "severita": "alta",
+      "cwe": "CWE-489",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "debug_attivo",
+      "rimedio_base": "Mai debug=True fuori dal computer di sviluppo: il debugger di Flask/Werkzeug permette di eseguire codice."
+    },
+    {
+      "id": "py_bind_tutte",
+      "titolo": "Servizio in ascolto su tutte le interfacce di rete",
+      "categoria": "configurazione",
+      "severita": "media",
+      "cwe": "CWE-1327",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "bind_tutte_interfacce",
+      "rimedio_base": "In sviluppo ascolta su 127.0.0.1; in produzione metti il servizio dietro un proxy e un firewall."
+    },
+    {
+      "id": "cfg_debug",
+      "titolo": "Modalità debug attiva nella configurazione",
+      "categoria": "configurazione",
+      "severita": "media",
+      "cwe": "CWE-489",
+      "estensioni": [
+        ".env",
+        ".yml",
+        ".yaml",
+        ".json",
+        ".ini",
+        ".cfg",
+        ".toml",
+        ".conf",
+        ".properties",
+        ".py"
+      ],
+      "pattern": "(?i)^\\s*[\\\"']?(?:DEBUG|APP_DEBUG|FLASK_DEBUG|DJANGO_DEBUG)[\\\"']?\\s*[:=]\\s*[\\\"']?(?:true|1|yes|on)\\b",
+      "rimedio_base": "Disattiva il debug in produzione: mostra errori dettagliati e a volte strumenti interni."
+    },
+    {
+      "id": "cfg_cors_tutti",
+      "titolo": "CORS aperto a qualunque sito",
+      "categoria": "configurazione",
+      "severita": "media",
+      "cwe": "CWE-942",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "(?i)access-control-allow-origin[\\\"']?\\s*[:=,]?\\s*[\\\"']?\\*|allow_origins\\s*=\\s*\\[\\s*[\\\"']\\*[\\\"']\\s*\\]|CORS_ORIGIN_ALLOW_ALL\\s*=\\s*True",
+      "rimedio_base": "Elenca solo i domini che devono chiamare l'API; mai «*» insieme alle credenziali."
+    },
+    {
+      "id": "docker_root",
+      "titolo": "Immagine Docker eseguita come root",
+      "categoria": "configurazione",
+      "severita": "alta",
+      "cwe": "CWE-250",
+      "estensioni": [
+        "Dockerfile",
+        "Containerfile",
+        ".dockerfile"
+      ],
+      "pattern": "(?i)^\\s*USER\\s+(?:root|0)(?::\\S+)?\\s*$",
+      "rimedio_base": "Crea un utente senza privilegi (RUN useradd …) e chiudi il Dockerfile con USER <utente>."
+    },
+    {
+      "id": "docker_latest",
+      "titolo": "Immagine base con tag :latest",
+      "categoria": "configurazione",
+      "severita": "media",
+      "cwe": "CWE-494",
+      "estensioni": [
+        "Dockerfile",
+        "Containerfile",
+        ".dockerfile"
+      ],
+      "pattern": "(?i)^\\s*FROM\\s+(?:--platform=\\S+\\s+)?\\S+:latest(?:\\s|$)",
+      "rimedio_base": "Fissa una versione precisa dell'immagine, meglio ancora con il digest (@sha256:…)."
+    },
+    {
+      "id": "docker_segreti_env",
+      "titolo": "Segreto in ENV o ARG del Dockerfile",
+      "categoria": "segreti",
+      "severita": "alta",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "Dockerfile",
+        "Containerfile",
+        ".dockerfile"
+      ],
+      "pattern": "(?i)^\\s*(?:ENV|ARG)\\s+[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY)[A-Z0-9_]*(?:\\s*=\\s*|\\s+)[\\\"']?(?P<segreto>[^\\s\\\"']{3,})",
+      "escludi": "(?i)^(\\$\\{.*|\\$[A-Z_]+|\\{\\{.*|<.*>|%\\(.*|x{4,}|\\*{3,}|your[_-].*|.*example.*|.*esempio.*|.*placeholder.*|changeit_in_env)$",
+      "rimedio_base": "I valori di ENV e ARG restano negli strati dell'immagine: passa i segreti a runtime o con i secret di BuildKit."
+    },
+    {
+      "id": "docker_add_url",
+      "titolo": "ADD scarica un file da internet senza verifica",
+      "categoria": "dipendenze",
+      "severita": "media",
+      "cwe": "CWE-494",
+      "estensioni": [
+        "Dockerfile",
+        "Containerfile",
+        ".dockerfile"
+      ],
+      "pattern": "(?i)^\\s*ADD\\s+(?:--(?!checksum)\\S+\\s+)*https?://",
+      "rimedio_base": "Scarica con RUN curl e verifica il checksum, oppure usa ADD --checksum=sha256:…."
+    },
+    {
+      "id": "nginx_server_tokens",
+      "titolo": "nginx dichiara la sua versione",
+      "categoria": "configurazione",
+      "severita": "bassa",
+      "cwe": "CWE-200",
+      "estensioni": [
+        "nginx",
+        ".conf"
+      ],
+      "pattern": "(?i)^\\s*server_tokens\\s+on\\s*;",
+      "rimedio_base": "Imposta server_tokens off;."
+    },
+    {
+      "id": "nginx_autoindex",
+      "titolo": "Elenco dei file delle cartelle visibile",
+      "categoria": "configurazione",
+      "severita": "media",
+      "cwe": "CWE-548",
+      "estensioni": [
+        "nginx",
+        ".conf"
+      ],
+      "pattern": "(?i)^\\s*autoindex\\s+on\\s*;",
+      "rimedio_base": "Imposta autoindex off; dove non serve."
+    },
+    {
+      "id": "k8s_privilegiato",
+      "titolo": "Contenitore con privilegi elevati",
+      "categoria": "configurazione",
+      "severita": "alta",
+      "cwe": "CWE-250",
+      "estensioni": [
+        ".yml",
+        ".yaml"
+      ],
+      "pattern": "(?i)^\\s*-?\\s*(?:privileged|allowPrivilegeEscalation)\\s*:\\s*true\\b",
+      "rimedio_base": "Togli privileged e allowPrivilegeEscalation, e imposta runAsNonRoot: true."
+    },
+    {
+      "id": "dip_senza_pin",
+      "titolo": "Dipendenza Python senza versione fissata",
+      "categoria": "dipendenze",
+      "severita": "media",
+      "cwe": "CWE-494",
+      "estensioni": [
+        "requirements",
+        "constraints",
+        "pip.conf",
+        "pip.ini"
+      ],
+      "controllo": "requirements_senza_pin",
+      "rimedio_base": "Fissa le versioni (pacchetto==1.2.3), meglio con gli hash (pip install --require-hashes) o un file di lock."
+    },
+    {
+      "id": "dip_indice_http",
+      "titolo": "Indice dei pacchetti in HTTP non cifrato",
+      "categoria": "dipendenze",
+      "severita": "alta",
+      "cwe": "CWE-494",
+      "estensioni": [
+        "requirements",
+        "constraints",
+        "pip.conf",
+        "pip.ini"
+      ],
+      "pattern": "(?i)^\\s*(?:--index-url|--extra-index-url|-i|index-url\\s*=|extra-index-url\\s*=)\\s*http://",
+      "rimedio_base": "Usa solo indici HTTPS; un indice in chiaro permette di sostituire i pacchetti durante il download."
+    },
+    {
+      "id": "dip_trusted_host",
+      "titolo": "Controllo del certificato dell'indice disattivato",
+      "categoria": "dipendenze",
+      "severita": "media",
+      "cwe": "CWE-295",
+      "estensioni": [
+        "requirements",
+        "constraints",
+        "pip.conf",
+        "pip.ini"
+      ],
+      "pattern": "(?i)^\\s*(?:--trusted-host\\b|trusted-host\\s*=)",
+      "rimedio_base": "Togli --trusted-host e installa il certificato dell'indice interno."
+    },
+    {
+      "id": "dip_curl_shell",
+      "titolo": "Script scaricato ed eseguito al volo (curl | sh)",
+      "categoria": "dipendenze",
+      "severita": "alta",
+      "cwe": "CWE-494",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "\\b(?:curl|wget)\\b[^|\\n]*\\|\\s*(?:sudo\\s+)?(?:ba|z)?sh\\b",
+      "rimedio_base": "Scarica lo script, verificane il checksum o la firma, poi eseguilo."
+    }
+  ]
+}

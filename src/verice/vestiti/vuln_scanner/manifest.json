@@ -1,0 +1,62 @@
+{
+  "id": "vuln_scanner",
+  "categoria": "Cybersecurity",
+  "nome": "Vulnerability Scanner",
+  "descrizione": "Cerca problemi di sicurezza in codice, file di configurazione e report di altri strumenti, con regole fisse e, se vuoi, il parere del modello",
+  "versione": "0.1.0",
+  "fascia_minima": "T1",
+  "richiede_docker": false,
+  "tipo_input": "chat",
+  "compito_hardware": "sicurezza_analisi",
+  "num_ctx": 16384,
+  "ordine": 51,
+  "nota": "Incolla codice, configurazioni o il report di nmap, bandit, trivy o semgrep; oppure incolla il percorso di un file o di una cartella, anche tra virgolette (solo lettura, al massimo 2000 file: prima il codice sorgente). Le chiavi e le password trovate restano nascoste nei risultati.",
+  "segnaposto": "Incolla codice o configurazioni, oppure il percorso di una cartella",
+  "opzioni_messaggio": [
+    {
+      "id": "ambito",
+      "nome": "Cosa analizzo",
+      "predefinito": "auto",
+      "valori": [
+        {"id": "auto", "nome": "Auto", "aiuto": "Riconosce da solo se è codice, una configurazione o il report di uno strumento."},
+        {"id": "codice", "nome": "Codice", "aiuto": "Solo codice (Python, JavaScript, script). In una cartella salta il resto."},
+        {"id": "configurazioni", "nome": "Configurazioni", "aiuto": "Solo file di configurazione e dipendenze (Dockerfile, .env, YAML, nginx, requirements)."},
+        {"id": "output_tool", "nome": "Report", "aiuto": "Solo report di altri strumenti: nmap, bandit, trivy, semgrep."}
+      ]
+    },
+    {
+      "id": "analisi",
+      "nome": "Analisi",
+      "predefinito": "con_ia",
+      "valori": [
+        {"id": "con_ia", "nome": "Con IA", "aiuto": "Regole fisse, poi il modello rivede i problemi trovati: scarta i falsi allarmi probabili e propone come correggere."},
+        {"id": "solo_regole", "nome": "Solo regole", "aiuto": "Solo regole fisse: immediata e sempre uguale, senza usare il modello."}
+      ]
+    }
+  ],
+  "contesto_progetto": false,
+  "guida": {
+    "cosa_fa": "Cerca problemi di sicurezza in codice, file di configurazione e report di altri strumenti, con regole fisse e, se vuoi, il parere del modello. Le password trovate restano nascoste.",
+    "quando_usarlo": "Prima di pubblicare codice o configurazioni, o per leggere in fretta un report di nmap, bandit, trivy o semgrep.",
+    "opzioni": [
+      {
+        "nome": "Cosa analizzo",
+        "spiegazione": "Auto riconosce da solo il tipo; oppure scegli Codice, Configurazioni o Report."
+      },
+      {
+        "nome": "Analisi",
+        "spiegazione": "Con IA: il modello rivede ciò che trovano le regole. Solo regole: immediata e sempre uguale."
+      }
+    ],
+    "esempi": [
+      {
+        "etichetta": "Una cartella",
+        "testo": "C:\\progetti\\mio-sito"
+      },
+      {
+        "etichetta": "Configurazione",
+        "testo": "FROM python:3.12\nUSER root\nENV PASSWORD=segreta\n"
+      }
+    ]
+  }
+}

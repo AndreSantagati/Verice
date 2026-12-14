@@ -1,0 +1,35 @@
+"""
+Rende importabili i moduli di src/ senza installare il pacchetto, e tiene i test lontani
+dall'Ollama vero della macchina.
+
+I test girano senza modelli e senza rete: danno lo stesso esito su macOS, Linux e Windows.
+"""
+import os
+import sys
+
+RADICE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SRC = os.path.join(RADICE, "src")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _verice_senza_ollama_vero(monkeypatch):
+    """Nessun test di Verice interroga o scarica i modelli dell'Ollama vero della macchina:
+    i motori finti dei test usano gli URL standard (127.0.0.1:11434), e senza questo una
+    prova potrebbe togliere dalla memoria un modello che l'utente sta usando. I test che
+    provano la gestione della memoria passano a crea_app le loro sonde."""
+    server = sys.modules.get("verice.server")
+    if server is not None:
+        monkeypatch.setattr(server, "modelli_in_memoria",
+                            lambda motore, client=None: {"gestibile": motore.tipo == "ollama", "raggiungibile": False,
+                                                         "modelli": []})
+        monkeypatch.setattr(server, "scarica_modello",
+                            lambda motore, modello, client=None, timeout=3.0:
+                            {"ok": False, "modello": modello, "motivo": "test: Ollama finto"})
+        # Titolo proposto dal modello dopo la prima risposta (Blocco 1): spento, perché molti test
+        # contano le chiamate a chat_stream. I test dei titoli lo riaccendono.
+        monkeypatch.setattr(server, "TITOLO_DAL_MODELLO", False)
+    yield

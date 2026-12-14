@@ -1,0 +1,1144 @@
+"""
+Motore deterministico del Vulnerability Scanner: puro Python, nessuna dipendenza, nessuna rete.
+
+Ingressi:
+- testo incollato nel messaggio: blocchi ```lingua [file=nome] … ``` (uno per elemento) o tutto
+  il messaggio come un solo elemento; il tipo (Python, Dockerfile, .env, requirements, nginx,
+  YAML, JSON, JavaScript…) si indovina dalla lingua del blocco o dal contenuto;
+- output incollati di nmap, bandit (testo o JSON), trivy (tabella o JSON), semgrep (JSON);
+- `PATH: <percorso>` (chiave in maiuscolo a inizio riga): un file o una cartella locale, in
+  sola lettura. Si saltano .git, node_modules, ambienti virtuali, cartelle di build e di
+  dipendenze (dist, build, target, vendor, coverage…), cache, file binari, minimizzati, mappe e
+  lockfile; al massimo MAX_FILE file letti (prima il codice sorgente, poi configurazioni e
+  manifest, per ultimi test e documentazione: `livello_priorita`), MAX_BYTE_FILE per file e
+  MAX_BYTE_TOTALI in tutto; un collegamento simbolico che porta fuori dalla cartella scelta non
+  si segue. I file si leggono uno alla volta (`itera_da_percorso`): dei file letti da disco
+  restano solo i problemi e le righe attorno, non il testo intero.
+
+Controlli: le regole di `regole.json` (espressioni regolari riga per riga, o «controllo» con
+nome: controlli sull'albero sintattico Python e sui file requirements, implementati qui) e i
+lettori degli output degli strumenti. I finding si deduplicano, si ordinano per gravità e
+portano riga esatta ed estratto breve, con i segreti nascosti (`maschera`).
+"""
+import ast
+import json
+import os
+import re
+import stat
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+from .._sicurezza import nmap as NMAP
+
+PERCORSO_REGOLE = Path(__file__).with_name("regole.json")
+CATEGORIE = ("segreti", "injection", "deserializzazione", "crittografia", "configurazione", "dipendenze")
+SEVERITA = ("critica", "alta", "media", "bassa")
+ORDINE_SEVERITA = {s: i for i, s in enumerate(SEVERITA)}
+CONTROLLI = ("eval_exec", "subprocess_shell", "os_system", "sql_costruita", "pickle_loads", "yaml_load_insicuro",
+             "hash_debole", "tls_non_verificato", "debug_attivo", "bind_tutte_interfacce", "requirements_senza_pin")
+AMBITI = ("auto", "codice", "configurazioni", "output_tool")
+MIN_REGOLE = 20
+
+MAX_FILE = 2000
+MAX_BYTE_FILE = 256 * 1024
+# Tetto prudente sui byte letti in tutto: 2000 file da 256 KB sarebbero 500 MB. 64 MB bastano per
+# migliaia di sorgenti normali (scelto, non misurato su repository reali).
+MAX_BYTE_TOTALI = 64 * 1024 * 1024
+MAX_VOCI_VISITATE = 50_000        # file e cartelle guardati in tutto, anche se saltati (solo nomi)
+MAX_SALTATI_ELENCATI = 200        # esclusi elencati uno per uno nel rapporto; gli altri solo contati
+MAX_NOME_SALTATO = 300            # caratteri del percorso di un escluso nel rapporto
+MAX_CARATTERI_TESTO = 400_000     # testo incollato
+MAX_ESTRATTO = 160
+CARTELLE_SALTATE = {".git", ".hg", ".svn", "node_modules", ".venv", "venv", "env", "__pycache__", ".mypy_cache",
+                    ".pytest_cache", ".tox", ".ruff_cache", ".idea", ".gradle", "target", "dist-packages",
+                    "site-packages", ".next", ".terraform",
+                    # build, dipendenze copiate e cache dei framework: rumore nelle repository reali
+                    "dist", "build", "vendor", "coverage", ".nuxt", ".cache"}
+# File generati o enormi senza valore per l'analisi: minimizzati, bundle, mappe, lockfile.
+FILE_GENERATI = frozenset({"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "cargo.lock"})
+SUFFISSI_GENERATI = (".min.js", ".min.css", ".bundle.js", ".map")
+MOTIVO_GENERATO = "file generato (minimizzato, bundle, mappa o lockfile)"
+# Priorità di lettura (livello_priorita): cartelle dei sorgenti, dei test e della documentazione.
+CARTELLE_SORGENTI = frozenset({"src", "app", "lib", "pkg", "cmd", "internal", "server", "backend", "frontend"})
+CARTELLE_TEST = frozenset({"test", "tests", "__tests__", "spec", "specs", "fixture", "fixtures", "testdata", "e2e"})
+CARTELLE_DOC = frozenset({"docs", "doc", "documentation", "examples", "example", "esempi", "samples", "benchmarks",
+                          "bench"})
+ESTENSIONI_DOC = frozenset({".md", ".rst", ".txt", ".adoc", ".markdown", ".html", ".htm", ".csv", ".svg"})
+_NOMI_CONFIG = re.compile(r"(^|/)(dockerfile[^/]*|containerfile|[^/]*\.dockerfile|\.env[^/]*|requirements[^/]*\.txt|"
+                          r"pipfile|gemfile|makefile|procfile|package\.json|composer\.json|go\.mod|pom\.xml|"
+                          r"build\.gradle(\.kts)?|[^/]+\.(toml|ini|cfg|conf|ya?ml|json|properties|tf|xml))$", re.I)
+ESTENSIONI_BINARIE = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".pdf", ".zip", ".gz", ".tgz", ".bz2",
+                      ".xz", ".7z", ".rar", ".tar", ".exe", ".dll", ".so", ".dylib", ".bin", ".pyc", ".pyo", ".whl",
+                      ".jar", ".class", ".war", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".mov",
+                      ".avi", ".wav", ".sqlite", ".db", ".parquet", ".pkl", ".npy", ".onnx", ".gguf", ".safetensors"}
+ESTENSIONI_CODICE = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".sh", ".bash", ".zsh", ".php", ".rb",
+                     ".go", ".java", ".cs", ".ps1", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".rs", ".kt", ".kts",
+                     ".swift", ".scala", ".lua", ".pl", ".pm", ".r", ".dart", ".vue", ".svelte"}
+
+
+class ErroreRegole(ValueError):
+    """regole.json non conforme."""
+
+
+class ErroreInput(ValueError):
+    """Ingresso non utilizzabile (percorso inesistente, troppo grande…): detto all'utente così com'è."""
+
+
+# ---------- regole ----------
+
+_ID = re.compile(r"^[a-z][a-z0-9_]{2,47}$")
+
+
+def valida_regole(dati) -> dict:
+    """Le regole se sono conformi (con le espressioni già compilate in `_re`), altrimenti ErroreRegole."""
+    if not isinstance(dati, dict) or dati.get("versione") != 1:
+        raise ErroreRegole("serve un oggetto con «versione»: 1")
+    regole = dati.get("regole")
+    if not isinstance(regole, list) or len(regole) < MIN_REGOLE:
+        raise ErroreRegole(f"«regole» dev'essere una lista di almeno {MIN_REGOLE} voci")
+    visti = set()
+    for r in regole:
+        if not isinstance(r, dict) or not isinstance(r.get("id"), str) or not _ID.fullmatch(r["id"]):
+            raise ErroreRegole("ogni regola vuole un «id» valido (minuscole, cifre e _)")
+        dove = f"regola {r['id']}"
+        if r["id"] in visti:
+            raise ErroreRegole(f"{dove}: id ripetuto")
+        visti.add(r["id"])
+        for chiave, massimo in (("titolo", 80), ("rimedio_base", 400)):
+            if not isinstance(r.get(chiave), str) or not r[chiave].strip() or len(r[chiave]) > massimo:
+                raise ErroreRegole(f"{dove}: «{chiave}» dev'essere un testo di 1-{massimo} caratteri")
+        if r.get("categoria") not in CATEGORIE:
+            raise ErroreRegole(f"{dove}: «categoria» fra {', '.join(CATEGORIE)}")
+        if r.get("severita") not in SEVERITA:
+            raise ErroreRegole(f"{dove}: «severita» fra {', '.join(SEVERITA)}")
+        if not isinstance(r.get("cwe"), str) or not re.fullmatch(r"CWE-\d{1,4}", r["cwe"]):
+            raise ErroreRegole(f"{dove}: «cwe» nella forma CWE-123")
+        est = r.get("estensioni")
+        if not isinstance(est, list) or not est or not all(isinstance(e, str) and e.strip() for e in est):
+            raise ErroreRegole(f"{dove}: «estensioni» dev'essere una lista non vuota")
+        if ("pattern" in r) == ("controllo" in r):
+            raise ErroreRegole(f"{dove}: serve uno e uno solo fra «pattern» e «controllo»")
+        if "controllo" in r and r["controllo"] not in CONTROLLI:
+            raise ErroreRegole(f"{dove}: controllo sconosciuto {r['controllo']!r}")
+        for chiave in ("pattern", "escludi"):
+            if chiave in r:
+                if not isinstance(r[chiave], str) or not r[chiave]:
+                    raise ErroreRegole(f"{dove}: «{chiave}» dev'essere un'espressione regolare")
+                try:
+                    re.compile(r[chiave])
+                except re.error as e:
+                    raise ErroreRegole(f"{dove}: «{chiave}» non è un'espressione regolare valida ({e})") from e
+    return dati
+
+
+def carica_regole(percorso: Path = PERCORSO_REGOLE) -> dict:
+    try:
+        dati = json.loads(Path(percorso).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise ErroreRegole(f"{Path(percorso).name} illeggibile: {e}") from e
+    return valida_regole(dati)
+
+
+class Libreria:
+    """Le regole compilate una volta, più il mascheramento dei segreti che ne deriva."""
+
+    def __init__(self, dati: dict):
+        self.dati = dati
+        self.regole = dati["regole"]
+        self.per_id = {r["id"]: r for r in self.regole}
+        self._re = {r["id"]: re.compile(r["pattern"]) for r in self.regole if "pattern" in r}
+        self._escludi = {r["id"]: re.compile(r["escludi"]) for r in self.regole if "escludi" in r}
+        # Mascheramento: le regole dei segreti e quelle con il gruppo «segreto».
+        self._maschere = [self._re[r["id"]] for r in self.regole if "pattern" in r and
+                          (r["categoria"] == "segreti" or "(?P<segreto>" in r["pattern"])]
+
+    def maschera(self, testo: str) -> str:
+        """Il testo con i segreti riconosciuti sostituiti da «abcd…[nascosto]» (solo 4 caratteri
+        visibili) e le righe che sembrano il corpo di una chiave privata nascoste per intero."""
+        if not testo:
+            return testo or ""
+
+        def sostituisci(m):
+            if "segreto" in m.re.groupindex and m.group("segreto"):
+                s, (a, b) = m.group("segreto"), m.span("segreto")
+                testo_m = m.group(0)
+                return testo_m[:a - m.start()] + _nascondi(s) + testo_m[b - m.start():]
+            return _nascondi(m.group(0))
+        for r in self._maschere:
+            testo = r.sub(sostituisci, testo)
+        return re.sub(r"(?m)^([ \t]*)[A-Za-z0-9+/]{40,}={0,2}[ \t]*$", r"\1[nascosto]", testo)
+
+
+def _nascondi(s: str) -> str:
+    return (s[:4] + "…[nascosto]") if len(s) >= 12 else "[nascosto]"
+
+
+# ---------- elementi da analizzare ----------
+
+@dataclass
+class Elemento:
+    nome: str                 # nome del file (vero o indovinato: «snippet.py», «Dockerfile»…)
+    testo: str
+    origine: str              # "incollato" | "file"
+    percorso: str = ""        # relativo alla radice, per i file
+
+
+@dataclass
+class Scansione:
+    finding: list = field(default_factory=list)
+    analizzati: list = field(default_factory=list)      # [{"nome", "tipo", "righe"}]
+    saltati: list = field(default_factory=list)         # [{"nome", "motivo"}]
+    avvisi: list = field(default_factory=list)
+    strumenti: list = field(default_factory=list)       # output riconosciuti: ["nmap", ...]
+    radice: str = ""
+    # nome → testo intero, solo per il testo incollato (per il contesto della revisione IA)
+    testi: dict = field(default_factory=dict)
+    # nome → (righe totali, {numero: riga}): per i file letti da disco solo le righe attorno ai problemi
+    finestre: dict = field(default_factory=dict)
+    cartelle_escluse: int = 0
+    trovati_totali: int = 0          # file candidati trovati nella cartella (dopo esclusioni e filtri)
+    letti: int = 0                   # file effettivamente letti e analizzati
+    byte_letti: int = 0
+    troncato_per_tetto: bool = False  # il tetto dei file o dei byte ha lasciato fuori dei candidati
+
+
+# Percorso da leggere: solo come PRIMA riga del messaggio, perché un «PATH: /usr/bin» dentro uno
+# YAML incollato non deve far partire la lettura di una cartella. Il prefisso vale in qualunque
+# maiuscola/minuscola; senza prefisso basta una riga sola con la forma di un percorso.
+_PREFISSO = re.compile(r"\A\s*(PATH|PERCORSO|FILE)[ \t]*:[ \t]*([^\n]*?)[ \t]*(?:\r?\n|\Z)", re.I)
+_FORMA_PERCORSO = re.compile(r"""\A["']?(?:[A-Za-z]:[\\/]|\\\\[^\\\s]|~[\\/]|\.{1,2}[\\/]|/(?![/*]))""")
+_RIGA_CHIAVE = re.compile(r"(?m)^\s*-?\s*[\w.\"'-]+\s*:")
+
+
+def percorso_richiesto(testo: str) -> str | None:
+    """Il percorso che il messaggio chiede di leggere, senza virgolette, o None se il messaggio
+    è materiale da analizzare. ErroreInput se c'è il prefisso ma manca il percorso."""
+    t = testo or ""
+    if m := _PREFISSO.match(t):
+        resto = t[m.end():]
+        # «path: x» minuscolo seguito da altre chiavi è uno YAML, non una richiesta
+        if not m[1].isupper() and _RIGA_CHIAVE.search(resto):
+            return None
+        percorso = m[2].strip().strip("\"'").strip()
+        if not percorso:
+            raise ErroreInput(f"Dopo «{m[1]}:» manca il percorso del file o della cartella da analizzare.")
+        return percorso
+    riga = t.strip()
+    if riga and "\n" not in riga and _FORMA_PERCORSO.match(riga):
+        return riga.strip("\"'").strip()
+    return None
+_BLOCCO = re.compile(r"```([^\n`]*)\n(.*?)(?:```|\Z)", re.S)
+
+_LINGUE = {"python": "snippet.py", "py": "snippet.py", "python3": "snippet.py",
+           "javascript": "snippet.js", "js": "snippet.js", "typescript": "snippet.ts", "ts": "snippet.ts",
+           "jsx": "snippet.jsx", "tsx": "snippet.tsx", "dockerfile": "Dockerfile", "docker": "Dockerfile",
+           "yaml": "config.yaml", "yml": "config.yaml", "json": "config.json", "nginx": "nginx.conf",
+           "ini": "config.ini", "toml": "config.toml", "conf": "config.conf", "bash": "script.sh", "sh": "script.sh",
+           "shell": "script.sh", "zsh": "script.sh", "env": ".env", "dotenv": ".env", "requirements": "requirements.txt",
+           "pip": "requirements.txt"}
+
+
+def indovina_nome(testo: str, lingua: str = "") -> str:
+    """Il nome con cui trattare un testo incollato, dalla lingua del blocco o dal contenuto."""
+    lingua = (lingua or "").strip().lower()
+    if m := re.search(r"\bfile=(\S+)", lingua):
+        return Path(m[1].replace("\\", "/")).name or "snippet.txt"
+    if lingua.split() and lingua.split()[0] in _LINGUE:
+        return _LINGUE[lingua.split()[0]]
+    t = testo or ""
+    righe = [r.strip() for r in t.splitlines() if r.strip() and not r.strip().startswith("#")]
+    if re.search(r"(?im)^\s*FROM\s+\S+", t) and re.search(r"(?im)^\s*(RUN|COPY|CMD|ENTRYPOINT|WORKDIR|USER|ENV|EXPOSE|ADD)\b", t):
+        return "Dockerfile"
+    if re.search(r"(?m)^\s*(server|location|http|upstream)\b[^\n{]*\{", t) and re.search(r";\s*$", t, re.M):
+        return "nginx.conf"
+    if righe and all(re.match(r"^(export\s+)?[A-Za-z_][A-Za-z0-9_]*=", r) for r in righe):
+        return ".env"
+    requisito = re.compile(r"^(-r\s|-c\s|-e\s|--\S+|[A-Za-z0-9][A-Za-z0-9._-]*(\[[^\]]*\])?\s*((===?|>=|<=|~=|!=|>|<)\s*[^\s;#,]+\s*,?\s*)*(;.*)?$)")
+    if len(righe) >= 2 and all(requisito.match(r) for r in righe) and any("==" in r or ">=" in r for r in righe):
+        return "requirements.txt"
+    if t.strip()[:1] in "{[":
+        try:
+            json.loads(t)
+            return "config.json"
+        except ValueError:
+            pass
+    if _albero_python(t)[0] is not None and re.search(r"(?m)^\s*(import |from \S+ import|def |class |@|if __name__)|\w\(.*\)|^\s*\w+\s*=", t):
+        return "snippet.py"
+    if re.search(r"\b(function\s*\w*\s*\(|const |let |=>|require\(|document\.|window\.)", t):
+        return "snippet.js"
+    if len(righe) >= 2 and sum(bool(re.match(r"^-?\s*[\w.\"'-]+\s*:\s*(\S.*)?$", r)) for r in righe) >= 0.6 * len(righe):
+        return "config.yaml"
+    return "testo.txt"
+
+
+def strumento_di(testo: str) -> str | None:
+    """Quale output di strumento è il testo, o None."""
+    t = (testo or "").strip()
+    if not t:
+        return None
+    if t[:1] in "{[":
+        try:
+            dato = json.loads(t)
+        except ValueError:
+            dato = None
+        if isinstance(dato, dict):
+            risultati = dato.get("results")
+            if isinstance(risultati, list) and risultati and isinstance(risultati[0], dict):
+                if "test_id" in risultati[0]:
+                    return "bandit"
+                if "check_id" in risultati[0]:
+                    return "semgrep"
+            if isinstance(dato.get("Results"), list):
+                return "trivy"
+            if "results" in dato and "generated_at" in dato:
+                return "bandit"
+    if NMAP.e_output_nmap(t):
+        return "nmap"
+    if re.search(r"^>> Issue: \[B\d{3}", t, re.M):
+        return "bandit"
+    if re.search(r"\b(?:CVE-\d{4}-\d{4,}|GHSA-[\w-]+)\b", t) and re.search(r"[│|]", t) and \
+            re.search(r"\b(CRITICAL|HIGH|MEDIUM|LOW|UNKNOWN)\b", t):
+        return "trivy"
+    return None
+
+
+def _nome_incollato(corpo: str, lingua: str, ambito: str) -> str:
+    """Il nome di un testo incollato. L'ambito guida l'indovinello: con «codice» un testo non
+    riconosciuto si tratta come Python, con «configurazioni» come file di configurazione."""
+    if strumento_di(corpo):
+        return "output.txt"
+    nome = indovina_nome(corpo, lingua)
+    if nome == "testo.txt" and ambito == "codice":
+        return "snippet.py"
+    if nome == "testo.txt" and ambito == "configurazioni":
+        return "config.conf"
+    return nome
+
+
+def _numera_doppioni(nomi: list[str]) -> list[str]:
+    """Nomi uguali → «snippet_1.py», «snippet_2.py», …: ogni elemento ha il suo testo in
+    `scansione.testi` (senza, il secondo blocco sovrascriveva il primo, e contesto e righe dei
+    problemi del primo venivano dal secondo). Un nome nuovo non riusa mai un nome già presente."""
+    contati = {n: nomi.count(n) for n in nomi}
+    usati, visti, out = set(nomi), {}, []
+    for n in nomi:
+        if contati[n] == 1:
+            out.append(n)
+            continue
+        base, punto, est = n.rpartition(".") if "." in n.lstrip(".") else (n, "", "")
+        k = visti.get(n, 0)
+        while True:
+            k += 1
+            nuovo = f"{base}_{k}{punto}{est}"
+            if nuovo not in usati:
+                break
+        visti[n] = k
+        usati.add(nuovo)
+        out.append(nuovo)
+    return out
+
+
+def elementi_dal_testo(testo: str, ambito: str = "auto") -> list[Elemento]:
+    blocchi = [(lingua, corpo) for lingua, corpo in _BLOCCO.findall(testo or "") if corpo.strip()]
+    if blocchi:
+        nomi = _numera_doppioni([_nome_incollato(corpo, lingua, ambito) for lingua, corpo in blocchi])
+        return [Elemento(nome, corpo, "incollato") for nome, (_, corpo) in zip(nomi, blocchi)]
+    t = (testo or "").strip()
+    if not t:
+        return []
+    return [Elemento(_nome_incollato(t, "", ambito), t, "incollato")]
+
+
+# Apertura in sola lettura senza seguire un collegamento nell'ultimo componente (O_NOFOLLOW) e
+# senza bloccarsi su una FIFO senza scrittore (O_NONBLOCK; su un file normale non cambia nulla).
+# Su Windows i due flag non esistono: getattr(…, 0). O_BINARY serve solo lì.
+_FLAG_LETTURA = (os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) |
+                 getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+BYTE_CONTROLLO_BINARIO = 4096
+
+
+class _NonRegolare(OSError):
+    """Il percorso non è (più) un file normale: cartella, FIFO, dispositivo, socket."""
+
+
+def _leggi_limitato(percorso: Path, massimo: int) -> bytes | None:
+    """I byte del file, letti dallo stesso descrittore che si è controllato; None se supera `massimo`.
+
+    Tipo e dimensione si guardano con fstat sul descrittore aperto, non sul percorso: fra il
+    controllo e la lettura il file non può essere sostituito (TOCTOU). Si leggono al massimo
+    `massimo` + 1 byte, anche se il file cresce mentre lo si legge. _NonRegolare o OSError se
+    non si può leggere."""
+    fd = os.open(percorso, _FLAG_LETTURA)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise _NonRegolare(percorso)
+        if st.st_size > massimo:
+            return None
+        pezzi, letti = [], 0
+        while letti <= massimo:
+            pezzo = os.read(fd, min(65536, massimo + 1 - letti))
+            if not pezzo:
+                break
+            pezzi.append(pezzo)
+            letti += len(pezzo)
+        return None if letti > massimo else b"".join(pezzi)
+    finally:
+        os.close(fd)
+
+
+def e_rumore(relativo: str) -> bool:
+    """Vero per i file generati che non vale la pena leggere: minimizzati, bundle, mappe e lockfile."""
+    nome = relativo.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return nome in FILE_GENERATI or nome.endswith(SUFFISSI_GENERATI)
+
+
+def livello_priorita(relativo: str, focus=()) -> tuple:
+    """La chiave d'ordinamento predefinita (più piccola = letta prima), dal percorso relativo con «/»:
+
+    0. il file o la cartella in `focus` (percorsi relativi indicati in modo esplicito);
+    1. codice sorgente (estensioni di codice), prima quello sotto src/, app/, lib/…;
+    2. configurazioni e manifest utili (Dockerfile, .env, requirements, package.json, toml, yaml…);
+    3. test e fixture, poi ogni altro file di testo, per ultimi documentazione ed esempi.
+
+    A parità di livello vengono prima i file meno profondi, poi l'ordine alfabetico: così, quando
+    il tetto taglia, restano fuori test e documentazione e non i file che vengono dopo in ordine
+    alfabetico."""
+    rel = relativo.replace("\\", "/")
+    parti = rel.split("/")
+    profondita = len(parti)
+    for f in focus or ():
+        f = (f or "").replace("\\", "/").strip("/")
+        if f and (rel == f or rel.startswith(f + "/")):
+            return (0, 0, profondita, rel)
+    nome = parti[-1].lower()
+    cartelle = {c.lower() for c in parti[:-1]}
+    suffisso = Path(nome).suffix
+    if cartelle & CARTELLE_DOC:
+        return (3, 2, profondita, rel)
+    if cartelle & CARTELLE_TEST or nome.startswith("test_") or nome == "conftest.py" or \
+            re.search(r"(_test\.py|\.(test|spec)\.[cm]?[jt]sx?)$", nome):
+        return (3, 0, profondita, rel)
+    if suffisso in ESTENSIONI_CODICE:
+        sotto_sorgenti = 0 if parti[0].lower() in CARTELLE_SORGENTI else 1
+        return (1, sotto_sorgenti, profondita, rel)
+    if _NOMI_CONFIG.search(rel):
+        return (2, 0, profondita, rel)
+    return (3, 2 if suffisso in ESTENSIONI_DOC else 1, profondita, rel)
+
+
+def nota_tetto(scansione: Scansione) -> str:
+    """La nota trasparente per i rapporti quando il tetto ha lasciato fuori dei file, altrimenti ""."""
+    if not scansione.troncato_per_tetto:
+        return ""
+    return (f"Cartella grande: analizzati {scansione.letti} file su {scansione.trovati_totali} trovati, scelti per "
+            "priorità (prima il codice sorgente, poi configurazioni e manifest, per ultimi test, fixture e "
+            "documentazione). Per coprire il resto, restringi l'analisi a una sottocartella con `PATH:`.")
+
+
+def _leggi_candidato(f: Path, radice: Path, budget: int | None = None) -> tuple[str, object]:
+    """Un candidato letto con tutte le difese: ("ok", testo) | ("salta", motivo) | ("ignora", None)
+    per un collegamento a una sottocartella interna | ("budget", dimensione) se leggerlo farebbe
+    superare `budget` byte."""
+    try:
+        reale = f.resolve()
+    except OSError:
+        return "salta", "non leggibile"
+    if not reale.is_relative_to(radice):
+        return "salta", "collegamento che porta fuori dalla cartella scelta"
+    try:
+        st = os.lstat(reale)
+    except OSError:
+        return "salta", "non leggibile"
+    if stat.S_ISDIR(st.st_mode):
+        return "ignora", None           # collegamento a una sottocartella interna: os.walk non la segue
+    if not stat.S_ISREG(st.st_mode):
+        return "salta", "non è un file normale"
+    if reale.suffix.lower() in ESTENSIONI_BINARIE:
+        return "salta", "file binario"
+    if st.st_size > MAX_BYTE_FILE:
+        return "salta", f"oltre {MAX_BYTE_FILE // 1024} KB"
+    if budget is not None and st.st_size > budget:
+        return "budget", st.st_size
+    try:
+        dati = _leggi_limitato(reale, MAX_BYTE_FILE)
+    except _NonRegolare:
+        return "salta", "non è un file normale"
+    except OSError:
+        return "salta", "non leggibile"
+    if dati is None:                    # cresciuto dopo il controllo della dimensione
+        return "salta", f"oltre {MAX_BYTE_FILE // 1024} KB"
+    if b"\x00" in dati[:BYTE_CONTROLLO_BINARIO]:
+        return "salta", "file binario"
+    # Come read_text (e rimozione dell'eventuale BOM UTF-8 iniziale): a capo universali.
+    return "ok", dati.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def leggi_relativo(radice: str | Path, relativo: str) -> str:
+    """Rilegge un file già scelto (percorso relativo con «/» sotto `radice`) con le stesse difese
+    della prima lettura: Analisi repo rilegge così i pochi file che entrano nel contesto del
+    modello invece di tenere in memoria il testo di tutti. OSError se non si può più leggere."""
+    radice = Path(radice)
+    if relativo.startswith("/") or ".." in PurePosixPath(relativo).parts:
+        raise OSError(f"percorso non relativo alla radice: {relativo}")
+    esito, valore = _leggi_candidato(radice / relativo, radice)
+    if esito != "ok":
+        raise OSError(f"{relativo}: {valore or 'non è un file'}")
+    return valore
+
+
+def elementi_da_percorso(percorso: str, scansione: Scansione, *, max_file: int | None = None,
+                         priorita=None, cartelle_saltate=None, annullato=None,
+                         garantiti=None) -> list[Elemento]:
+    """I file da analizzare sotto `percorso`, tutti in una lista: vedi `itera_da_percorso`, che li
+    dà uno alla volta senza tenerli tutti in memoria. Firma e parametri di sempre."""
+    return list(itera_da_percorso(percorso, scansione, max_file=max_file, priorita=priorita,
+                                  cartelle_saltate=cartelle_saltate, annullato=annullato, garantiti=garantiti))
+
+
+def itera_da_percorso(percorso: str, scansione: Scansione, *, max_file: int | None = None,
+                      priorita=None, cartelle_saltate=None, annullato=None, garantiti=None,
+                      max_byte_totali: int | None = None, focus=()):
+    """I file da analizzare sotto `percorso`, in sola lettura, uno alla volta (un iteratore).
+
+    Il percorso si controlla subito (ErroreInput qui, non alla prima lettura); poi si raccolgono
+    solo i NOMI dei candidati, si ordinano per priorità e si leggono uno per volta: chi consuma
+    l'iteratore tiene solo quello che gli serve di ogni file.
+
+    Limiti: MAX_VOCI_VISITATE voci guardate (file e cartelle), `max_file` (MAX_FILE) file letti,
+    MAX_BYTE_FILE byte per file (mai letti oltre), `max_byte_totali` (MAX_BYTE_TOTALI) byte letti in
+    tutto, MAX_SALTATI_ELENCATI esclusi elencati uno per uno nel rapporto (gli altri solo contati).
+    A fine iterazione `scansione` porta trovati_totali, letti, byte_letti e troncato_per_tetto, e
+    fra gli avvisi la nota del tetto (`nota_tetto`).
+
+    `priorita`: funzione del percorso relativo (con «/») → chiave d'ordinamento, o None per non
+    leggere quel file; senza, `livello_priorita` (con `focus`). `cartelle_saltate` si aggiungono a
+    CARTELLE_SALTATE e si contano in `scansione.cartelle_escluse`; `garantiti` sono file da
+    considerare anche se la visita si è fermata prima; `annullato` (threading.Event) ferma tutto."""
+    max_file = MAX_FILE if max_file is None else max_file
+    max_byte_totali = MAX_BYTE_TOTALI if max_byte_totali is None else max_byte_totali
+    p = Path(os.path.expandvars(percorso.strip().strip("\"'"))).expanduser()
+    try:
+        esiste = p.exists()
+    except (OSError, ValueError):
+        esiste = False
+    if not esiste:
+        raise ErroreInput(f"Non ho analizzato niente: il percorso «{percorso}» non esiste su questo computer "
+                          "(o non è scritto per intero). Controllalo e riprova; le virgolette attorno vanno bene.")
+    cartella_scelta = p.is_dir()
+    try:
+        if cartella_scelta:
+            with os.scandir(p) as voci:
+                next(voci, None)
+        else:
+            if not stat.S_ISREG(os.stat(p).st_mode):
+                raise ErroreInput(f"Non ho analizzato niente: «{percorso}» non è né un file normale né una cartella "
+                                  "(una FIFO, un dispositivo, un socket…).")
+            os.close(os.open(p, _FLAG_LETTURA & ~getattr(os, "O_NOFOLLOW", 0)))   # qui il collegamento si segue
+    except OSError as e:
+        raise ErroreInput(f"Non ho analizzato niente: il percorso «{percorso}» esiste ma non è accessibile "
+                          f"({type(e).__name__}). Controlla i permessi.") from e
+    # La radice e i file si confrontano risolti: su macOS /tmp e /var sono collegamenti a
+    # /private/tmp e /private/var, e si cammina dalla radice risolta perché i nomi relativi
+    # restino puliti («src/app.py», non «../../tmp/…»). Un collegamento interno che porta
+    # fuori dalla radice resta bloccato più sotto.
+    if cartella_scelta:
+        radice = p.resolve()
+        candidati: list[Path] = []
+    else:
+        # Un file solo: la radice è la sua cartella, NON quella in cui porta un eventuale
+        # collegamento. Così vale la stessa regola delle cartelle: un collegamento che porta
+        # fuori dalla cartella in cui sta non si segue.
+        radice = p.absolute().parent.resolve()
+        candidati = [radice / p.name]
+        if not candidati[0].resolve().is_relative_to(radice):
+            raise ErroreInput(f"Non ho analizzato niente: «{percorso}» è un collegamento a un file fuori dalla sua "
+                              "cartella, e i collegamenti che escono dalla cartella scelta non si seguono. Indica "
+                              "direttamente il file di destinazione.")
+    scansione.radice = str(radice)
+    fermo = (lambda: annullato is not None and annullato.is_set())
+    extra_saltate = frozenset(cartelle_saltate or ())
+    tutte_saltate = CARTELLE_SALTATE | extra_saltate
+    if cartella_scelta:
+        visitate, troncata = 0, False
+        for cartella, sottocartelle, file in os.walk(radice, followlinks=False):
+            if fermo():
+                break
+            if extra_saltate:
+                scansione.cartelle_escluse += sum(1 for d in sottocartelle if d in extra_saltate)
+            sottocartelle[:] = sorted(d for d in sottocartelle if d not in tutte_saltate)
+            for nome in sorted(file):
+                if fermo():
+                    troncata = True
+                    break
+                # Il tetto si controlla file per file: una cartella con centinaia di migliaia di
+                # file non deve riempire `candidati` prima del controllo.
+                if visitate >= MAX_VOCI_VISITATE:
+                    troncata = True
+                    break
+                visitate += 1
+                candidati.append(Path(cartella) / nome)
+            visitate += len(sottocartelle)
+            if fermo():
+                break
+            if troncata or visitate > MAX_VOCI_VISITATE:
+                scansione.avvisi.append(f"La cartella è molto grande: ho guardato solo le prime {MAX_VOCI_VISITATE} voci.")
+                break
+        if garantiti and not fermo():
+            visti_c = {os.path.normcase(str(c)) for c in candidati}
+            for g in garantiti:
+                gp = Path(g)
+                norm = os.path.normcase(str(gp))
+                if norm not in visti_c and gp.exists():
+                    candidati.append(gp)
+                    visti_c.add(norm)
+    if fermo():
+        return iter(())
+
+    elencati = len(scansione.saltati)
+    non_elencati = 0
+
+    def salta(nome: str, motivo: str) -> None:
+        nonlocal elencati, non_elencati
+        if elencati < MAX_SALTATI_ELENCATI:
+            scansione.saltati.append({"nome": nome[:MAX_NOME_SALTATO], "motivo": motivo})
+            elencati += 1
+        else:
+            non_elencati += 1
+
+    def relativo_di(f: Path) -> str:
+        return (os.path.relpath(f, radice) if f != radice else f.name).replace("\\", "/")
+
+    # Solo nomi: si scartano fuori ambito, generati e binari (per estensione), poi si ordina.
+    chiave_di = priorita if priorita is not None else (lambda rel: livello_priorita(rel, focus))
+    scelti, fuori = [], 0
+    for f in candidati:
+        rel = relativo_di(f)
+        chiave = chiave_di(rel)
+        if chiave is None:
+            fuori += 1
+        elif e_rumore(rel):
+            salta(rel, MOTIVO_GENERATO)
+        elif f.suffix.lower() in ESTENSIONI_BINARIE:
+            salta(rel, "file binario")
+        else:
+            scelti.append((chiave, rel, f))
+    del candidati
+    scelti.sort(key=lambda x: x[0])
+    if fuori:
+        scansione.saltati.append({"nome": "…", "motivo": f"{fuori} file non letti: fuori dall'ambito dell'analisi"})
+    scansione.trovati_totali = len(scelti)
+
+    def leggi():
+        nonlocal elencati, non_elencati
+        oltre, motivo_oltre = 0, ""
+        for indice, (_, rel, f) in enumerate(scelti):
+            if fermo():
+                break
+            if scansione.letti >= max_file:
+                # Raggiunto il tetto: niente più aperture né letture, gli altri si contano soltanto.
+                oltre, motivo_oltre = len(scelti) - indice, f"oltre il limite di {max_file} file"
+                break
+            esito, valore = _leggi_candidato(f, radice, max_byte_totali - scansione.byte_letti)
+            if esito == "budget":
+                oltre = len(scelti) - indice
+                motivo_oltre = f"oltre il tetto di {max_byte_totali // 2**20} MB letti in tutto"
+                break
+            if esito == "salta":
+                salta(rel, valore)
+                continue
+            if esito == "ignora":
+                continue
+            scansione.letti += 1
+            scansione.byte_letti += len(valore.encode("utf-8"))
+            yield Elemento(f.name, valore, "file", rel)
+        if oltre:
+            scansione.troncato_per_tetto = True
+            for _, rel, _f in scelti[len(scelti) - oltre:]:
+                salta(rel, motivo_oltre)
+        if non_elencati:
+            scansione.saltati.append({"nome": "…", "motivo": f"altri {non_elencati} esclusi, non elencati (l'elenco "
+                                                             f"si ferma a {MAX_SALTATI_ELENCATI})"})
+        if oltre:
+            scansione.avvisi.append(nota_tetto(scansione))
+    return leggi()
+
+
+# ---------- abbinamento regole ↔ file ----------
+
+def applicabile(regola: dict, nome: str) -> bool:
+    b = nome.lower()
+    for e in regola["estensioni"]:
+        e = e.lower()
+        if e == "*":
+            return True
+        if e.startswith("."):
+            if b.endswith(e) or b == e or b.startswith(e + "."):
+                return True
+        elif b == e or b.startswith(e):
+            return True
+    return False
+
+
+def tipo_di(nome: str) -> str:
+    b = nome.lower()
+    if b.startswith(("dockerfile", "containerfile")) or b.endswith(".dockerfile"):
+        return "configurazioni"
+    return "codice" if Path(b).suffix in ESTENSIONI_CODICE else "configurazioni"
+
+
+# ---------- controlli Python (albero sintattico) ----------
+
+def _albero_python(testo: str):
+    """(albero, righe tolte in testa) o (None, 0). Prova anche togliendo fino a due righe di
+    introduzione («Controlla questo codice:») prima del codice; accetta file vuoti e BOM UTF-8."""
+    pulito = (testo or "").lstrip("\ufeff")
+    if not pulito.strip():
+        return ast.parse(""), 0
+    righe = pulito.splitlines()
+    for salta in range(0, min(3, len(righe))):
+        try:
+            return ast.parse("\n".join(righe[salta:])), salta
+        except (SyntaxError, ValueError):
+            continue
+    return None, 0
+
+
+def _alias(albero) -> dict:
+    alias = {}
+    for n in ast.walk(albero):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                alias[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(n, ast.ImportFrom) and n.module:
+            for a in n.names:
+                alias[a.asname or a.name] = f"{n.module}.{a.name}"
+    return alias
+
+
+def _nome(nodo, alias) -> str | None:
+    if isinstance(nodo, ast.Name):
+        return alias.get(nodo.id, nodo.id)
+    if isinstance(nodo, ast.Attribute):
+        base = _nome(nodo.value, alias)
+        return f"{base}.{nodo.attr}" if base else None
+    return None
+
+
+def _costante(nodo, valore) -> bool:
+    return isinstance(nodo, ast.Constant) and nodo.value is valore if isinstance(valore, bool) else \
+        isinstance(nodo, ast.Constant) and nodo.value == valore
+
+
+def _stringa_dinamica(nodo) -> bool:
+    """Testo costruito incollando valori: f-string con campi, «+» o «%» con un testo, .format()."""
+    if isinstance(nodo, ast.JoinedStr):
+        return any(isinstance(v, ast.FormattedValue) for v in nodo.values)
+    if isinstance(nodo, ast.BinOp) and isinstance(nodo.op, (ast.Add, ast.Mod)):
+        lati = (nodo.left, nodo.right)
+        return any(isinstance(x, ast.Constant) and isinstance(x.value, str) for x in lati) or \
+            any(_stringa_dinamica(x) for x in lati)
+    if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "format":
+        return isinstance(nodo.func.value, ast.Constant) and isinstance(nodo.func.value.value, str)
+    return False
+
+
+_SUBPROCESS = {f"subprocess.{f}" for f in ("run", "call", "check_call", "check_output", "Popen")}
+_DESERIALIZZA = {"pickle.load", "pickle.loads", "cPickle.load", "cPickle.loads", "_pickle.load", "_pickle.loads",
+                 "dill.load", "dill.loads", "marshal.load", "marshal.loads", "shelve.open", "jsonpickle.decode",
+                 "pandas.read_pickle", "joblib.load"}
+_LOADER_SICURI = {"SafeLoader", "CSafeLoader", "BaseLoader"}
+_TUTTE = {"0.0.0.0", "::", ""}
+
+
+def controlli_python(albero) -> list[tuple[str, int]]:
+    """[(controllo, riga)] trovati nell'albero."""
+    alias, trovati = _alias(albero), []
+    for n in ast.walk(albero):
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Attribute) and t.attr == "check_hostname" and _costante(n.value, False):
+                    trovati.append(("tls_non_verificato", n.lineno))
+                if isinstance(t, ast.Attribute) and t.attr == "verify_mode" and _nome(n.value, alias) == "ssl.CERT_NONE":
+                    trovati.append(("tls_non_verificato", n.lineno))
+            continue
+        if not isinstance(n, ast.Call):
+            continue
+        nome = _nome(n.func, alias) or ""
+        kw = {k.arg: k.value for k in n.keywords if k.arg}
+        attr = n.func.attr if isinstance(n.func, ast.Attribute) else ""
+        if nome in ("eval", "exec") and n.args and not all(isinstance(a, ast.Constant) for a in n.args):
+            trovati.append(("eval_exec", n.lineno))
+        if (nome in _SUBPROCESS and _costante(kw.get("shell"), True)) or nome in ("subprocess.getoutput",
+                                                                                 "subprocess.getstatusoutput"):
+            trovati.append(("subprocess_shell", n.lineno))
+        if nome in ("os.system", "os.popen", "commands.getoutput"):
+            trovati.append(("os_system", n.lineno))
+        if (attr in ("execute", "executemany", "executescript", "raw", "mogrify") or
+                nome in ("sqlalchemy.text", "sqlalchemy.sql.text")) and n.args and _stringa_dinamica(n.args[0]):
+            trovati.append(("sql_costruita", n.lineno))
+        if nome in _DESERIALIZZA or nome.endswith(".read_pickle"):
+            trovati.append(("pickle_loads", n.lineno))
+        if nome in ("yaml.unsafe_load", "yaml.unsafe_load_all"):
+            trovati.append(("yaml_load_insicuro", n.lineno))
+        elif nome in ("yaml.load", "yaml.load_all"):
+            loader = kw.get("Loader") or (n.args[1] if len(n.args) > 1 else None)
+            if loader is None or (_nome(loader, alias) or "").rsplit(".", 1)[-1] not in _LOADER_SICURI:
+                trovati.append(("yaml_load_insicuro", n.lineno))
+        if nome in ("hashlib.md5", "hashlib.sha1") and not _costante(kw.get("usedforsecurity"), False):
+            trovati.append(("hash_debole", n.lineno))
+        if nome == "hashlib.new" and n.args and isinstance(n.args[0], ast.Constant) and \
+                str(n.args[0].value).lower() in ("md5", "sha1") and not _costante(kw.get("usedforsecurity"), False):
+            trovati.append(("hash_debole", n.lineno))
+        if _costante(kw.get("verify"), False) or nome == "ssl._create_unverified_context" or \
+                any(_nome(a, alias) == "ssl.CERT_NONE" for a in [*n.args, *kw.values()]):
+            trovati.append(("tls_non_verificato", n.lineno))
+        if attr == "run" and _costante(kw.get("debug"), True):
+            trovati.append(("debug_attivo", n.lineno))
+        host = kw.get("host")
+        if isinstance(host, ast.Constant) and host.value in ("0.0.0.0", "::"):
+            trovati.append(("bind_tutte_interfacce", n.lineno))
+        if attr == "bind" and n.args and isinstance(n.args[0], ast.Tuple) and n.args[0].elts and \
+                isinstance(n.args[0].elts[0], ast.Constant) and n.args[0].elts[0].value in _TUTTE:
+            trovati.append(("bind_tutte_interfacce", n.lineno))
+    return trovati
+
+
+_REQUISITO = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*(.*)$")
+
+
+def requirements_senza_pin(testo: str) -> list[int]:
+    """Righe di un requirements con un pacchetto senza versione esatta («==1.2.3» o «===…»):
+    «requests», «requests>=2», «requests==2.*». Opzioni (-r, --hash), URL e righe di
+    continuazione non sono pacchetti e si saltano."""
+    righe = []
+    for n, riga in enumerate(testo.splitlines(), 1):
+        r = riga.split(" #", 1)[0].strip().rstrip("\\").strip()
+        r = re.sub(r"\s--hash[= ]\S+", "", r).strip()
+        if not r or r.startswith(("#", "-", "git+", "http://", "https://", "file:", ".")) or " @ " in r:
+            continue
+        m = _REQUISITO.match(r)
+        if not m:
+            continue
+        vincolo = m[3].split(";", 1)[0].strip()
+        if not re.fullmatch(r"===?\s*[^\s,*]+", vincolo):
+            righe.append(n)
+    return righe
+
+
+# ---------- strumenti ----------
+
+_SEV_STRUMENTO = {"critical": "critica", "high": "alta", "medium": "media", "moderate": "media", "low": "bassa",
+                  "unknown": "bassa", "info": "bassa", "error": "alta", "warning": "media", "undefined": "bassa"}
+
+
+def _sev(valore) -> str:
+    return _SEV_STRUMENTO.get(str(valore or "").strip().lower(), "bassa")
+
+
+def leggi_nmap(testo: str, nome: str) -> list[dict]:
+    out = []
+    for p in NMAP.leggi(testo):
+        if not p["stato"].startswith("open"):
+            continue
+        v = NMAP.valuta_porta(p)
+        dove = f"{p['host']} · {p['porta']}/{p['protocollo']}" if p["host"] else f"{p['porta']}/{p['protocollo']}"
+        servizio = p["servizio"] + (f" ({p['versione']})" if p["versione"] else "")
+        out.append(_finding(f"nmap_{p['porta']}_{p['protocollo']}",
+                            f"{v['nome']} esposto: {v['motivo']}" if v["sensibile"] else f"Porta aperta: {servizio}",
+                            "configurazione", v["severita"], v["cwe"], nome, p["riga"],
+                            f"{p['porta']}/{p['protocollo']} {p['stato']} {servizio}", v["rimedio"], "nmap",
+                            dove=dove))
+    return out
+
+
+_BANDIT_ISSUE = re.compile(r"^>> Issue: \[(B\d{3})(?::(\w+))?\]\s*(.*)$")
+_BANDIT_SEV = re.compile(r"Severity:\s*(\w+)\s+Confidence:\s*(\w+)")
+_BANDIT_CWE = re.compile(r"CWE:\s*(CWE-\d+)")
+_BANDIT_LUOGO = re.compile(r"Location:\s*(.+?):(\d+)(?::\d+)?\s*$")
+
+
+def leggi_bandit(testo: str, nome: str) -> list[dict]:
+    t = testo.strip()
+    out = []
+    if t[:1] == "{":
+        try:
+            dato = json.loads(t)
+        except ValueError:
+            dato = {}
+        for r in dato.get("results") or []:
+            if not isinstance(r, dict):
+                continue
+            cwe = (r.get("issue_cwe") or {}).get("id")
+            codice = str(r.get("code") or "").strip().splitlines()
+            out.append(_finding(f"bandit_{r.get('test_id', '')}".lower(), f"{r.get('issue_text', '')} ({r.get('test_id', '')})",
+                                "injection" if str(cwe) in ("78", "89", "95") else "configurazione",
+                                _sev(r.get("issue_severity")), f"CWE-{cwe}" if cwe else "CWE-710",
+                                str(r.get("filename") or nome), int(r.get("line_number") or 0),
+                                codice[0] if codice else "",
+                                f"Vedi la regola Bandit {r.get('test_id', '')} ({r.get('test_name', '')}).", "bandit",
+                                confidenza=str(r.get("issue_confidence") or "").lower()))
+        return out
+    corrente = None
+    for riga in t.splitlines():
+        s = riga.strip()
+        if m := _BANDIT_ISSUE.match(s):
+            corrente = {"id": m[1], "nome": m[2] or "", "testo": m[3].strip(), "sev": "", "conf": "", "cwe": ""}
+        elif corrente and (m := _BANDIT_SEV.search(s)):
+            corrente["sev"], corrente["conf"] = m[1], m[2]
+        elif corrente and (m := _BANDIT_CWE.search(s)):
+            corrente["cwe"] = m[1]
+        elif corrente and (m := _BANDIT_LUOGO.search(s)):
+            cwe = corrente["cwe"] or "CWE-710"
+            out.append(_finding(f"bandit_{corrente['id']}".lower(), f"{corrente['testo']} ({corrente['id']})",
+                                "injection" if cwe in ("CWE-78", "CWE-89", "CWE-95") else "configurazione",
+                                _sev(corrente["sev"]), cwe, m[1].strip(), int(m[2]), "",
+                                f"Vedi la regola Bandit {corrente['id']} ({corrente['nome']}).", "bandit",
+                                confidenza=corrente["conf"].lower()))
+            corrente = None
+    return out
+
+
+def _trivy_finding(pacchetto, vid, sev, installata, corretta, titolo, bersaglio, nome) -> dict:
+    rimedio = (f"Aggiorna {pacchetto} alla versione {corretta} o successiva." if corretta else
+               f"Non c'è ancora una versione corretta di {pacchetto}: valuta se sostituirlo o limitare l'uso della parte vulnerabile.")
+    return _finding(f"trivy_{vid}".lower().replace("-", "_"), f"{vid} in {pacchetto} {installata}".strip()
+                    + (f": {titolo}" if titolo else ""), "dipendenze", _sev(sev), "CWE-1395", bersaglio or nome, 0,
+                    f"{pacchetto} {installata} → {corretta or 'nessuna correzione'}", rimedio, "trivy", riferimento=vid)
+
+
+def leggi_trivy(testo: str, nome: str) -> list[dict]:
+    t = testo.strip()
+    out = []
+    if t[:1] == "{":
+        try:
+            dato = json.loads(t)
+        except ValueError:
+            dato = {}
+        for risultato in dato.get("Results") or []:
+            for v in (risultato or {}).get("Vulnerabilities") or []:
+                out.append(_trivy_finding(v.get("PkgName", ""), v.get("VulnerabilityID", ""), v.get("Severity"),
+                                          v.get("InstalledVersion", ""), v.get("FixedVersion", ""),
+                                          (v.get("Title") or "")[:120], risultato.get("Target", ""), nome))
+        return out
+    pacchetto, intestazione = "", None
+    for riga in t.splitlines():
+        if not re.search(r"[│|]", riga):
+            continue
+        celle = [c.strip() for c in re.split(r"[│|]", riga)[1:-1]]
+        if any(c in ("Library", "Package") for c in celle) and "Vulnerability" in celle:
+            intestazione = celle
+            continue
+        idx = next((i for i, c in enumerate(celle) if re.fullmatch(r"(CVE-\d{4}-\d{4,}|GHSA-[\w-]+)", c)), None)
+        if idx is None:
+            continue
+        cella = lambda nome_col, ripiego: (celle[intestazione.index(nome_col)] if intestazione and  # noqa: E731
+                                           nome_col in intestazione and intestazione.index(nome_col) < len(celle)
+                                           else ripiego)
+        if celle[0] and celle[0] != celle[idx]:
+            pacchetto = celle[0]
+        sev = next((c for c in celle if c.upper() in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")), "")
+        out.append(_trivy_finding(pacchetto, celle[idx], sev, cella("Installed Version", ""),
+                                  cella("Fixed Version", ""), cella("Title", "")[:120], "", nome))
+    return out
+
+
+def leggi_semgrep(testo: str, nome: str) -> list[dict]:
+    try:
+        dato = json.loads(testo)
+    except ValueError:
+        return []
+    out = []
+    for r in dato.get("results") or []:
+        if not isinstance(r, dict):
+            continue
+        extra = r.get("extra") or {}
+        cwe_meta = (extra.get("metadata") or {}).get("cwe") or []
+        cwe_meta = cwe_meta if isinstance(cwe_meta, list) else [cwe_meta]
+        m = re.search(r"CWE-\d+", " ".join(map(str, cwe_meta)))
+        out.append(_finding("semgrep_" + re.sub(r"[^a-z0-9_]", "_", str(r.get("check_id", "")).lower())[-40:],
+                            str(extra.get("message") or r.get("check_id", ""))[:160], "configurazione",
+                            _sev(extra.get("severity")), m[0] if m else "CWE-710", str(r.get("path") or nome),
+                            int((r.get("start") or {}).get("line") or 0), str(extra.get("lines") or "").strip()[:200],
+                            f"Vedi la regola Semgrep {r.get('check_id', '')}.", "semgrep"))
+    return out
+
+
+LETTORI = {"nmap": leggi_nmap, "bandit": leggi_bandit, "trivy": leggi_trivy, "semgrep": leggi_semgrep}
+
+
+# ---------- scansione ----------
+
+def _finding(regola, titolo, categoria, severita, cwe, file, riga, estratto, rimedio, origine, **extra) -> dict:
+    return {"regola": regola, "titolo": titolo, "categoria": categoria, "severita": severita, "cwe": cwe,
+            "file": file, "riga": riga, "estratto": estratto, "rimedio": rimedio, "origine": origine, **extra}
+
+
+def _estratto(libreria: Libreria, riga: str) -> str:
+    t = libreria.maschera(riga.strip())
+    return t if len(t) <= MAX_ESTRATTO else t[:MAX_ESTRATTO] + "…"
+
+
+def analizza_elemento(el: Elemento, libreria: Libreria, ambito: str, scansione: Scansione) -> list[dict]:
+    nome_file = el.percorso or el.nome
+    # Un sorgente letto da disco resta codice anche se nei commenti o nelle stringhe ha righe
+    # che sembrano l'output di uno strumento (per esempio il lettore di nmap con i suoi esempi).
+    sorgente = el.origine == "file" and Path(el.nome.lower()).suffix in ESTENSIONI_CODICE
+    strumento = None if sorgente else strumento_di(el.testo)
+    if strumento:
+        if ambito in ("auto", "output_tool"):
+            scansione.strumenti.append(strumento)
+            scansione.analizzati.append({"nome": nome_file, "tipo": f"output di {strumento}",
+                                         "righe": el.testo.count("\n") + 1})
+            return [{**f, "estratto": _estratto(libreria, f["estratto"])} for f in LETTORI[strumento](el.testo, nome_file)]
+        scansione.saltati.append({"nome": nome_file, "motivo": f"output di {strumento}, fuori dall'ambito scelto"})
+        return []
+    if ambito == "output_tool":
+        scansione.saltati.append({"nome": nome_file, "motivo": "non è un output di nmap, bandit, trivy o semgrep"})
+        return []
+    tipo = tipo_di(el.nome)
+    # Il filtro per tipo vale per i file di una cartella; il testo incollato l'ha scelto l'utente.
+    if el.origine == "file" and ambito in ("codice", "configurazioni") and tipo != ambito:
+        scansione.saltati.append({"nome": nome_file, "motivo": f"{'codice' if tipo == 'codice' else 'configurazione'}, "
+                                                               f"fuori dall'ambito scelto"})
+        return []
+    righe = el.testo.splitlines()
+    scansione.analizzati.append({"nome": nome_file, "tipo": tipo, "righe": len(righe)})
+    if el.origine != "file":
+        scansione.testi[nome_file] = el.testo       # testo incollato: già nel messaggio, si tiene intero
+    out = []
+
+    def aggiungi(regola, riga):
+        testo_riga = righe[riga - 1] if 0 < riga <= len(righe) else ""
+        out.append(_finding(regola["id"], regola["titolo"], regola["categoria"], regola["severita"], regola["cwe"],
+                            nome_file, riga, _estratto(libreria, testo_riga), regola["rimedio_base"],
+                            "controllo" if "controllo" in regola else "regola"))
+
+    per_controllo = {r["controllo"]: r for r in libreria.regole if "controllo" in r and applicabile(r, el.nome)}
+    for regola in libreria.regole:
+        if "pattern" not in regola or not applicabile(regola, el.nome):
+            continue
+        espressione, escludi = libreria._re[regola["id"]], libreria._escludi.get(regola["id"])
+        for n, riga in enumerate(righe, 1):
+            for m in espressione.finditer(riga):
+                valore = m.group("segreto") if "segreto" in espressione.groupindex else m.group(0)
+                if escludi and valore and escludi.search(valore):
+                    continue
+                aggiungi(regola, n)
+                break
+    if el.nome.lower().endswith(".py") and any(c in per_controllo for c in CONTROLLI if c != "requirements_senza_pin"):
+        albero, salta = _albero_python(el.testo)
+        if albero is None:
+            scansione.avvisi.append(f"{nome_file}: il codice Python non si analizza (errore di sintassi): "
+                                    f"solo i controlli riga per riga.")
+        else:
+            for controllo, riga in controlli_python(albero):
+                if controllo in per_controllo:
+                    aggiungi(per_controllo[controllo], riga + salta)
+    if "requirements_senza_pin" in per_controllo:
+        for riga in requirements_senza_pin(el.testo):
+            aggiungi(per_controllo["requirements_senza_pin"], riga)
+    if el.origine == "file" and out:
+        # Di un file letto da disco restano solo le righe attorno ai problemi (±RIGHE_CONTESTO):
+        # con 2000 file non si tengono in memoria tutti i sorgenti per la revisione IA.
+        utili = sorted({n for f in out for n in range(f["riga"] - RIGHE_CONTESTO, f["riga"] + RIGHE_CONTESTO + 1)
+                        if 0 < n <= len(righe)})
+        scansione.finestre[nome_file] = (len(righe), {n: righe[n - 1] for n in utili})
+    return out
+
+
+def deduplica(finding: list[dict]) -> list[dict]:
+    """Una voce per (regola, file, riga); per i segreti una per (file, riga), la più grave.
+    Poi l'ordine: gravità, file, riga."""
+    visti, out = {}, []
+    for f in finding:
+        chiave = ("segreti", f["file"], f["riga"]) if f["categoria"] == "segreti" and f["riga"] else \
+            (f["regola"], f["file"], f["riga"], f.get("riferimento"))
+        if chiave in visti:
+            i = visti[chiave]
+            if ORDINE_SEVERITA[f["severita"]] < ORDINE_SEVERITA[out[i]["severita"]]:
+                out[i] = f
+            continue
+        visti[chiave] = len(out)
+        out.append(f)
+    return sorted(out, key=lambda f: (ORDINE_SEVERITA[f["severita"]], f["file"], f["riga"], f["regola"]))
+
+
+def scansiona(testo: str, ambito: str, libreria: Libreria) -> Scansione:
+    """La scansione completa del messaggio. ErroreInput se il percorso non va."""
+    ambito = ambito if ambito in AMBITI else "auto"
+    s = Scansione()
+    if len(testo or "") > MAX_CARATTERI_TESTO:
+        raise ErroreInput(f"Il testo incollato è troppo lungo ({len(testo)} caratteri, al massimo "
+                          f"{MAX_CARATTERI_TESTO}): usa PATH: con il percorso della cartella.")
+    percorso = percorso_richiesto(testo)
+    # Da una cartella i file arrivano uno alla volta: di ciascuno restano i problemi e le righe
+    # attorno, il testo si lascia andare prima di leggere il successivo.
+    elementi = itera_da_percorso(percorso, s) if percorso is not None else elementi_dal_testo(testo, ambito)
+    trovati = []
+    for el in elementi:
+        trovati += analizza_elemento(el, libreria, ambito, s)
+        del el
+    s.finding = deduplica(trovati)
+    for i, f in enumerate(s.finding, 1):
+        f["id"] = f"F{i}"
+    return s
+
+
+# Contesto per la revisione IA: ±4 righe attorno a quella segnalata (9 in tutto). Le righe di
+# contesto si tagliano più corte di quella segnalata, così il caso peggiore per problema (200 +
+# 8 × 150 = 1400 caratteri) resta quello delle vecchie ±3 righe a 200: i lotti non crescono.
+# Il contesto va SOLO al modello: nel JSON dei risultati resta l'estratto di una riga.
+RIGHE_CONTESTO = 4
+MAX_RIGA_SEGNALATA = 200
+MAX_RIGA_CONTESTO = 150
+SEGNO_RIGA = ">>>"
+
+
+def neutralizza(testo: str) -> str:
+    """Il testo senza i delimitatori del materiale mandato al modello («<<<», «>>>»): dentro il
+    materiale «>>>» lo scrive solo lo scanner, per segnare la riga del problema."""
+    return (testo or "").replace("<<<", "«««").replace(">>>", "»»»")
+
+
+def contesto(scansione: Scansione, finding: dict, libreria: Libreria, righe: int = RIGHE_CONTESTO) -> str:
+    """Le righe intorno a un finding (al più `righe` prima e dopo, nei limiti del file), numerate,
+    con i segreti nascosti e la riga del finding segnata da «>>>» dopo il numero:
+
+          41     def gestisci(dato):
+          42 >>>     eval(dato)
+
+    Per la revisione IA. Ogni riga è già neutralizzata (vedi `neutralizza`): il chiamante non
+    deve ripassarla, o cancellerebbe il segno. Senza il testo del file (output di uno strumento)
+    o senza riga: l'estratto, neutralizzato."""
+    testo = scansione.testi.get(finding["file"])
+    riga = finding.get("riga")
+    if testo:
+        tutte = testo.splitlines()
+        totale, presenti = len(tutte), {n: t for n, t in enumerate(tutte, 1)}
+    elif finding["file"] in scansione.finestre:          # file letto da disco: solo le righe tenute
+        totale, presenti = scansione.finestre[finding["file"]]
+    else:
+        return neutralizza(finding.get("estratto", ""))
+    if not isinstance(riga, int) or riga < 1 or riga > totale or riga not in presenti:
+        return neutralizza(finding.get("estratto", ""))
+    a, b = max(1, riga - righe), min(totale, riga + righe)
+    while a < riga and a not in presenti:
+        a += 1
+    while b > riga and b not in presenti:
+        b -= 1
+    # Prima si nasconde, poi si taglia e si numera: tagliare prima potrebbe spezzare un segreto
+    # (e lasciarne fuori una parte non riconosciuta), e il numero in testa impedirebbe di
+    # riconoscere le righe che sono il corpo di una chiave privata.
+    finestra = [presenti.get(n, "") for n in range(a, b + 1)]
+    mascherate = libreria.maschera("\n".join(finestra)).split("\n")
+    if len(mascherate) != len(finestra):
+        # Una regola futura che nasconde anche un a capo sposterebbe il segno «>>>» su un'altra
+        # riga: allora riga per riga, come le cerca analizza_elemento.
+        mascherate = [libreria.maschera(r) for r in finestra]
+    out = []
+    for n, t in zip(range(a, b + 1), mascherate):
+        massimo = MAX_RIGA_SEGNALATA if n == riga else MAX_RIGA_CONTESTO
+        t = neutralizza(t if len(t) <= massimo else t[:massimo] + "…")
+        out.append(f"{n:>4} {SEGNO_RIGA if n == riga else ' ' * len(SEGNO_RIGA)} {t}")
+    return "\n".join(out)

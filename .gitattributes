@@ -1,0 +1,13 @@
+# Fine riga fissi su ogni sistema
+* text=auto eol=lf
+# Script Unix: sempre LF, anche nel checkout Windows (un CR rompe lo shebang e bash)
+*.sh text eol=lf
+*.command text eol=lf
+# Script Windows: CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+# Binari
+*.png binary
+*.jpg binary
+*.pdf binary

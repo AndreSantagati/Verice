@@ -1,0 +1,212 @@
+"""
+Sandbox del Programmatore: esegue i test del codice generato in un container Docker isolato.
+
+Vincoli del container: niente rete, root in sola lettura, nessuna capability, utente non
+root, limiti di memoria, processi e CPU. Usa l'immagine nativa dell'host (arm64 su Apple
+Silicon, amd64 su x86_64), così non gira in emulazione, e passa i file via stdin in un tmpfs
+invece di montarli: nulla del filesystem dell'host entra nel container.
+
+Un container per esecuzione, rimosso alla fine anche in caso di timeout. `--pull never`:
+nessun download implicito; l'immagine si scarica una volta a mano (`docker pull IMMAGINE`).
+"""
+import json
+import platform
+import subprocess
+import time
+import uuid
+
+# python:3.12-slim, digest dell'indice multi-architettura (9 novembre 2026): risolve da sé
+# arm64 su Apple Silicon e amd64 su x86_64.
+IMMAGINE = "python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b"
+
+
+def piattaforma_nativa(machine: str | None = None) -> str:
+    """La piattaforma Docker nativa dell'host (evita l'emulazione QEMU)."""
+    arch = (machine if machine is not None else platform.machine()).lower()
+    if arch in ("arm64", "aarch64"):
+        return "linux/arm64"
+    return "linux/amd64"
+
+
+PIATTAFORMA = piattaforma_nativa()
+ETICHETTA = "verice.sandbox"
+MARCATORE = "@@ESITO_VERICE@@"
+MARCATORE_EVENTO = "@@EVENTO_VERICE@@"
+
+# Gira dentro il container: scrive i file in workdir, esegue i test unittest indicati, stampa
+# una riga per ogni test (start/done), con un watchdog faulthandler che nomina il test bloccato
+# e il suo stack, e stampa il riepilogo finale dopo il marcatore.
+AVVIO = r"""
+import faulthandler, io, json, os, sys, unittest
+dati = json.load(sys.stdin)
+workdir = dati.get("workdir") or "/work"
+per_test_timeout = float(dati.get("per_test_timeout") or 0.0)
+for rel, testo in dati["file"].items():
+    p = os.path.join(workdir, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(testo)
+sys.path.insert(0, workdir)
+os.chdir(workdir)
+esiti = {}
+def _emit(ev):
+    sys.stdout.write("@@EVENTO@@" + json.dumps(ev, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+class R(unittest.TextTestResult):
+    def startTest(self, t):
+        super().startTest(t)
+        tid = getattr(t, "id", lambda: str(t))()
+        _emit({"tipo": "start", "id": tid})
+        if per_test_timeout > 0:
+            faulthandler.dump_traceback_later(per_test_timeout, file=sys.stderr, exit=True)
+    def stopTest(self, t):
+        if per_test_timeout > 0:
+            faulthandler.cancel_dump_traceback_later()
+        tid = getattr(t, "id", lambda: str(t))()
+        st, det = esiti.get(tid, ["passato", ""])
+        _emit({"tipo": "done", "id": tid, "esito": st, "dettaglio": det[:2000]})
+        super().stopTest(t)
+    def addSuccess(self, t): super().addSuccess(t); esiti[t.id()] = ["passato", ""]
+    def addFailure(self, t, e): super().addFailure(t, e); esiti[t.id()] = ["fallito", self._exc_info_to_string(e, t)]
+    def addError(self, t, e):
+        super().addError(t, e)
+        esiti[getattr(t, "id", lambda: str(t))()] = ["errore", self._exc_info_to_string(e, t)]
+    def addSubTest(self, t, st, e):
+        # Senza questo, un test che fallisce solo in un subTest non chiama né addFailure
+        # né addSuccess e sparisce dal conteggio.
+        super().addSubTest(t, st, e)
+        if e is not None and esiti.get(t.id(), [""])[0] != "errore":
+            esiti[t.id()] = ["fallito" if issubclass(e[0], t.failureException) else "errore",
+                             self._exc_info_to_string(e, t)]
+suite = unittest.TestSuite()
+caricatore = unittest.TestLoader()
+for modulo in dati["moduli_test"]:
+    try:
+        suite.addTests(caricatore.loadTestsFromName(modulo))
+    except Exception as e:
+        esiti[modulo] = ["errore", f"import fallito: {type(e).__name__}: {e}"]
+        _emit({"tipo": "done", "id": modulo, "esito": "errore", "dettaglio": esiti[modulo][1]})
+unittest.TextTestRunner(stream=io.StringIO(), resultclass=R).run(suite)
+sys.stdout.write("\n" + "@@MARCATORE@@" + json.dumps(esiti) + "\n")
+sys.stdout.flush()
+""".replace("@@MARCATORE@@", MARCATORE).replace("@@EVENTO@@", MARCATORE_EVENTO)
+
+
+def comando(nome, memoria="512m", piattaforma=None):
+    return ["docker", "run", "--rm", "-i", "--pull", "never", "--name", nome, "--label", f"{ETICHETTA}=true",
+            "--platform", piattaforma or PIATTAFORMA, "--network", "none", "--read-only",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
+            "--user", "10001:10001", "--pids-limit", "64",
+            "--memory", memoria, "--memory-swap", memoria, "--cpus", "2",
+            "--tmpfs", "/work:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=700",
+            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777",
+            "--workdir", "/work", "--env", "PYTHONDONTWRITEBYTECODE=1",
+            IMMAGINE, "python", "-I", "-c", AVVIO]
+
+
+def _testo(val) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, bytes):
+        return val.decode("utf-8", errors="replace")
+    return str(val)
+
+
+def _eventi_parziali(stdout: str, stderr: str) -> tuple[dict, str | None]:
+    """Ricostruisce gli esiti per test dalle righe evento emesse prima di un timeout o di un
+    crash, e trova l'eventuale test rimasto bloccato."""
+    test: dict = {}
+    iniziato: str | None = None
+    for riga in stdout.splitlines():
+        if MARCATORE_EVENTO not in riga:
+            continue
+        try:
+            ev = json.loads(riga.split(MARCATORE_EVENTO, 1)[1].strip())
+        except Exception:
+            continue
+        tipo, tid = ev.get("tipo"), ev.get("id")
+        if tipo == "start" and tid:
+            iniziato = tid
+        elif tipo == "done" and tid:
+            test[tid] = {"esito": ev.get("esito", "errore"), "dettaglio": ev.get("dettaglio", "")}
+            if iniziato == tid:
+                iniziato = None
+    if iniziato and iniziato not in test:
+        stack = stderr[-2500:].strip()
+        test[iniziato] = {"esito": "timeout",
+                          "dettaglio": f"test bloccato (timeout)\n{stack}" if stack else "test bloccato (timeout)"}
+    return test, iniziato
+
+
+def _passati(test: dict) -> int:
+    return sum(t["esito"] == "passato" for t in test.values())
+
+
+def _esito(p, secondi):
+    stdout, stderr = _testo(p.stdout), _testo(p.stderr)
+    if MARCATORE not in stdout:
+        parziali, bloccato = _eventi_parziali(stdout, stderr)
+        # Il watchdog ha terminato un singolo test bloccato: è un timeout, non un crash.
+        if ("Timeout (" in stderr and "Current thread" in stderr) or (bloccato is not None and p.returncode != 0):
+            res = {"stato": "timeout", "secondi": secondi, "test": parziali, "passati": _passati(parziali),
+                   "totale": len(parziali), "dettaglio": stderr[-2000:] or stdout[-2000:]}
+            if bloccato:
+                res["test_bloccato"] = bloccato
+            if stderr.strip():
+                res["stack_timeout"] = stderr[-2500:]
+            return res
+        return {"stato": "crash", "secondi": secondi, "test": parziali, "passati": _passati(parziali),
+                "totale": len(parziali), "dettaglio": (stderr or stdout)[-2000:], "codice_uscita": p.returncode}
+    coda = stdout.rsplit(MARCATORE, 1)[1].strip()
+    try:
+        # Solo la riga del marcatore: il codice sotto prova può stampare altro dopo (atexit, thread).
+        esiti = json.loads(coda.splitlines()[0] if coda else "")
+    except (json.JSONDecodeError, IndexError):
+        return {"stato": "crash", "secondi": secondi, "test": {}, "passati": 0, "totale": 0,
+                "dettaglio": "esito illeggibile dopo il marcatore: " + coda[:500], "codice_uscita": p.returncode}
+    test = {k: {"esito": v[0], "dettaglio": v[1]} for k, v in esiti.items()}
+    return {"stato": "completato", "secondi": secondi, "test": test, "passati": _passati(test), "totale": len(test)}
+
+
+def _esito_timeout(exc: subprocess.TimeoutExpired, secondi: float) -> dict:
+    stdout, stderr = _testo(exc.stdout), _testo(exc.stderr)
+    parziali, bloccato = _eventi_parziali(stdout, stderr)
+    res = {"stato": "timeout", "secondi": secondi, "test": parziali, "passati": _passati(parziali),
+           "totale": len(parziali)}
+    if bloccato:
+        res["test_bloccato"] = bloccato
+    if stderr.strip():
+        res["stack_timeout"] = stderr[-2500:]
+        res["dettaglio"] = stderr[-2000:]
+    elif bloccato:
+        res["dettaglio"] = f"timeout durante {bloccato}"
+    return res
+
+
+def _limite_per_test(timeout: float) -> float:
+    if timeout <= 2:
+        return max(0.5, float(timeout) * 0.75)
+    return min(float(timeout) - 1.0, max(5.0, float(timeout) * 0.6))
+
+
+def esegui_test(file: dict, moduli_test, timeout=60, piattaforma: str | None = None) -> dict:
+    """Esegue i test nel container e restituisce l'esito per test, senza mai sollevare per i
+    difetti del codice sotto prova: quelli sono dati, non errori.
+
+    `file`: {percorso relativo: testo}, codice e test insieme. `piattaforma`: quella dichiarata
+    dal demone Docker, se nota (caso Rosetta); altrimenti quella nativa dell'host.
+    Solleva RuntimeError solo se Docker stesso non avvia il container.
+    """
+    nome = f"verice-sandbox-{uuid.uuid4().hex[:12]}"
+    ingresso = json.dumps({"file": file, "moduli_test": list(moduli_test), "per_test_timeout": _limite_per_test(timeout)})
+    inizio = time.monotonic()
+    try:
+        p = subprocess.run(comando(nome, piattaforma=piattaforma), input=ingresso, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        subprocess.run(["docker", "rm", "--force", nome], capture_output=True)
+        return _esito_timeout(exc, round(time.monotonic() - inizio, 2))
+    secondi = round(time.monotonic() - inizio, 2)
+    if MARCATORE not in _testo(p.stdout) and p.returncode == 125:   # errore del demone o dell'immagine, non del codice
+        raise RuntimeError(f"docker non ha avviato il container: {_testo(p.stderr)[:1000]}")
+    return _esito(p, secondi)

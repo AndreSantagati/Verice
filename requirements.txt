@@ -1,0 +1,8 @@
+# Verice: dipendenze. Facoltativi, da installare a parte: docling (struttura dei PDF nel Rapporto
+# di rischio) e python-docx (file Word); senza, i PDF si leggono con pypdf.
+fastapi>=0.110
+uvicorn>=0.29
+httpx>=0.27
+# PDF (allegati, progetti, documenti di riferimento): pypdf con cryptography, per le norme cifrate (AES)
+# con la sola password del proprietario.
+pypdf[crypto]>=5.0.0

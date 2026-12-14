@@ -1,0 +1,179 @@
+{
+ "formato": 1,
+ "id": "do326a_356a_355a",
+ "nome": "DO-326A / DO-356A / DO-355A — Airworthiness Security",
+ "descrizione": "Suite avionica per la sicurezza informatica dell'aeronavigabilità: perimetro e asset (DO-326A / ED-202A), scenari di minaccia con Security Severity, fattibilità dell'attacco, accettabilità e SAL (DO-356A / ED-203A), controlli di Continuing Airworthiness (DO-355A / ED-204A). Matrice e assegnazione del SAL sono un esempio da confermare con i criteri approvati per il tuo programma.",
+ "versione": "DO-326A, DO-356A, DO-355A",
+ "standard": "RTCA DO-326A / DO-356A / DO-355A (EUROCAE ED-202A / ED-203A / ED-204A)",
+ "assi": [
+  {
+   "id": "fattibilita",
+   "nome": "Attack Feasibility",
+   "etichetta": "Fattibilità dell'attacco",
+   "descrizione": "Probabilità che l'attacco riesca, dal potenziale d'attacco richiesto: competenze, tempo, conoscenza, accesso, attrezzatura.",
+   "valori": [
+    {
+     "valore": "Extremely Improbable",
+     "descrizione": "L'attacco richiede risorse e accessi fuori dalla portata di qualunque avversario credibile."
+    },
+    {
+     "valore": "Extremely Remote",
+     "descrizione": "Richiede competenze specialistiche, accesso privilegiato e lungo tempo di preparazione."
+    },
+    {
+     "valore": "Remote",
+     "descrizione": "Richiede competenze e accesso non comuni, ma ottenibili da un avversario determinato."
+    },
+    {
+     "valore": "Probable",
+     "descrizione": "Fattibile con competenze e strumenti diffusi e un accesso realistico."
+    },
+    {
+     "valore": "Frequent",
+     "descrizione": "Fattibile con poco sforzo, strumenti pubblici e accesso facile."
+    }
+   ]
+  },
+  {
+   "id": "severita",
+   "nome": "Security Severity",
+   "etichetta": "Severità",
+   "descrizione": "Effetto della condizione di minaccia sulla sicurezza del volo.",
+   "valori": [
+    {
+     "valore": "No Safety Effect",
+     "descrizione": "Nessun effetto sulla sicurezza del volo."
+    },
+    {
+     "valore": "Minor",
+     "descrizione": "Riduzione lieve dei margini di sicurezza o aumento lieve del carico dell'equipaggio."
+    },
+    {
+     "valore": "Major",
+     "descrizione": "Riduzione significativa dei margini o delle capacità dell'equipaggio; possibili lesioni."
+    },
+    {
+     "valore": "Hazardous",
+     "descrizione": "Riduzione grave dei margini; lesioni gravi o mortali per una parte degli occupanti."
+    },
+    {
+     "valore": "Catastrophic",
+     "descrizione": "Condizioni che impediscono la prosecuzione sicura del volo e dell'atterraggio."
+    }
+   ]
+  }
+ ],
+ "livelli_rischio": [
+  {
+   "valore": "Acceptable",
+   "definizione": "Rischio accettabile con le misure documentate."
+  },
+  {
+   "valore": "Unacceptable",
+   "definizione": "Rischio non accettabile: servono misure di sicurezza aggiuntive e la loro garanzia (SAL)."
+  }
+ ],
+ "matrice": {
+  "Extremely Improbable": {
+   "No Safety Effect": "Acceptable",
+   "Minor": "Acceptable",
+   "Major": "Acceptable",
+   "Hazardous": "Acceptable",
+   "Catastrophic": "Acceptable"
+  },
+  "Extremely Remote": {
+   "No Safety Effect": "Acceptable",
+   "Minor": "Acceptable",
+   "Major": "Acceptable",
+   "Hazardous": "Acceptable",
+   "Catastrophic": "Unacceptable"
+  },
+  "Remote": {
+   "No Safety Effect": "Acceptable",
+   "Minor": "Acceptable",
+   "Major": "Acceptable",
+   "Hazardous": "Unacceptable",
+   "Catastrophic": "Unacceptable"
+  },
+  "Probable": {
+   "No Safety Effect": "Acceptable",
+   "Minor": "Acceptable",
+   "Major": "Unacceptable",
+   "Hazardous": "Unacceptable",
+   "Catastrophic": "Unacceptable"
+  },
+  "Frequent": {
+   "No Safety Effect": "Acceptable",
+   "Minor": "Unacceptable",
+   "Major": "Unacceptable",
+   "Hazardous": "Unacceptable",
+   "Catastrophic": "Unacceptable"
+  }
+ },
+ "campi_extra": [
+  {
+   "id": "sal",
+   "etichetta": "SAL",
+   "tipo": "scelta",
+   "valori": [
+    "SAL 0",
+    "SAL 1",
+    "SAL 2",
+    "SAL 3"
+   ],
+   "descrizione": "Security Assurance Level iniziale dalla severità (DO-356A): Catastrophic SAL 3, Hazardous SAL 2, Major SAL 1, Minor e No Safety Effect SAL 0. Da confermare.",
+   "derivato": {
+    "da": "severita",
+    "mappa": {
+     "No Safety Effect": "SAL 0",
+     "Minor": "SAL 0",
+     "Major": "SAL 1",
+     "Hazardous": "SAL 2",
+     "Catastrophic": "SAL 3"
+    }
+   }
+  },
+  {
+   "id": "controllo_continuing_airworthiness",
+   "etichetta": "Controllo DO-355A",
+   "tipo": "testo",
+   "citazioni": true,
+   "descrizione": "Requisito o controllo di Continuing Airworthiness e sicurezza operativa dopo la certificazione (DO-355A / ED-204A): monitoraggio, gestione delle vulnerabilità, aggiornamenti del software caricabile, risposta agli incidenti. Cita le frasi (S..) se la documentazione lo descrive."
+  }
+ ],
+ "colonne": {
+  "evento": "Scenario di minaccia",
+  "elemento": "Asset nel perimetro",
+  "minaccia": "Fonte di minaccia",
+  "vulnerabilita": "Vulnerabilità",
+  "rischio": "Accettabilità"
+ },
+ "sezioni_rapporto": [
+  {
+   "titolo": "Perimetro di sicurezza e asset critici (DO-326A / ED-202A)",
+   "consegna": "Descrivi il perimetro di sicurezza, gli asset critici e le interfacce inclusi, le esclusioni e le vie d'accesso esterne."
+  },
+  {
+   "titolo": "Ambiente operativo, assunzioni e vincoli",
+   "consegna": "Elenca ambiente operativo, assunzioni e vincoli; distingui ciò che la documentazione non descrive (non documentato) da ciò che assumi assente."
+  },
+  {
+   "titolo": "Modello di rischio: severità, fattibilità, accettabilità e SAL (DO-356A / ED-203A)",
+   "consegna": "Descrivi le scale di Security Severity e di fattibilità dell'attacco, la matrice di accettabilità, come si assegna il SAL e come hai scelto i valori."
+  },
+  {
+   "titolo": "Scenari di minaccia e valutazione",
+   "consegna": ""
+  },
+  {
+   "titolo": "Incertezze e Continuing Airworthiness (DO-355A / ED-204A)",
+   "consegna": "Descrivi le incertezze principali, come influenzano le decisioni e quali controlli di sicurezza operativa servono dopo la certificazione."
+  },
+  {
+   "titolo": "Informazioni da fornire",
+   "consegna": ""
+  }
+ ],
+ "istruzioni_dominio": "Ragiona come in un processo di Airworthiness Security: gli elementi dell'ambito sono asset dentro il perimetro di sicurezza (DO-326A). Per ogni scenario di minaccia (accesso non autorizzato a un'interfaccia, alterazione di dati o di software caricabile) stima la Security Severity sull'effetto per il volo e la fattibilità dal potenziale d'attacco. Accettabilità e SAL li calcola il programma. Per ogni scenario indica il controllo DO-355A per l'esercizio dopo la certificazione.",
+ "esempio_guida": "Unità di manutenzione di bordo fittizia «MX-Demo» di un velivolo regionale immaginario: valuta il caricamento del software di bordo e la porta di manutenzione a terra; escludi i sistemi di intrattenimento di cabina."
+}

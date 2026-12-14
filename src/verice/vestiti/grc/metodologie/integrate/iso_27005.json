@@ -1,0 +1,170 @@
+{
+ "formato": 1,
+ "id": "iso_27005",
+ "nome": "ISO/IEC 27005 — asset, minacce e vulnerabilità",
+ "descrizione": "Gestione del rischio per la sicurezza delle informazioni: per ogni asset si individuano minacce e vulnerabilità, si stimano probabilità e conseguenza, il programma ricava il livello dalla matrice e si propone un'opzione di trattamento. La matrice è un esempio a quattro livelli: adattala ai criteri di accettazione della tua organizzazione.",
+ "versione": "2022",
+ "standard": "ISO/IEC 27005:2022",
+ "assi": [
+  {
+   "id": "probabilita",
+   "nome": "Probabilità",
+   "etichetta": "Probabilità",
+   "descrizione": "Probabilità che la minaccia sfrutti la vulnerabilità nel periodo considerato.",
+   "valori": [
+    {
+     "valore": "Rara",
+     "descrizione": "Può accadere solo in circostanze eccezionali; nessun precedente noto."
+    },
+    {
+     "valore": "Improbabile",
+     "descrizione": "Potrebbe accadere, ma non ci si aspetta che accada nel periodo considerato."
+    },
+    {
+     "valore": "Possibile",
+     "descrizione": "Potrebbe accadere qualche volta nel periodo considerato."
+    },
+    {
+     "valore": "Probabile",
+     "descrizione": "Ci si aspetta che accada più di una volta nel periodo considerato."
+    },
+    {
+     "valore": "Quasi certa",
+     "descrizione": "Ci si aspetta che accada di frequente; condizioni favorevoli già presenti."
+    }
+   ]
+  },
+  {
+   "id": "conseguenza",
+   "nome": "Conseguenza",
+   "etichetta": "Conseguenza",
+   "descrizione": "Effetto sull'organizzazione se lo scenario si verifica (riservatezza, integrità, disponibilità).",
+   "valori": [
+    {
+     "valore": "Trascurabile",
+     "descrizione": "Nessun effetto apprezzabile su riservatezza, integrità o disponibilità degli asset."
+    },
+    {
+     "valore": "Limitata",
+     "descrizione": "Effetto circoscritto, recuperabile con le procedure ordinarie."
+    },
+    {
+     "valore": "Significativa",
+     "descrizione": "Interruzione o perdita di dati che richiede interventi straordinari."
+    },
+    {
+     "valore": "Grave",
+     "descrizione": "Danno rilevante a servizi, dati personali o obblighi legali e contrattuali."
+    },
+    {
+     "valore": "Critica",
+     "descrizione": "Danno esteso o irreversibile alla missione dell'organizzazione."
+    }
+   ]
+  }
+ ],
+ "livelli_rischio": [
+  {
+   "valore": "Basso",
+   "definizione": "Accettabile con i controlli esistenti; si monitora."
+  },
+  {
+   "valore": "Medio",
+   "definizione": "Da trattare in modo pianificato, con un responsabile e una scadenza."
+  },
+  {
+   "valore": "Alto",
+   "definizione": "Da trattare con priorità; serve l'approvazione della direzione per accettarlo."
+  },
+  {
+   "valore": "Molto alto",
+   "definizione": "Non accettabile: trattamento immediato."
+  }
+ ],
+ "matrice": {
+  "Rara": {
+   "Trascurabile": "Basso",
+   "Limitata": "Basso",
+   "Significativa": "Basso",
+   "Grave": "Medio",
+   "Critica": "Medio"
+  },
+  "Improbabile": {
+   "Trascurabile": "Basso",
+   "Limitata": "Basso",
+   "Significativa": "Medio",
+   "Grave": "Medio",
+   "Critica": "Alto"
+  },
+  "Possibile": {
+   "Trascurabile": "Basso",
+   "Limitata": "Medio",
+   "Significativa": "Medio",
+   "Grave": "Alto",
+   "Critica": "Alto"
+  },
+  "Probabile": {
+   "Trascurabile": "Medio",
+   "Limitata": "Medio",
+   "Significativa": "Alto",
+   "Grave": "Alto",
+   "Critica": "Molto alto"
+  },
+  "Quasi certa": {
+   "Trascurabile": "Medio",
+   "Limitata": "Alto",
+   "Significativa": "Alto",
+   "Grave": "Molto alto",
+   "Critica": "Molto alto"
+  }
+ },
+ "campi_extra": [
+  {
+   "id": "trattamento",
+   "etichetta": "Trattamento",
+   "tipo": "scelta",
+   "valori": [
+    "Ridurre",
+    "Mantenere",
+    "Evitare",
+    "Condividere"
+   ],
+   "descrizione": "Opzione di trattamento proposta: Ridurre (modificare il rischio con controlli), Mantenere (accettarlo consapevolmente), Evitare (rinunciare all'attività), Condividere (assicurazione, fornitori)."
+  }
+ ],
+ "colonne": {
+  "evento": "Scenario di rischio",
+  "elemento": "Asset",
+  "minaccia": "Minaccia",
+  "vulnerabilita": "Vulnerabilità",
+  "rischio": "Livello di rischio"
+ },
+ "sezioni_rapporto": [
+  {
+   "titolo": "Contesto, ambito e asset",
+   "consegna": "Descrivi contesto, asset primari e di supporto inclusi, esclusioni e confine della valutazione."
+  },
+  {
+   "titolo": "Assunzioni e criteri",
+   "consegna": "Elenca assunzioni e vincoli; distingui ciò che la documentazione non descrive (non documentato) da ciò che assumi assente; indica i criteri di accettazione del rischio usati o da fornire."
+  },
+  {
+   "titolo": "Metodo di valutazione",
+   "consegna": "Descrivi l'approccio per asset, minacce e vulnerabilità, le scale di probabilità e conseguenza, la matrice che dà il livello di rischio e come hai scelto i valori."
+  },
+  {
+   "titolo": "Registro dei rischi",
+   "consegna": ""
+  },
+  {
+   "titolo": "Incertezze e trattamento",
+   "consegna": "Descrivi le incertezze principali, come influenzano le decisioni e le priorità di trattamento che ne derivano."
+  },
+  {
+   "titolo": "Informazioni da fornire",
+   "consegna": ""
+  }
+ ],
+ "istruzioni_dominio": "Segui l'approccio per asset della ISO/IEC 27005: ogni elemento dell'ambito è un asset (primario o di supporto); per ognuno individua minacce e vulnerabilità documentate. La conseguenza riguarda riservatezza, integrità e disponibilità. Il trattamento è una proposta da approvare dal responsabile del rischio, non una decisione.",
+ "esempio_guida": "Gestionale fittizio «Ordini Demo» di un piccolo magazzino: valuta l'accesso remoto del personale e i backup; escludi la rete Wi-Fi ospiti e i fornitori esterni."
+}

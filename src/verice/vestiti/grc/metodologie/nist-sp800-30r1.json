@@ -1,0 +1,25 @@
+{
+  "id": "nist-sp800-30r1",
+  "nome": "NIST SP 800-30 Rev. 1 — rischi avversari (Table I-5)",
+  "fonte": "NIST SP 800-30 Rev. 1, Appendice I, Table I-5 (colonne); estratto della metodologia scritto per il compito di prova a001",
+  "estratto": "nist-sp800-30r1-estratto.md",
+  "tabelle": {
+    "rischio_avversario": {
+      "colonne": [
+        "Threat Event",
+        "Threat Sources",
+        "Capability",
+        "Intent",
+        "Targeting",
+        "Relevance",
+        "Likelihood of Attack Initiation",
+        "Vulnerabilities and Predisposing Conditions",
+        "Severity and Pervasiveness",
+        "Likelihood Initiated Attack Succeeds",
+        "Overall Likelihood",
+        "Level of Impact",
+        "Risk"
+      ]
+    }
+  }
+}

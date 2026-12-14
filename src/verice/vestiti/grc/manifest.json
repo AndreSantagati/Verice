@@ -1,0 +1,185 @@
+{
+  "id": "grc",
+  "categoria": "Compliance",
+  "nome": "Rapporto di rischio",
+  "descrizione": "Valutazione del rischio sui tuoi documenti (NIST SP 800-30, ISO/IEC 27005, OWASP, DO-326A o una tua metodologia), da creare o da rivedere, con citazioni letterali",
+  "versione": "0.3.0",
+  "fascia_minima": "T1",
+  "richiede_docker": false,
+  "tipo_input": "lavoro",
+  "compito_hardware": "rapporto",
+  "num_ctx": 32768,
+  "ordine": 40,
+  "alias": [
+    "rapporto"
+  ],
+  "segnaposto": "Ambito: quali parti del sistema valutare e quali escludere…",
+  "nota": "Scrivi l'ambito della valutazione. Richiede tempo: 5-8 minuti con una scheda video da 16 GB, circa 10 su un Mac da 24 GB, circa un'ora su un portatile senza scheda video (portatile emulato). Misurato: 3 prove con la scheda video, una sulle altre macchine.",
+  "modulo": {
+    "campi": [
+      {
+        "id": "sistema",
+        "etichetta": "Sistema",
+        "tipo": "testo",
+        "max": 200,
+        "segnaposto": "es. Drone PX4 del laboratorio"
+      },
+      {
+        "id": "metodologia",
+        "etichetta": "Metodologia",
+        "tipo": "scelta",
+        "gestione": {
+          "tipo": "matrice_rischio",
+          "api": "/api/grc/metodologie",
+          "bottone": "Gestisci metodologie",
+          "titolo": "Metodologie di valutazione",
+          "nota": "Le metodologie integrate si usano così come sono o si duplicano come base. Le tue restano su questo computer.",
+          "nuova": "Nuova metodologia",
+          "modifica": "Modifica metodologia",
+          "salvata": "Metodologia salvata.",
+          "eliminata": "Metodologia eliminata.",
+          "integrata": "Integrata",
+          "personalizzata": "Tua",
+          "con_riferimento": "Con documento di riferimento",
+          "avanzate": "Personalizza scala e matrice (avanzato)",
+          "tipi": {
+            "campo": "tipo_valutazione",
+            "etichetta": "Tipo di valutazione",
+            "con": {
+              "etichetta": "Con scala e matrice di rischio",
+              "aiuto": "Due scale (per esempio probabilità e impatto) e una matrice danno il livello di ogni rischio."
+            },
+            "senza": {
+              "valore": "conformita",
+              "modello": "modello_senza_matrice",
+              "etichetta": "Senza matrice (conformità / fasi)",
+              "aiuto": "Per le norme che non usano punteggi: fasi e verifiche con stati chiusi, per esempio Conforme o Non conforme."
+            },
+            "stati": "Stati delle verifiche",
+            "avanzate_senza": "Riferimento ed esempio (avanzato)"
+          },
+          "corsie": [
+            {
+              "tipo": "genera",
+              "scheda": "Crea con IA",
+              "titolo": "Crea da documento o descrizione (con IA)",
+              "nota": "Descrivi la metodologia o carica il documento che la definisce (per esempio una norma o una procedura). Il modello prepara una bozza che controlli prima di salvarla; il documento resta su questo computer e verrà consultato durante i lavori.",
+              "api": "/api/grc/metodologie/genera",
+              "etichetta_testo": "Descrizione",
+              "segnaposto": "es. Valutazione a quattro fasi: beni, scenari di minaccia, valutazione con probabilità e impatto su tre livelli, trattamento.",
+              "etichetta_file": "Documento (facoltativo)",
+              "accetta": ".pdf,.docx,.md,.markdown,.txt",
+              "aiuto_file": "PDF, Word, Markdown o testo, al massimo 10 MB.",
+              "bottone": "Analizza e prepara bozza",
+              "annulla": "Annulla",
+              "riepilogo": "Bozza pronta: controlla e salva",
+              "fasi": "Fasi o sezioni trovate",
+              "scala": "Scala",
+              "istruzioni": "Istruzioni",
+              "note": "Che cosa ha sistemato il programma",
+              "riferimento": "Documento di riferimento"
+            },
+            {
+              "tipo": "modello",
+              "scheda": "Modello pronto",
+              "titolo": "Parti da un modello pronto",
+              "nota": "Scegli una base già valida: puoi cambiare nome, descrizione e istruzioni; scala e matrice sono già compilate.",
+              "etichetta": "Base"
+            },
+            {
+              "tipo": "importa",
+              "scheda": "Importa",
+              "titolo": "Importa configurazione (.json Verice)",
+              "aiuto": "Carica una configurazione esportata da Verice. Per creare una metodologia da un PDF o testo usa la scheda Crea con IA.",
+              "bottone": "Scegli il file…",
+              "esempio": "/api/grc/metodologie/esempio",
+              "esempio_bottone": "Scarica esempio .json"
+            }
+          ]
+        }
+      },
+      {
+        "id": "modalita",
+        "etichetta": "Modalità",
+        "tipo": "scelta"
+      },
+      {
+        "id": "bozza",
+        "etichetta": "Bozza",
+        "tipo": "testo",
+        "max": 160,
+        "segnaposto": "nome del file della tua bozza, es. bozza.md",
+        "mostra_se": {
+          "campo": "modalita",
+          "valore": "revisiona"
+        }
+      }
+    ],
+    "file": {
+      "etichetta": "Documenti",
+      "accetta": ".pdf,.docx,.md,.markdown,.txt",
+      "nota": "PDF, Word, Markdown o testo. Restano su questo computer."
+    }
+  },
+  "contesto_progetto": true,
+  "guida": {
+    "cosa_fa": "Prepara un rapporto di valutazione del rischio sui documenti che carichi, seguendo una metodologia riconosciuta o una tua, con frasi citate alla lettera dai documenti e livelli di rischio calcolati dal programma.",
+    "quando_usarlo": "Quando devi valutare i rischi di un sistema partendo dalla sua documentazione e ti serve una prima bozza da rivedere. Richiede diversi minuti.",
+    "opzioni": [
+      {
+        "nome": "Sistema",
+        "spiegazione": "Il nome del sistema da valutare: compare nel titolo del rapporto."
+      },
+      {
+        "nome": "Metodologia",
+        "spiegazione": "NIST SP 800-30, ISO/IEC 27005, OWASP Risk Rating, DO-326A/356A/355A per l'avionica, oppure una tua: con «Gestisci metodologie» la crei da un documento o da una descrizione con l'IA, parti da un modello pronto o importi una configurazione."
+      },
+      {
+        "nome": "Modalità",
+        "spiegazione": "«Crea documento» scrive il documento sezione per sezione; «Revisiona bozza» controlla una tua bozza, caricata insieme ai documenti del prodotto, e propone correzioni con le fonti."
+      },
+      {
+        "nome": "Bozza",
+        "spiegazione": "Solo in «Revisiona bozza»: il nome del file della tua bozza fra quelli caricati. Se lo lasci vuoto vale il file che ha «bozza» nel nome."
+      },
+      {
+        "nome": "Documenti",
+        "spiegazione": "PDF, Word, Markdown o testo. In un progetto si aggiungono da soli anche i file del progetto."
+      }
+    ],
+    "esempi": [
+      {
+        "etichetta": "NIST SP 800-30 · drone",
+        "campi": {
+          "metodologia": "nist_800_30",
+          "sistema": "Drone Airone-7 (fittizio)"
+        },
+        "testo": "Valuta il collegamento radio di telemetria e l'aggiornamento del firmware del drone da ispezione fittizio «Airone-7»; escludi meccanica, batterie e stazione di terra."
+      },
+      {
+        "etichetta": "ISO/IEC 27005 · gestionale",
+        "campi": {
+          "metodologia": "iso_27005",
+          "sistema": "Gestionale Ordini Demo (fittizio)"
+        },
+        "testo": "Valuta asset, minacce e vulnerabilità dell'accesso remoto del personale e dei backup del gestionale fittizio «Ordini Demo»; escludi la rete Wi-Fi ospiti e i fornitori esterni."
+      },
+      {
+        "etichetta": "OWASP · portale web",
+        "campi": {
+          "metodologia": "owasp_risk",
+          "sistema": "Portale DemoPrenota (fittizio)"
+        },
+        "testo": "Valuta login, recupero della password e API delle prenotazioni del portale fittizio «DemoPrenota»; escludi l'infrastruttura del fornitore di hosting."
+      },
+      {
+        "etichetta": "DO-326A · avionica",
+        "campi": {
+          "metodologia": "do326a_356a_355a",
+          "sistema": "Unità MX-Demo (fittizia)"
+        },
+        "testo": "Valuta il caricamento del software di bordo e la porta di manutenzione a terra dell'unità fittizia «MX-Demo» di un velivolo regionale immaginario, con SAL e controlli DO-355A; escludi l'intrattenimento di cabina."
+      }
+    ]
+  }
+}

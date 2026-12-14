@@ -1,0 +1,4 @@
+# Verice: dipendenze dei soli test (oltre a quelle dell'app). websockets serve ai test
+# dell'interfaccia con Chromium headless (protocollo DevTools).
+pytest>=8.0
+websockets>=12.0

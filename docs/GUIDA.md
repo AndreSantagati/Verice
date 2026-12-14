@@ -1,0 +1,210 @@
+# Verice: guida tecnica
+
+Questa guida è per chi vuole capire come è fatto Verice, scrivere un nuovo strumento o
+eseguire i test. Per installare e avviare l'app basta il [README](../README.it.md).
+
+## Architettura
+
+```
+src/
+  verice/          l'app: server, pagina, motori, vestiti
+  regia/           la regia del Rapporto di rischio (frasi numerate, pagine, matrici)
+  lexical.py       recupero lessicale BM25 e fusione dei ranghi
+tests/             pytest: unità, lanciatori, interfaccia su Chromium headless, anti-leak
+```
+
+**`src/verice/`, lo scheletro.** Fa solo chat, archivio, scelta del modello e sicurezza
+locale; tutto il resto sono vestiti (plugin).
+- `__main__.py`: avvio (`python -m verice` da `src/`), porta libera a partire da 7870,
+  finestra dedicata con un browser Chromium già installato, chiusura ordinata.
+- `server.py`: FastAPI. Pagina, API `/api/…`, chat in streaming (Server-Sent Events),
+  finestra di contesto a gradini (8k, 16k, 32k, solo Ollama).
+- `motori.py`: Ollama (API propria `/api/chat`), LM Studio e `llama-server` (API compatibile
+  OpenAI); streaming, ragionamento, immagini, strumenti.
+- `locale.py`: le garanzie di località (vedi sotto) e la cartella dei dati.
+- `hardware.py`: legge RAM, GPU e memoria unificata; sceglie il modello per ogni compito.
+- `conversazioni.py`, `progetti.py`, `indice_progetto.py`, `memoria_chat.py`, `allegati.py`,
+  `artefatti.py`, `titoli.py`, `impostazioni.py`: archivio, Progetti (cartella in sola
+  lettura, grafo documentale, BM25), compressione delle conversazioni lunghe, allegati.
+- `catalogo_remoto.py`: catalogo pubblico dei modelli e ricerca su Hugging Face, solo con il
+  consenso dell'utente e su sua richiesta.
+- `static/`: la pagina (`index.html`, `verice.js`, `verice.css`). Nessuna risorsa esterna.
+- `vestiti/`: gli strumenti. `ai_pentester`, `pentester`, `vuln_scanner`, `codice`
+  (Programmatore, con la sandbox Docker in `codice/sandbox.py`), `grc` (Rapporto di rischio).
+
+**`src/regia/`.** La regia del Rapporto di rischio. Il modello non copia citazioni: indica
+frasi per numero (S42) e il codice inserisce il testo esatto; i livelli di rischio li
+calcola il codice dalle matrici della metodologia.
+- `frasi.py`: l'indice delle frasi citabili, ognuna sottostringa letterale del documento.
+- `pagine.py`: le pagine ripulite con le frasi numerate dentro.
+- `intera.py`: lettura intera e verifiche mirate, a fasi.
+- `rischio.py`: lo schema del rapporto e i calcoli secondo la metodologia.
+
+**`src/lexical.py`.** BM25 e fusione dei ranghi (Reciprocal Rank Fusion), solo libreria
+standard. Lo usa la regia; i Progetti hanno una selezione BM25 propria in
+`indice_progetto.py`, con il grafo documentale a un passo.
+
+## Modello di sicurezza
+
+Verice tratta la località come un vincolo del codice, non della configurazione.
+- **Solo loopback.** Il server ascolta su `127.0.0.1`. Ogni URL di modello passa da
+  `locale.e_locale`: ammessi solo `127.0.0.0/8`, `::1` e `localhost`, senza query, frammento
+  o caratteri di controllo. Un URL remoto messo per errore viene rifiutato.
+- **Niente proxy di sistema.** I client HTTP usano `trust_env=False`: un `HTTP_PROXY` non
+  può far uscire le conversazioni dalla macchina.
+- **Difese della pagina.**
+  - `Host` solo locale (contro il DNS rebinding);
+  - ogni chiamata `/api/` vuole l'header `X-Verice: 1`, che un'altra origine non può
+    aggiungere senza un preflight CORS (e Verice non risponde con header CORS);
+  - un `Origin` non locale o `Sec-Fetch-Site: cross-site` si rifiutano;
+  - l'unica eccezione è `/api/sessione/chiusura` (il beacon della finestra che si chiude),
+    che in cambio vuole un `Origin` identico a quello dell'app.
+- **Niente telemetria, niente CDN.** La pagina carica solo file di `static/`.
+- **Internet solo su richiesta.** `catalogo_remoto.py` è l'unico modulo che esce: serve il
+  consenso acceso nelle impostazioni e un clic; host ammessi `raw.githubusercontent.com` e
+  `huggingface.co`, senza redirect.
+- **Plugin esterni spenti.** Un vestito è codice Python con tutti i permessi del processo:
+  quelli aggiunti dall'utente si caricano solo con `VERICE_VESTITI_ESTERNI=1`.
+- **Anti-leak.** `tests/test_verice_anti_leak.py` scansiona ogni file pubblico in cerca di
+  percorsi di cartelle utente, nomi di host, token, chiavi private ed email reali, e
+  controlla che il codice importi solo la libreria standard e le dipendenze dichiarate.
+
+## Dove stanno i dati
+
+| Sistema | Cartella |
+|---|---|
+| macOS | `~/Library/Application Support/Verice` |
+| Windows | `%APPDATA%\Verice` |
+| Linux | `$XDG_DATA_HOME/verice`, o `~/.local/share/verice` |
+
+Conversazioni, progetti, impostazioni, artefatti e il profilo della finestra dedicata
+(`finestra_app/`, separato dal browser personale) stanno lì. La cartella del codice resta
+pulita: si può aggiornare con `git pull` senza toccare i dati.
+
+## Variabili d'ambiente
+
+| Variabile | Effetto |
+|---|---|
+| `VERICE_DATI` | Cartella dei dati al posto di quella predefinita (test, installazioni portabili). |
+| `VERICE_VESTITI_ESTERNI` | `1` carica anche i vestiti in `<cartella dati>/vestiti/`. |
+| `VERICE_CATALOGO_URL` | URL del catalogo dei modelli al posto di quello ufficiale (fork, test). |
+| `VERICE_CHROME` | Solo test: l'eseguibile di Chrome o Chromium per i test dell'interfaccia. |
+
+## Scrivere un vestito
+
+Un vestito è una cartella `<id>/` con due file: `manifest.json` dice chi è e che cosa gli
+serve, `plugin.py` fa il lavoro. Quelli interni stanno in `src/verice/vestiti/`; per
+provarne uno senza toccare il codice mettilo in `<cartella dati>/vestiti/<id>/` e avvia con
+`VERICE_VESTITI_ESTERNI=1`.
+
+Un esempio minimo, un vestito di tipo chat che riassume il testo incollato:
+
+```json
+{
+  "id": "riassunto",
+  "nome": "Riassunto",
+  "descrizione": "Riassume in cinque punti il testo che incolli",
+  "versione": "0.1.0",
+  "fascia_minima": "T1",
+  "richiede_docker": false,
+  "tipo_input": "chat",
+  "compito_hardware": "chat",
+  "categoria": "Testi",
+  "segnaposto": "Incolla il testo da riassumere"
+}
+```
+
+```python
+from verice.motori import chat_stream
+from verice.vestiti import traccia_di
+
+SISTEMA = "Riassumi il testo dell'utente in cinque punti brevi, in italiano."
+
+
+def esegui(contesto):
+    yield {"tipo": "stato", "testo": "Riassumo…"}
+    messaggi = [{"role": "system", "content": SISTEMA},
+                {"role": "user", "content": contesto.testo}]
+    for evento in chat_stream(contesto.motore, contesto.modello, messaggi,
+                              max_token=contesto.max_token, traccia=traccia_di(contesto)):
+        if evento["tipo"] == "testo":
+            yield evento
+    yield {"tipo": "fine"}
+```
+
+**Il manifest.** Obbligatori:
+- `id`: minuscole, cifre e `_`, uguale al nome della cartella;
+- `nome` (40 caratteri) e `descrizione` (200);
+- `versione` nella forma `1.2.3`;
+- `fascia_minima`: `T0`…`T3`, la macchina più piccola su cui ha senso;
+- `richiede_docker`: `true` o `false`;
+- `tipo_input`: `chat` o `lavoro`;
+- `compito_hardware`: il compito per cui Verice sceglie il modello (`chat`, `codice`,
+  `sicurezza_analisi`, `sicurezza_report`, `rapporto`).
+
+Facoltativi, fra gli altri: `categoria`, `ordine`, `nota`, `segnaposto`, `num_ctx` (finestra
+minima), `opzioni_messaggio` (scelte accanto all'invio, che il plugin riceve già validate in
+`contesto.opzioni`), `modello_secondario`, `contesto_progetto`, `alias`. Le chiavi
+sconosciute si ignorano. Il controllo completo è `valida_manifest` in
+`src/verice/vestiti/__init__.py`.
+
+**Il plugin.** Tutte le funzioni sono facoltative tranne quelle del tipo di input.
+- `inizializza(ambiente)`: restituisce un oggetto; se c'è, le altre funzioni si cercano lì.
+- `stato(ambiente)`: `{"stato": "pronto" | "limitato" | "bloccato", "motivo": …}`, chiamata
+  spesso, deve essere veloce.
+- `tipo_input` `chat`: `esegui(contesto)` restituisce eventi `{"tipo": "stato" | "testo" |
+  "fine" | "errore", …}`, gli stessi dello streaming della chat. `contesto` porta testo,
+  storia, motore, modello, `max_token`, `num_ctx`, `opzioni`.
+- `tipo_input` `lavoro` (processi lunghi con file): `crea_lavoro`, `aggiungi_file`, `avvia`,
+  `stato_lavoro`, `annulla`, `scarica`.
+- Gli errori per l'utente si sollevano come `ErroreVestito`.
+
+**Isolamento.** Un manifest non valido o un plugin che fallisce all'import finiscono fra gli
+scartati con il motivo; gli altri vestiti si caricano lo stesso.
+
+**Regole della casa** (le controllano i test): nessuna rete oltre ai motori locali (usa
+`chat_stream` e `chat_completa` di `verice.motori`), nessuna dipendenza nuova, nessun testo
+per un caso specifico cablato nella pagina: la pagina mostra quello che il manifest dichiara.
+
+## Eseguire i test
+
+```
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt
+.venv/bin/python -m pytest -q
+```
+
+Su Windows: `.venv\Scripts\python -m pytest -q`.
+
+- I test girano senza modelli e senza rete: i motori sono finti (anche quelli sugli
+  indirizzi standard di Ollama, vedi `tests/conftest.py`) e l'app si crea su cartelle
+  temporanee di pytest.
+- I test dell'interfaccia (`tests/test_verice_pagina_chrome.py`) avviano Chromium headless e
+  lo pilotano con il protocollo DevTools (`websockets`). Cercano Chrome nei percorsi
+  abituali; altrove indica l'eseguibile:
+
+```
+VERICE_CHROME="/percorso/di/chrome" .venv/bin/python -m pytest -q tests/test_verice_pagina_chrome.py
+```
+
+  Senza Chrome quei test si saltano: nell'esito compaiono come `skipped`.
+- I test dei lanciatori eseguono `avvia_verice.sh` con un Python finto (servono `bash` e, su
+  Windows, Git Bash).
+- Docker non serve: i test del Programmatore simulano Docker e l'esecuzione nella sandbox.
+
+## Note per sistema
+
+**macOS, Terminale.** Lanciato con doppio clic su `avvia_verice.command`, il Terminale resta
+aperto con «[Processo completato]» anche dopo che Verice si è fermato. Per chiuderlo da solo:
+Terminale › Impostazioni › Profili › Shell › «Quando la shell esce» › «Chiudi se la shell è
+uscita correttamente». L'impostazione vale per tutto il Terminale: Verice non la tocca.
+
+**Linux.** Senza schermo grafico (server, SSH) Verice stampa l'indirizzo e, via SSH, il
+comando `ssh -L` per aprirlo da un altro computer. Su Debian e Ubuntu serve il pacchetto
+`python3-venv`.
+
+**Windows.** `avvia_verice.bat` cerca `py -3` e poi `python`; la finestra dedicata usa, nell'ordine,
+Edge (installato di serie), Chrome o Brave.
+
+**Chiusura.** Chiudere la finestra dedicata ferma Verice e scarica dalla memoria i modelli
+che Verice ha caricato; con `--resta-aperto` il server resta acceso fino a Ctrl+C.

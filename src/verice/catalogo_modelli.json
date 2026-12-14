@@ -1,0 +1,133 @@
+{
+  "versione": 1,
+  "nota": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato.",
+  "modelli": [
+    {
+      "tag": "gemma4:e4b",
+      "motivo": "Il più leggero fra quelli provati con Verice.",
+      "prefisso": "gemma4:e4b",
+      "famiglia": "Gemma 4",
+      "nome": "Gemma 4 E4B",
+      "dimensione_gb": 6.58,
+      "descrizione": "Leggero e veloce, scrive bene in italiano. Il riferimento per i portatili senza scheda video (misurato su T1 emulata).",
+      "ruoli": ["chat", "rapporto", "T1"],
+      "misto_ammesso_interattivo": false,
+      "info_kv": {
+        "general.architecture": "gemma4", "gemma4.block_count": 42, "gemma4.attention.head_count": 8,
+        "gemma4.attention.head_count_kv": 2, "gemma4.attention.key_length": 512, "gemma4.attention.value_length": 512,
+        "gemma4.attention.key_length_swa": 256, "gemma4.attention.value_length_swa": 256,
+        "gemma4.attention.sliding_window": 512, "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
+        "gemma4.embedding_length": 2560
+      }
+    },
+    {
+      "tag": "gemma4:12b",
+      "motivo": "Un buon equilibrio fra qualità e velocità, fra quelli provati con Verice.",
+      "prefisso": "gemma4:12b",
+      "famiglia": "Gemma 4",
+      "nome": "Gemma 4 12B",
+      "dimensione_gb": 8.02,
+      "descrizione": "Un buon equilibrio fra qualità e velocità, buono in italiano. Sta tutto in una scheda video da 12 GB.",
+      "ruoli": ["chat", "T2"],
+      "misto_ammesso_interattivo": false,
+      "info_kv": {
+        "general.architecture": "gemma4", "gemma4.block_count": 48, "gemma4.attention.head_count": 16,
+        "gemma4.attention.head_count_kv": [8, 8, 8, 8, 8, 1], "gemma4.attention.key_length": 512,
+        "gemma4.attention.value_length": 512, "gemma4.attention.key_length_swa": 256, "gemma4.attention.value_length_swa": 256,
+        "gemma4.attention.sliding_window": 1024, "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
+        "gemma4.embedding_length": 3840
+      }
+    },
+    {
+      "tag": "gemma4:26b-a4b-it-qat",
+      "motivo": "Il più capace fra quelli provati con Verice.",
+      "prefisso": "gemma4:26b-a4b",
+      "famiglia": "Gemma 4",
+      "nome": "Gemma 4 26B-A4B",
+      "dimensione_gb": 15.63,
+      "descrizione": "Il più capace fra quelli provati con Verice (rapporto misurato su T3, T2 e T1 emulate). Mixture of experts: 4B parametri attivi su 25B.",
+      "ruoli": ["rapporto", "codice", "chat", "T3"],
+      "misto_ammesso_interattivo": true,
+      "info_kv": {
+        "general.architecture": "gemma4", "gemma4.block_count": 30, "gemma4.attention.head_count": 16,
+        "gemma4.attention.head_count_kv": [8, 8, 8, 8, 8, 2], "gemma4.attention.key_length": 512,
+        "gemma4.attention.value_length": 512, "gemma4.attention.key_length_swa": 256, "gemma4.attention.value_length_swa": 256,
+        "gemma4.attention.sliding_window": 1024, "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
+        "gemma4.embedding_length": 2816
+      }
+    },
+    {
+      "tag": "qwen3.5:4b",
+      "motivo": "Il più leggero del catalogo, per i computer con poca memoria. Non ancora provato con Verice.",
+      "prefisso": "qwen3.5:4b",
+      "famiglia": "Qwen 3.5",
+      "nome": "Qwen 3.5 4B",
+      "dimensione_gb": 3.32,
+      "descrizione": "Molto leggero: per i computer con poca memoria. Non misurato con Verice.",
+      "ruoli": ["chat", "T0"],
+      "misto_ammesso_interattivo": false,
+      "info_kv": null
+    },
+    {
+      "tag": "qwen3.5:9b",
+      "prefisso": "qwen3.5:9b",
+      "famiglia": "Qwen 3.5",
+      "nome": "Qwen 3.5 9B",
+      "dimensione_gb": 6.55,
+      "descrizione": "Compatto, pensato anche per il codice; sta tutto in una scheda video da 8-12 GB. Non misurato con Verice.",
+      "ruoli": ["codice", "chat", "T2"],
+      "misto_ammesso_interattivo": false,
+      "info_kv": null
+    },
+    {
+      "tag": "gpt-oss:20b",
+      "prefisso": "gpt-oss",
+      "famiglia": "gpt-oss",
+      "nome": "gpt-oss 20B",
+      "dimensione_gb": 13.79,
+      "descrizione": "Modello aperto di OpenAI, mixture of experts (circa 3,6B parametri attivi), orientato al ragionamento. Non misurato con Verice.",
+      "ruoli": ["chat", "T3"],
+      "misto_ammesso_interattivo": false,
+      "info_kv": {
+        "general.architecture": "gptoss", "gptoss.block_count": 24, "gptoss.attention.head_count": 64,
+        "gptoss.attention.head_count_kv": 8, "gptoss.attention.key_length": 64, "gptoss.attention.value_length": 64,
+        "gptoss.embedding_length": 2880
+      }
+    },
+    {
+      "tag": "devstral-small-2:24b",
+      "prefisso": "devstral-small-2",
+      "famiglia": "Devstral (Mistral)",
+      "nome": "Devstral Small 2 24B",
+      "dimensione_gb": 15.18,
+      "descrizione": "Specializzato nel codice. Denso da 24B: su una scheda video da 16 GB gira in parte sul processore. Non misurato con Verice.",
+      "ruoli": ["codice", "T3"],
+      "misto_ammesso_interattivo": false,
+      "info_kv": {
+        "general.architecture": "mistral3", "mistral3.block_count": 40, "mistral3.attention.head_count": 32,
+        "mistral3.attention.head_count_kv": 8, "mistral3.attention.key_length": 128, "mistral3.attention.value_length": 128,
+        "mistral3.embedding_length": 5120
+      }
+    }
+  ],
+  "preferenze": {
+    "rapporto": ["gemma4:26b-a4b", "gemma4:12b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
+    "codice": ["devstral-small-2", "qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"],
+    "chat": ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
+    "sicurezza_analisi": ["qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"],
+    "sicurezza_report": ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"]
+  },
+  "preferenze_cpu": {
+    "rapporto": ["gemma4:e4b"],
+    "codice": ["gemma4:e4b", "qwen3.5:9b", "gemma4:12b", "qwen3.5:4b"],
+    "chat": ["gemma4:e4b", "qwen3.5:9b", "gemma4:12b", "qwen3.5:4b"],
+    "sicurezza_analisi": ["qwen3.5:4b", "qwen3.5:9b", "gemma4:e4b", "gemma4:12b"],
+    "sicurezza_report": ["gemma4:e4b", "qwen3.5:9b", "gemma4:12b"]
+  },
+  "download_per_fascia": {
+    "T3": ["gemma4:26b-a4b-it-qat", "gemma4:12b"],
+    "T2": ["gemma4:12b", "gemma4:e4b"],
+    "T1": ["gemma4:e4b"],
+    "T0": ["gemma4:e4b", "qwen3.5:4b"]
+  }
+}

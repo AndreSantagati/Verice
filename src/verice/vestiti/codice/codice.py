@@ -22,6 +22,7 @@ Il codice del modello gira solo nel container della sandbox (`sandbox.py`: nient
 rete, root in sola lettura, utente non root, limiti di memoria e processi). Se
 Docker non c'è, il codice non viene eseguito e la risposta lo dichiara.
 """
+import ast
 import logging
 import re
 import subprocess
@@ -47,8 +48,18 @@ from soluzione import *
 # almeno 6 test unittest: casi normali, casi limite, errori attesi dalla richiesta
 ```
 
-Regole: solo libreria standard; niente rete, niente file fuori dalla cartella corrente,
-niente input() bloccanti; i test devono finire in pochi secondi. Non inventare dati che non
+Regole: solo libreria standard; niente input() bloccanti; i test devono finire in pochi secondi.
+Lo script e i suoi test sono due cose diverse. I vincoli della sandbox (nessun file del computer
+dell'utente, nessuna rete) riguardano solo l'esecuzione dei test automatici: lo script scritto per
+l'utente può accettare percorsi di file (argparse, pathlib.Path) e leggere file reali sul suo computer,
+se la richiesta lo chiede. Nei test crea tu i file che servono in una cartella temporanea
+(tempfile.TemporaryDirectory con pathlib): file di testo o piccoli binari sintetici costruiti con
+bytes, struct, hashlib, re, dis o altri moduli della libreria standard; i test non leggono altri file e
+non usano la rete.
+Mai funzioni simulate o segnaposto: niente `return f"Analisi simulata per: {path}"`, `pass`, `...`,
+TODO, `raise NotImplementedError` o funzioni che ignorano l'input. Se una parte non si può fare con la
+libreria standard, implementa per davvero quello che si può e dichiara il resto nella spiegazione.
+Non inventare dati che non
 conosci con certezza (aliquote, normative, prezzi, regole di business): mettili in costanti
 con un nome esplicito in cima al modulo, con un commento «DA CONFERMARE», e dichiarali nella
 spiegazione. Per un dettaglio secondario non specificato scegli il valore più semplice e
@@ -71,7 +82,13 @@ MAX_VOCI_TRIAGE = 8
 
 PROMPT_TRIAGE = """Sei un analista che controlla una richiesta di codice Python PRIMA che venga scritto.
 Il codice verrà scritto da un modello locale senza accesso a internet e verificato eseguendo test in
-una sandbox Docker isolata: senza rete, senza schermo, senza file esterni, solo libreria standard.
+una sandbox Docker isolata: senza rete, senza schermo, senza i file del computer dell'utente, solo
+libreria standard. Questi vincoli riguardano solo l'esecuzione dei test automatici, NON quello che lo
+script farà sul computer dell'utente: lo script può accettare un percorso di file (argparse, pathlib) e
+leggere file reali, e i test lo proveranno con file temporanei creati apposta.
+Non rifiutare uno script solo perché prende un percorso su disco o legge file, e
+non chiedere di incollare il contenuto del file nel prompt. Puoi invece chiedere chiarimenti legittimi
+sul formato del file o sull'obiettivo dell'analisi, se cambiano davvero il programma.
 
 Rispondi SOLO con un oggetto JSON con questi campi:
 - "procedi" (booleano): false solo se scrivere il codice adesso produrrebbe un risultato sbagliato o
@@ -90,8 +107,9 @@ Rispondi SOLO con un oggetto JSON con questi campi:
 - "premesse_errate": lista di frasi, gli errori di dominio o i presupposti scorretti (vuota se nessuno).
 - "dati_mancanti": lista di frasi, i dati o le regole che l'utente dovrebbe fornire o confermare.
 - "limiti_sandbox": lista di frasi, le parti della richiesta che nella sandbox non si possono eseguire o
-  verificare (interfacce grafiche come Tkinter, rete, file o servizi esterni, input interattivo).
-  Un limite della sandbox da solo NON è un motivo per procedi=false.
+  verificare (interfacce grafiche come Tkinter, rete, servizi esterni, input interattivo). Leggere file
+  da un percorso NON è un limite: i test usano file temporanei. Un limite della sandbox da solo NON è
+  un motivo per procedi=false.
 - "risposta_utente": se procedi è false, una risposta breve in italiano per l'utente che corregge le
   premesse, dice che cosa manca e propone come proseguire; altrimenti stringa vuota.
 Non scrivere codice."""
@@ -289,16 +307,144 @@ def test_discriminanti(candidati: list[Candidato]) -> set[str]:
     return out
 
 
+# ---------- implementazioni finte: controllo deterministico sul codice ----------
+#
+# Perché: con un modello da 4B (prova dal vivo, «reverse engineering di un programma dato il path») un
+# candidato ha scritto `return f"Analisi simulata per: {file_path}"` con 6 test che verificano proprio
+# quella stringa, e ha vinto il confronto fra 3 candidati perché superava più test (8/13). I test scritti
+# dal modello non bastano a smascherarlo: lo fa l'albero sintattico, senza eseguire nulla.
+# ⚠ Regole euristiche: quante implementazioni vere scambiano per finte NON è misurato. Per questo una
+# funzione banale isolata in un modulo con logica vera non basta: serve almeno metà delle funzioni.
+
+_INDIZI_SIMULAZIONE = re.compile(r"simul(?!tane)|placeholder|segnaposto|mock|dummy|(?<![a-z])fint[oaie]", re.I)
+# Chiamate che non elaborano nulla: una funzione che fa solo queste resta «banale».
+_CHIAMATE_BANALI = frozenset({"print", "str", "repr", "format", "dict", "list", "tuple", "set"})
+# Segnaposto voluti (metodi astratti, firme di overload) e accessori che possono restituire una costante.
+_DECORATORI_ESCLUSI = frozenset({"abstractmethod", "overload", "property", "setter", "getter", "deleter"})
+
+
+def _nome_decoratore(d: ast.expr) -> str:
+    d = d.func if isinstance(d, ast.Call) else d
+    return d.attr if isinstance(d, ast.Attribute) else d.id if isinstance(d, ast.Name) else ""
+
+
+def _funzioni_da_valutare(albero: ast.AST) -> list:
+    return [f for f in ast.walk(albero) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and not (f.name.startswith("__") and f.name.endswith("__"))
+            and not {_nome_decoratore(d) for d in f.decorator_list} & _DECORATORI_ESCLUSI]
+
+
+def _corpo(f) -> list:
+    """Il corpo senza la docstring iniziale."""
+    corpo = f.body
+    if corpo and isinstance(corpo[0], ast.Expr) and isinstance(corpo[0].value, ast.Constant) \
+            and isinstance(corpo[0].value.value, str):
+        corpo = corpo[1:]
+    return corpo
+
+
+def _non_implementata(nodo) -> bool:
+    if not isinstance(nodo, ast.Raise) or nodo.exc is None:
+        return False
+    e = nodo.exc.func if isinstance(nodo.exc, ast.Call) else nodo.exc
+    return isinstance(e, ast.Name) and e.id == "NotImplementedError"
+
+
+def _segnaposto(corpo: list) -> bool:
+    """Solo `pass`, `...` o `raise NotImplementedError` (o nulla oltre la docstring)."""
+    return all(isinstance(s, ast.Pass) or _non_implementata(s)
+               or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and s.value.value is Ellipsis
+               for s in corpo)
+
+
+def _chiamate_vere(nodi) -> bool:
+    for n in nodi:
+        for x in ast.walk(n):
+            if isinstance(x, ast.Call) and not (isinstance(x.func, ast.Name) and x.func.id in _CHIAMATE_BANALI):
+                return True
+    return False
+
+
+def _parametri(f) -> list[str]:
+    a = f.args
+    nomi = [x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs)] + [x.arg for x in (a.vararg, a.kwarg) if x]
+    return [n for n in nomi if n not in ("self", "cls")]
+
+
+def _testo_fisso(f, corpo: list) -> bool:
+    """Riceve un input ma fa solo `return` di una stringa o di una f-string che non chiama niente (la
+    risposta preconfezionata). Una costante senza parametri, es. `versione()`, è legittima."""
+    return bool(_parametri(f)) and len(corpo) == 1 and isinstance(corpo[0], ast.Return) and (
+        isinstance(corpo[0].value, ast.Constant) and isinstance(corpo[0].value.value, str)
+        or isinstance(corpo[0].value, ast.JoinedStr) and not _chiamate_vere([corpo[0].value]))
+
+
+def _banale(corpo: list) -> bool:
+    """Al più 2 istruzioni, senza cicli, condizioni né chiamate che elaborano."""
+    controllo = (ast.For, ast.AsyncFor, ast.While, ast.If, ast.With, ast.Try, ast.comprehension, ast.IfExp)
+    return len(corpo) <= 2 and not _chiamate_vere(corpo) and \
+        not any(isinstance(x, controllo) for s in corpo for x in ast.walk(s))
+
+
+def _indizi(f, sorgente: str) -> bool:
+    """Un indizio di simulazione nel nome, nella docstring, nelle stringhe o nei commenti della funzione."""
+    testo = f.name + " " + (ast.get_source_segment(sorgente, f) or "")
+    return bool(_INDIZI_SIMULAZIONE.search(testo))
+
+
+def _albero(codice: str | None):
+    try:
+        return ast.parse(codice or "")
+    except (SyntaxError, ValueError):
+        return None
+
+
+def funzioni_stub(codice: str | None) -> list[str]:
+    """Le funzioni chiaramente finte, con il motivo: «nome (motivo)». Vuota se il codice non si compila
+    (lo dicono già i test) o se non ce ne sono."""
+    albero = _albero(codice)
+    if albero is None:
+        return []
+    out = []
+    for f in _funzioni_da_valutare(albero):
+        corpo = _corpo(f)
+        if _segnaposto(corpo):
+            out.append(f"{f.name} (segnaposto: pass, ... o NotImplementedError)")
+        elif _testo_fisso(f, corpo):
+            out.append(f"{f.name} (restituisce un testo fisso)")
+        elif _banale(corpo) and _indizi(f, codice):
+            out.append(f"{f.name} (simulazione)")
+    return out
+
+
+def e_stub(codice: str | None) -> bool:
+    """Vero se almeno metà delle funzioni del candidato sono finte: un'implementazione simulata, non
+    un modulo vero con un dettaglio banale. Un modulo senza funzioni non si giudica qui."""
+    albero = _albero(codice)
+    if albero is None:
+        return False
+    funzioni = _funzioni_da_valutare(albero)
+    finte = funzioni_stub(codice)
+    return bool(funzioni) and bool(finte) and 2 * len(finte) >= len(funzioni)
+
+
 def punteggio(c: Candidato) -> int:
     return sum(1 for e in c.esiti.values() if e == "passato")
 
 
+def merito(c: Candidato) -> tuple[bool, int]:
+    """Prima l'implementazione vera, poi i test superati: una simulazione con test facili non vince mai
+    contro codice vero, qualunque sia il conto dei test."""
+    return not e_stub(c.codice), punteggio(c)
+
+
 def scegli(candidati: list[Candidato]) -> Candidato | None:
-    """Il candidato che supera più test; a parità il primo (generato a temperatura bassa)."""
+    """Il candidato vero che supera più test; a parità il primo (generato a temperatura bassa). Una
+    simulazione resta scelta solo se lo sono tutti, e allora il verdetto lo dice."""
     validi = [c for c in candidati if c.valido]
     if not validi:
         return None
-    return max(validi, key=lambda c: (punteggio(c), -c.indice))
+    return max(validi, key=lambda c: (*merito(c), -c.indice))
 
 
 def _suo(c: Candidato, nome: str) -> bool:
@@ -311,7 +457,7 @@ def falliti_propri(c: Candidato) -> list[str]:
 
 
 def da_riparare(c: Candidato) -> bool:
-    return bool(falliti_propri(c)) or not c.esiti or bool(c.errore)
+    return bool(falliti_propri(c)) or not c.esiti or bool(c.errore) or e_stub(c.codice)
 
 
 def leggi_json(testo: str) -> dict | None:
@@ -431,14 +577,14 @@ def _nota_generazione(t: dict | None) -> str:
     if t.get("limiti_sandbox"):
         parti.append(
             "Limiti della sandbox in cui gireranno i test (senza schermo, senza rete): "
-            + "; ".join(t["limiti_sandbox"]) + ".\nSepara la logica pura, in funzioni importabili e coperte dai "
+            + _elenco(t["limiti_sandbox"]) + "\nSepara la logica pura, in funzioni importabili e coperte dai "
             "test, dallo strato non verificabile: interfaccia grafica, rete, input interattivo. Importa tkinter "
             "(o altre librerie grafiche) SOLO dentro la funzione che costruisce l'interfaccia, chiamata da "
             "`if __name__ == \"__main__\":`; importare soluzione.py non deve aprire finestre né connessioni. "
             "test_soluzione.py verifica solo la logica.")
     da_dichiarare = t.get("dati_mancanti", []) + t.get("premesse_errate", [])
     if da_dichiarare:
-        parti.append("Punti non chiariti dall'utente: " + "; ".join(da_dichiarare) + ".\nNon inventarli: "
+        parti.append("Punti non chiariti dall'utente: " + _elenco(da_dichiarare) + "\nNon inventarli: "
                      "usa costanti con nome esplicito marcate «DA CONFERMARE» e dichiarale nella spiegazione.")
     return "\n\n".join(parti)
 
@@ -593,7 +739,7 @@ def risolvi(motore, modello: str, richiesta: str, storia: list[dict] | None = No
         yield {"tipo": "risultato",
                "testo": _formatta(c, candidati, set(), verificato=False, triage=esito_triage, etichetta=etichetta),
                "dettagli": {"verificato": False, "motivo": "docker assente", "triage": esito_triage,
-                            "num_ctx": finestra, **base},
+                            "simulazione": e_stub(c.codice), "stub": _stub(candidati), "num_ctx": finestra, **base},
                "artefatti": artefatti_di(c), "avvisi": avvisi}
         return
 
@@ -629,7 +775,7 @@ def risolvi(motore, modello: str, richiesta: str, storia: list[dict] | None = No
             giuria = {f"test_c{c.indice}.py": c.test for c in candidati if c.valido}
             esito = esegui({"soluzione.py": riparato.codice, **giuria}, [n[:-3] for n in giuria])
             riparato.esiti = {n: t.get("esito") for n, t in (esito.get("test") or {}).items()}
-            if punteggio(riparato) > punteggio(migliore):
+            if merito(riparato) > merito(migliore):          # codice vero prima, poi i test superati
                 candidati.append(riparato)
                 migliore = riparato
             else:
@@ -640,7 +786,9 @@ def risolvi(motore, modello: str, richiesta: str, storia: list[dict] | None = No
     yield {"tipo": "risultato",
            "testo": _formatta(migliore, candidati, test_discriminanti(candidati), verificato=True,
                               triage=esito_triage, etichetta=etichetta),
-           "dettagli": {"verificato": True, "scelto": migliore.indice,
+           # Una simulazione scelta perché lo erano tutte non è codice verificato, qualunque sia il conto.
+           "dettagli": {"verificato": not e_stub(migliore.codice), "simulazione": e_stub(migliore.codice),
+                        "stub": _stub(candidati), "scelto": migliore.indice,
                         "punteggi": {c.indice: punteggio(c) for c in candidati if c.esiti},
                         "scartati": _scartati(candidati), "triage": esito_triage, "num_ctx": finestra, **base},
            "artefatti": artefatti_di(migliore), "avvisi": avvisi}
@@ -655,6 +803,11 @@ def artefatti_di(c: Candidato) -> list[dict]:
     if c.test:
         file.append({"nome": "test_soluzione.py", "contenuto": c.test, "mime": "text/x-python"})
     return file
+
+
+def _stub(candidati: list[Candidato]) -> list[int]:
+    """Gli indici dei candidati riconosciuti come simulazioni o segnaposto."""
+    return [c.indice for c in candidati if c.valido and e_stub(c.codice)]
 
 
 def _scartati(candidati: list[Candidato]) -> list[dict]:
@@ -674,7 +827,13 @@ def _ripara(motore, modello, richiesta, c: Candidato, max_token, storia=None, no
     il modello non ha risposto: l'errore va nel log e risolvi() lo dice sotto la risposta."""
     falliti = falliti_propri(c)[:8]
     motivo = ("Questi test non passano: " + ", ".join(falliti) if falliti
-              else f"L'esecuzione non è andata a buon fine ({c.errore or 'nessun test eseguito'})")
+              else f"L'esecuzione non è andata a buon fine ({c.errore or 'nessun test eseguito'})"
+              if c.errore or not c.esiti else "")
+    if e_stub(c.codice):
+        motivo = ("La soluzione è una simulazione o un segnaposto, non un'implementazione reale: "
+                  + "; ".join(funzioni_stub(c.codice)) + ". Implementala davvero con la libreria standard: "
+                  "lo script può leggere i file dal percorso indicato, i test li creano in una cartella "
+                  "temporanea" + (". " + motivo if motivo else ""))
     turno = [
         {"role": "assistant", "content": f"```python file=soluzione.py\n{c.codice}```\n\n"
                                          f"```python file=test_soluzione.py\n{c.test}```"},
@@ -697,6 +856,15 @@ def _ripara(motore, modello, richiesta, c: Candidato, max_token, storia=None, no
     return Candidato(c.indice * 10, codice, test, spieg or c.spiegazione, riparato=True), finestra, fine or {}
 
 
+AVVISO_SIMULAZIONE = ("Attenzione: il modello ha restituito una simulazione/segnaposto invece di "
+                      "un'implementazione reale (prova un modello più capace o precisa la richiesta).")
+
+
+def _elenco(voci: list[str]) -> str:
+    """Le voci separate da «; », con un solo punto finale anche se l'ultima ne ha già uno."""
+    return "; ".join(v.strip().rstrip(".") for v in voci) + "."
+
+
 def _formatta(c: Candidato, candidati: list[Candidato], discriminanti: set[str], verificato: bool,
              triage: dict | None = None, etichetta: str = "") -> str:
     tag = f" ({etichetta})" if etichetta else ""
@@ -704,8 +872,14 @@ def _formatta(c: Candidato, candidati: list[Candidato], discriminanti: set[str],
     if c.spiegazione:
         righe += [c.spiegazione, ""]
     righe += ["```python", c.codice.rstrip(), "```", ""]
+    finte = funzioni_stub(c.codice) if e_stub(c.codice) else []
     nessun_test_caricato = verificato and c.esiti and all("." not in n for n in c.esiti)
-    if nessun_test_caricato:
+    if finte:
+        # Scelta solo perché lo erano tutti i candidati: niente «supera N test», che sembrerebbe un successo.
+        righe.append(f"> ⚠ **{AVVISO_SIMULAZIONE}**{tag} Funzioni finte: " + "; ".join(f"`{x}`" for x in finte)
+                     + (f". I test superati ({punteggio(c)}/{len(c.esiti)}) non contano: verificano la "
+                        "simulazione, non la richiesta." if c.esiti else "."))
+    elif nessun_test_caricato:
         dettaglio = next(iter(c.errori_import.values()), "")
         righe.append(f"> ⚠ **Non verificato{tag}:** nessun file di test si è caricato, quindi nessun test è "
                      f"stato eseguito. Primo errore: `{dettaglio.strip().splitlines()[-1] if dettaglio.strip() else '?'}`")
@@ -744,12 +918,12 @@ def _formatta(c: Candidato, candidati: list[Candidato], discriminanti: set[str],
                      "eseguito. Avvia Docker Desktop per la verifica automatica.")
     triage = triage or {}
     if triage.get("limiti_sandbox"):
-        righe.append("> ⚠ **Limiti di verifica in sandbox:** " + "; ".join(triage["limiti_sandbox"])
-                     + ". Queste parti non sono state eseguite né testate: i test coprono solo la logica.")
+        righe.append("> ⚠ **Limiti di verifica in sandbox:** " + _elenco(triage["limiti_sandbox"])
+                     + " Queste parti non sono state eseguite né testate: i test coprono solo la logica.")
     da_confermare = triage.get("dati_mancanti", []) + triage.get("premesse_errate", [])
     if da_confermare:
-        righe.append("> ⚠ **Da confermare:** " + "; ".join(da_confermare)
-                     + ". Non chiariti dall'utente: al modello è stato chiesto di metterli in costanti «DA "
+        righe.append("> ⚠ **Da confermare:** " + _elenco(da_confermare)
+                     + " Non chiariti dall'utente: al modello è stato chiesto di metterli in costanti «DA "
                      "CONFERMARE»; controlla i valori prima di usare il codice.")
     righe += ["", "<details><summary>Test scritti dal modello</summary>", "",
               "```python", (c.test or "").rstrip(), "```", "", "</details>"]

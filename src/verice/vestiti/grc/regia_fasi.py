@@ -398,6 +398,18 @@ def _parole(t: str) -> set[str]:
     return {w for w in t.split() if len(w) >= 3 and w not in _VUOTE}
 
 
+SOMIGLIANZA_MINIMA = 0.5
+# «## 4. Registro dei rischi» → 4. Solo un numero intero in testa: «4.2» è una sottosezione.
+_NUMERO_TITOLO = re.compile(r"^\s*(?:(?:fase|sezione|capitolo|parte)\s+)?(\d+)(?![\d.]*\.\d)[.)]?[:\-–—]?\s+", re.I)
+
+
+def numero_sezione(titolo: str) -> int | None:
+    """Il numero di sezione scritto nel titolo della bozza, o None se non ce n'è."""
+    t = re.sub(r"[*_`]", "", unicodedata.normalize("NFD", titolo or "").encode("ascii", "ignore").decode())
+    m = _NUMERO_TITOLO.match(t)
+    return int(m.group(1)) if m else None
+
+
 def somiglianza(atteso: str, trovato: str) -> float:
     a, b = _norma(atteso), _norma(trovato)
     if not a or not b:
@@ -465,6 +477,22 @@ def _valore(v: str, ammessi: list[str]) -> str | None:
     return next((a for a in ammessi if a.lower() == v), None)
 
 
+def _numerazione_posizionale(sezioni: list[dict], attesi: list[str]) -> dict[int, int]:
+    """{numero di sezione: indice} solo se la bozza numera le sue sezioni esattamente 1..N come la
+    metodologia (N titoli attesi, nessun buco, nessun doppione): allora il numero dice la posizione
+    e vale come abbinamento. Con una numerazione parziale o diversa il numero non significa niente
+    e si resta alla sola somiglianza lessicale."""
+    numerate: dict[int, int] = {}
+    for i, s in enumerate(sezioni):
+        n = numero_sezione(s["titolo"])
+        if n is None:
+            continue
+        if n in numerate:
+            return {}
+        numerate[n] = i
+    return numerate if sorted(numerate) == list(range(1, len(attesi) + 1)) else {}
+
+
 def controlli_bozza(d: dict, bozza: str, nomi_documenti=()) -> dict:
     """I controlli deterministici: {"controlli": [...], "corrispondenze": {titolo atteso: sezione della bozza
     o None}}. Nessun modello: stessi risultati a ogni esecuzione."""
@@ -474,11 +502,27 @@ def controlli_bozza(d: dict, bozza: str, nomi_documenti=()) -> dict:
     for t in attesi:
         punteggi = [(somiglianza(t, s["titolo"]), i) for i, s in enumerate(sezioni) if i not in usate]
         migliore = max(punteggi, default=(0.0, None))
-        if migliore[0] >= 0.5:
+        if migliore[0] >= SOMIGLIANZA_MINIMA:
             usate.add(migliore[1])
             corrisp[t] = sezioni[migliore[1]]
         else:
             corrisp[t] = None
+    # Secondo giro per le sezioni che la somiglianza non ha trovato: «## 1. Ambito della valutazione»
+    # è «Ambito dell'applicazione» e «## 4. Registro dei rischi» è «Valutazione dei rischi
+    # applicativi» (prova dal vivo 12/12), e dirle mancanti è un rilievo falso. Si abbina solo se
+    # nessun altro titolo atteso ancora scoperto somiglia di più a quella sezione.
+    numerate = _numerazione_posizionale(sezioni, attesi)
+    for posizione, t in enumerate(attesi, 1):
+        i = numerate.get(posizione)
+        if corrisp[t] is not None or i is None or i in usate:
+            continue
+        mia = somiglianza(t, sezioni[i]["titolo"])
+        if any(a != t and corrisp[a] is None and somiglianza(a, sezioni[i]["titolo"]) > mia for a in attesi):
+            continue
+        usate.add(i)
+        corrisp[t] = sezioni[i]
+    for t in attesi:
+        if corrisp[t] is None:
             controlli.append({"tipo": "sezione_mancante", "gravita": "alta", "sezione": t,
                               "messaggio": f"Manca la sezione «{t}» richiesta dalla metodologia."})
     if D.con_matrice(d):

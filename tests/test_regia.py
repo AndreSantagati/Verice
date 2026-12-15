@@ -73,6 +73,32 @@ def test_cita_inserisce_il_testo_esatto():
     assert rg.cita("assenza (S2)") == 'assenza ([fonte: a.md "The data link loss failsafe is triggered if the telemetry link is lost."])'
 
 
+@pytest.mark.parametrize("testo", [
+    "storage S3-compatibile", "bucket AWS-S3", "la variabile S3_bucket", "terminazione TLS-S3",
+    "durante la S1-phase", "il profilo S3-IA del provider",
+])
+def test_cita_non_tocca_le_sigle_tecniche_con_trattino_o_underscore(testo):
+    """Prova dal vivo «revisiona_gemma12b» (12/12): «storage S3-compatibile» diventava
+    «storage [fonte: ...]-compatibile» perché RIF faceva match su S3 dentro la sigla."""
+    rg = regia([])
+    assert rg.cita(testo) == testo
+    assert R.RIF.findall(testo) == []
+
+
+@pytest.mark.parametrize("testo, atteso", [
+    ("assenza (S2)", "assenza ([fonte: X])"),
+    ("assenza [S2]", "assenza [fonte: X]"),
+    ("assenza S2.", "assenza [fonte: X]."),
+    ("assenza S2, poi", "assenza [fonte: X], poi"),
+    ("assenza S2 poi", "assenza [fonte: X] poi"),
+    ("assenza S2) poi", "assenza [fonte: X]) poi"),
+])
+def test_cita_continua_a_sostituire_i_riferimenti_veri(testo, atteso):
+    rg = regia([])
+    fonte = '[fonte: a.md "The data link loss failsafe is triggered if the telemetry link is lost."]'
+    assert rg.cita(testo) == atteso.replace("[fonte: X]", fonte)
+
+
 def test_json_tollera_recinti_e_testo_attorno():
     assert R._json('Ecco:\n```json\n{"a": 1}\n```') == {"a": 1}
 

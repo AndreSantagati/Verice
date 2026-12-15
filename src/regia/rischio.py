@@ -66,7 +66,10 @@ CANDIDATE_EVENTO = 30
 CANDIDATE_SEZIONE = 30
 
 LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-RIF = re.compile(r"\[?\b(S\d+)\b\]?")
+# Un riferimento a una frase è «S42» isolato: fra parentesi, quadre, o seguito da punteggiatura o
+# spazio. Mai dentro una sigla tecnica con trattino o underscore («storage S3-compatibile»,
+# «AWS-S3», «S3_bucket»): cita() ci sostituiva la citazione documentale (prova dal vivo 12/12).
+RIF = re.compile(r"(?<![\w-])\[?(S\d+)(?![\w-])\]?")
 NON_DOC = re.compile(r"non\s+document|not\s+document|unspecified|non\s+specificat", re.I)
 # NIST SP 800-30 Rev. 1, Table D-2: tipi di fonte di minaccia avversaria.
 FONTI_D2 = ("Individual (outsider, insider, trusted insider, privileged insider); Group (ad hoc, established); "

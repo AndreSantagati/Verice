@@ -35,7 +35,8 @@ CATEGORIE = ("segreti", "injection", "deserializzazione", "crittografia", "confi
 SEVERITA = ("critica", "alta", "media", "bassa")
 ORDINE_SEVERITA = {s: i for i, s in enumerate(SEVERITA)}
 CONTROLLI = ("eval_exec", "subprocess_shell", "os_system", "sql_costruita", "pickle_loads", "yaml_load_insicuro",
-             "hash_debole", "tls_non_verificato", "debug_attivo", "bind_tutte_interfacce", "requirements_senza_pin")
+             "hash_debole", "tls_non_verificato", "debug_attivo", "bind_tutte_interfacce", "path_traversal",
+             "requirements_senza_pin")
 AMBITI = ("auto", "codice", "configurazioni", "output_tool")
 MIN_REGOLE = 20
 
@@ -714,6 +715,31 @@ def tipo_di(nome: str) -> str:
     return "codice" if Path(b).suffix in ESTENSIONI_CODICE else "configurazioni"
 
 
+# ---------- righe che sono solo un commento ----------
+# `// Note: never do el.innerHTML = userInput;` era segnalato come MEDIA CWE-79 (prova dal vivo
+# 12/12, clean_fp.js:7): una riga che è solo un commento non esegue niente. Vale per le regole
+# regex non-segreti; un segreto dimenticato in un commento resta un segreto e va segnalato.
+_COMMENTO_SLASH = frozenset({".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".c", ".h", ".cc", ".cpp", ".cxx",
+                             ".hpp", ".java", ".go", ".rs", ".php", ".cs", ".kt", ".kts", ".swift", ".scala",
+                             ".dart", ".vue", ".svelte"})
+_COMMENTO_CANCELLETTO = frozenset({".py", ".sh", ".bash", ".zsh", ".rb", ".pl", ".pm", ".r", ".yaml", ".yml",
+                                   ".toml", ".conf", ".ini", ".cfg", ".properties"})
+_NOMI_CANCELLETTO = ("dockerfile", "containerfile", "requirements", "makefile", "procfile", "gemfile", "pipfile")
+_SOLO_SLASH = re.compile(r"^[ \t]*//")
+_SOLO_CANCELLETTO = re.compile(r"^[ \t]*#")
+
+
+def commento_monoriga(nome: str):
+    """L'espressione che riconosce le righe di solo commento di questo file, o None se non si sa."""
+    b = Path(nome.lower()).name
+    suffisso = Path(b).suffix
+    if suffisso in _COMMENTO_SLASH:
+        return _SOLO_SLASH
+    if suffisso in _COMMENTO_CANCELLETTO or b.startswith(_NOMI_CANCELLETTO) or b in (".env", ".envrc"):
+        return _SOLO_CANCELLETTO
+    return None
+
+
 # ---------- controlli Python (albero sintattico) ----------
 
 def _albero_python(testo: str):
@@ -768,6 +794,54 @@ def _stringa_dinamica(nodo) -> bool:
     if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "format":
         return isinstance(nodo.func.value, ast.Constant) and isinstance(nodo.func.value.value, str)
     return False
+
+
+# Path traversal (CWE-22): «open(os.path.join("/srv/files", filename))» con `filename` parametro
+# della funzione e nessun confinamento nella cartella di base. Su app_vuln.py nessuna delle 37
+# regole lo vedeva (prova dal vivo 12/12). Le chiamate che confinano il percorso fanno saltare
+# tutta la funzione: se c'è un resolve/relative_to/basename, il controllo non è un falso positivo
+# da segnalare (meglio tacere che gridare su src/verice).
+_CONFINAMENTO = frozenset({"resolve", "relative_to", "is_relative_to", "startswith", "abspath", "realpath",
+                           "commonpath", "commonprefix", "basename", "safe_join", "secure_filename", "samefile",
+                           "normpath", "relpath"})
+_APERTURE = {"open", "io.open", "codecs.open", "gzip.open", "aiofiles.open"}
+_JOIN = {"os.path.join", "posixpath.join", "ntpath.join"}
+
+
+def _percorso_da_parametro(nodo, parametri: set, alias: dict) -> bool:
+    """Il nodo costruisce un percorso incollando direttamente un parametro della funzione."""
+    if isinstance(nodo, ast.Call) and _nome(nodo.func, alias) in _JOIN:
+        return any(isinstance(a, ast.Name) and a.id in parametri for a in nodo.args)
+    if isinstance(nodo, ast.BinOp) and isinstance(nodo.op, ast.Div):
+        radice = isinstance(nodo.left, ast.Call) and (_nome(nodo.left.func, alias) or "").rsplit(".", 1)[-1] == "Path"
+        return bool(radice) and isinstance(nodo.right, ast.Name) and nodo.right.id in parametri
+    return False
+
+
+def _path_traversal(albero, alias: dict) -> list[int]:
+    """Righe delle aperture di file su un percorso che incolla un parametro senza confinarlo."""
+    righe = set()
+    for f in ast.walk(albero):
+        if not isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        parametri = {a.arg for a in (*f.args.posonlyargs, *f.args.args, *f.args.kwonlyargs)}
+        if not parametri:
+            continue
+        corpo = list(ast.walk(f))
+        if any((isinstance(n, ast.Attribute) and n.attr in _CONFINAMENTO) or
+               (isinstance(n, ast.Name) and n.id in _CONFINAMENTO) for n in corpo):
+            continue
+        insicuri = {t.id for n in corpo if isinstance(n, ast.Assign)
+                    and _percorso_da_parametro(n.value, parametri, alias)
+                    for t in n.targets if isinstance(t, ast.Name)}
+        for n in corpo:
+            if not (isinstance(n, ast.Call) and _nome(n.func, alias) in _APERTURE):
+                continue
+            primo = n.args[0] if n.args else next((k.value for k in n.keywords if k.arg == "file"), None)
+            if primo is not None and (_percorso_da_parametro(primo, parametri, alias) or
+                                      (isinstance(primo, ast.Name) and primo.id in insicuri)):
+                righe.add(n.lineno)
+    return sorted(righe)
 
 
 _SUBPROCESS = {f"subprocess.{f}" for f in ("run", "call", "check_call", "check_output", "Popen")}
@@ -828,6 +902,7 @@ def controlli_python(albero) -> list[tuple[str, int]]:
         if attr == "bind" and n.args and isinstance(n.args[0], ast.Tuple) and n.args[0].elts and \
                 isinstance(n.args[0].elts[0], ast.Constant) and n.args[0].elts[0].value in _TUTTE:
             trovati.append(("bind_tutte_interfacce", n.lineno))
+    trovati += [("path_traversal", riga) for riga in _path_traversal(albero, alias)]
     return trovati
 
 
@@ -1042,11 +1117,15 @@ def analizza_elemento(el: Elemento, libreria: Libreria, ambito: str, scansione: 
                             "controllo" if "controllo" in regola else "regola"))
 
     per_controllo = {r["controllo"]: r for r in libreria.regole if "controllo" in r and applicabile(r, el.nome)}
+    commento = commento_monoriga(el.nome)
     for regola in libreria.regole:
         if "pattern" not in regola or not applicabile(regola, el.nome):
             continue
         espressione, escludi = libreria._re[regola["id"]], libreria._escludi.get(regola["id"])
+        salta_commenti = commento is not None and regola["categoria"] != "segreti"
         for n, riga in enumerate(righe, 1):
+            if salta_commenti and commento.match(riga):
+                continue
             for m in espressione.finditer(riga):
                 valore = m.group("segreto") if "segreto" in espressione.groupindex else m.group(0)
                 if escludi and valore and escludi.search(valore):

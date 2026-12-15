@@ -1104,6 +1104,55 @@ def test_controlli_della_bozza_con_la_nist_e_le_sue_sezioni():
     assert c[1]["atteso"] == d["matrice"]["High"]["Very High"]
 
 
+# Abbinamento dei titoli (prova dal vivo «revisiona_gemma12b», 12/12): una bozza numerata 1..6
+# come la metodologia era marcata «Sezione mancante» su «Ambito dell'applicazione» e
+# «Valutazione dei rischi applicativi» perché i titoli scelti dall'autore (sinonimi ragionevoli)
+# stavano sotto la soglia di somiglianza lessicale.
+
+BOZZA_SINONIMI = """# Valutazione del portale clienti (fittizia)
+
+## 1. Ambito della valutazione
+Il perimetro è il portale clienti e la sua API.
+
+## 2. Assunzioni e vincoli
+Nessuna assunzione particolare oltre a quelle del contratto.
+
+## 3. Metodo OWASP Risk Rating
+Si usa il metodo OWASP Risk Rating con le sue due scale.
+
+## 4. Registro dei rischi
+Elenco dei rischi del portale, uno per riga.
+
+## 5. Incertezze e priorità delle contromisure
+Restano dubbi sul perimetro della API.
+
+## 6. Informazioni da fornire
+Manca il diagramma di rete aggiornato.
+"""
+
+
+def test_titoli_sinonimi_abbinati_dal_numero_quando_la_numerazione_e_completa():
+    d = D.integrate()["owasp_risk"]
+    esame = RFA.controlli_bozza(d, BOZZA_SINONIMI)
+    assert [x["sezione"] for x in esame["controlli"] if x["tipo"] == "sezione_mancante"] == []
+    c = esame["corrispondenze"]
+    assert c["Ambito dell'applicazione"]["titolo"] == "1. Ambito della valutazione"
+    assert c["Valutazione dei rischi applicativi"]["titolo"] == "4. Registro dei rischi"
+    # Ogni sezione della bozza è usata una volta sola.
+    assert len({s["titolo"] for s in c.values()}) == len(d["sezioni_rapporto"])
+    assert esame["controlli"] == RFA.controlli_bozza(d, BOZZA_SINONIMI)["controlli"]      # ripetibile
+
+
+def test_numerazione_incompleta_non_abbina_per_posizione():
+    """Senza una numerazione 1..N completa il numero non è un segnale: la bozza dell'ESEMPIO
+    (sezioni 1, 3, 4) contro la ISO resta con le sue cinque sezioni mancanti."""
+    d = D.integrate()["iso_27005"]
+    titoli = [s["titolo"] for s in d["sezioni_rapporto"]]
+    esame = RFA.controlli_bozza(d, BOZZA_UTENTE)
+    assert [x["sezione"] for x in esame["controlli"] if x["tipo"] == "sezione_mancante"] == \
+        [t for t in titoli if t != "Incertezze e trattamento"]
+
+
 def test_revisiona_bozza_sezione_per_sezione_con_rapporto_md_e_json(tmp_path):
     registro = []
     c = _app(tmp_path, _modello_fasi(registro))

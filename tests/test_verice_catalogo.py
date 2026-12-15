@@ -129,6 +129,43 @@ def test_provenienza_dichiara_la_stima_per_eccesso():
         "stimata per eccesso (architettura ibrida) (KV q8_0)"
 
 
+# model_info di qwen3.5:9b su Ollama/Apple Silicon (MLX), /api/show del 12/12/2026: l'architettura
+# è «qwen3_5» e i metadati non dichiarano né head_count né head_count_kv.
+INFO_QWEN3_5_MLX = {"general.architecture": "qwen3_5", "qwen3_5.block_count": 32,
+                    "qwen3_5.embedding_length": 4096, "qwen3_5.context_length": 262144}
+
+
+def test_catalogo_porta_i_metadati_mlx_dei_qwen3_5():
+    dati = json.loads(hardware.PERCORSO_CATALOGO.read_text(encoding="utf-8"))
+    per_tag = {m["tag"]: m for m in dati["modelli"]}
+    for tag, emb in (("qwen3.5:9b", 4096), ("qwen3.5:4b", 2560)):
+        info = per_tag[tag]["info_kv"]
+        assert info["general.architecture"] == "qwen3_5", tag
+        assert info["qwen3_5.block_count"] == 32 and info["qwen3_5.embedding_length"] == emb, tag
+        assert info["qwen3_5.context_length"] == 262144, tag
+    assert "MLX" in dati["nota"]
+    assert hardware.valida_catalogo_esteso(dati) is dati
+
+
+def test_metadati_mlx_senza_teste_kv_non_cambiano_la_stima_di_memoria():
+    """Senza head_count né head_count_kv la cache KV non si stima: resta il ripiego «stimata
+    grossolanamente» (1,1 × file + 1 GiB), lo stesso di quando info_kv era null. I budget di
+    memoria del routing non si muovono."""
+    assert hardware.kv_stima(INFO_QWEN3_5_MLX, 32768) == (None, "")
+    v = hardware.CATALOGO_DOWNLOAD["qwen3.5:9b"]
+    mem, provenienza = hardware.memoria_modello("qwen3.5:9b", v["byte"], v["info"],
+                                                hardware.CONTESTO_COMPITO["codice"], "q8_0")
+    assert provenienza == "stimata grossolanamente"
+    assert mem == pytest.approx(v["byte"] / GIB * 1.1 + 1.0)
+    assert hardware.adattamento(mem, _hw(64, 16))["dove"] == "gpu"
+
+
+def test_kv_stima_legge_il_prefisso_qwen3_5_quando_le_teste_ci_sono():
+    """Se un giorno il tag GGUF le dichiara, il prefisso «qwen3_5.» va letto come gli altri."""
+    info = INFO_QWEN3_5_MLX | {"qwen3_5.attention.head_count": 32, "qwen3_5.attention.head_count_kv": 8}
+    assert hardware.kv_stima(info) == (4.0, "")
+
+
 def test_le_architetture_non_ibride_non_cambiano():
     info = {"general.architecture": "llama", "llama.block_count": 32, "llama.attention.head_count": 32,
             "llama.attention.head_count_kv": 8, "llama.embedding_length": 4096}

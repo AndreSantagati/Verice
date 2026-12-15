@@ -1934,3 +1934,37 @@ def test_recupera_modifiche_non_scatta_se_formato_gia_valido_o_senza_richiesta_m
     dati_an = json.loads({a["nome"]: a["contenuto"] for a in fine_an["artefatti"]}["grafo_repo.json"])
     assert "nota_patch" not in dati_an["verifica"]
 
+
+# ── PATH su un singolo file dentro una sottocartella (prova dal vivo 12/12) ───────────
+# Con «PATH: src/verice/impostazioni.py» la radice delle chiavi del grafo è la cartella del
+# pacchetto («verice»), ma `lettura.nome` è il file in focus («impostazioni.py»): passato come
+# `radice` a _risolvi_file/_combacia_tutti scartava TUTTE le patch dei modelli e aggiungeva il
+# falso avviso «La richiesta cita file che non sono nella cartella analizzata».
+
+MOD_PY = "SOGLIA = 3\n\n\ndef leggi():\n    return SOGLIA\n"
+
+
+def test_lettura_di_un_file_porta_la_radice_della_sua_cartella(tmp_path):
+    base = _scrivi(tmp_path / "progetto" / "pkg", {"__init__.py": "", "mod.py": MOD_PY})
+    lettura = R.leggi_percorso(str(base / "mod.py"))
+    assert lettura.origine == "file" and lettura.nome == "mod.py"
+    assert lettura.radice == "pkg"
+    tutti = lettura.tutti | set(lettura.file)
+    assert R.verifica_percorsi("correggi pkg/mod.py", tutti, {}, lettura.radice)["inesistenti"] == []
+    assert R._risolvi_file("pkg/mod.py", sorted(lettura.file), radice=lettura.radice) == "mod.py"
+
+
+def test_path_su_file_in_sottocartella_applica_la_patch_senza_falsi_avvisi(modello, tmp_path):
+    base = _scrivi(tmp_path / "progetto" / "pkg", {"__init__.py": "", "mod.py": MOD_PY})
+    modello("Serve un minimo in `pkg/mod.py`.\n\n"
+            "<<<<<<< CERCA file=pkg/mod.py\n    return SOGLIA\n=======\n    return max(1, SOGLIA)\n"
+            ">>>>>>> SOSTITUISCI")
+    fine = _analisi(R.Instradamento("percorso", "correggi leggi in pkg/mod.py",
+                                    percorso=str(base / "mod.py")))[-1]
+    art = {a["nome"]: a["contenuto"] for a in fine["artefatti"]}
+    assert "proposta.patch" in art
+    assert R.applica_diff(MOD_PY, art["proposta.patch"]) == MOD_PY.replace("return SOGLIA", "return max(1, SOGLIA)")
+    assert fine["dettagli"]["file_modificati"] == ["mod.py"]
+    assert "file non presente" not in fine["dettagli"]["modifiche"][0]["esito"]
+    assert "non sono nella cartella analizzata" not in fine["testo"]
+

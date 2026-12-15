@@ -930,3 +930,98 @@ def test_percorso_relativo_dal_server_titolo_e_file_letto(tmp_path, monkeypatch)
                                 if a["nome"] == "risultati_vuln_scan.json"))
     assert any(f["regola"] == "py_os_system" for f in risultati["finding"]), risultati
     assert c.get(f"/api/conversazioni/{conv}").json()["titolo"] == "Scanner · locale.py"
+
+
+# ── QA dal vivo (14 dicembre 2026): commenti monoriga, path traversal e chiavi AWS lunghe ──────
+
+def test_commento_monoriga_non_genera_finding_non_segreti(libreria):
+    """`// Note: never do el.innerHTML = userInput;` era segnalato come MEDIA CWE-79."""
+    js = ("// Note: never do el.innerHTML = userInput;\n"
+          "    // document.write(x) è vietato\n"
+          "el.textContent = userInput;\n")
+    s = MS.scansiona(f"```js file=clean_fp.js\n{js}```", "auto", libreria)
+    assert [f for f in s.finding if f["regola"] == "js_inner_html"] == []
+
+    py = "# os.system(cmd) — non farlo mai\n#eval(dato)\nprint(1)\n"
+    s_py = MS.scansiona(f"```python file=note.py\n{py}```", "auto", libreria)
+    assert s_py.finding == []
+
+
+def test_un_segreto_dentro_un_commento_resta_segnalato(libreria):
+    js = f"// TODO togliere: const token = '{GITHUB}';\n"
+    s = MS.scansiona(f"```js file=commento.js\n{js}```", "auto", libreria)
+    assert {f["regola"] for f in s.finding} >= {"seg_github"}
+    py = f"# AWS_SECRET_ACCESS_KEY = \"{AWS}\"\n"
+    s_py = MS.scansiona(f"```python file=commento.py\n{py}```", "auto", libreria)
+    assert {f["regola"] for f in s_py.finding} >= {"seg_aws"}
+
+
+def test_codice_vero_dopo_un_commento_resta_segnalato(libreria):
+    js = "// innerHTML è pericoloso\nel.innerHTML = userInput;\n"
+    s = MS.scansiona(f"```js file=misto.js\n{js}```", "auto", libreria)
+    assert [(f["regola"], f["riga"]) for f in s.finding if f["regola"] == "js_inner_html"] == [("js_inner_html", 2)]
+    # Il codice con un commento in coda sulla stessa riga non è un commento monoriga.
+    s2 = MS.scansiona("```js file=coda.js\nel.innerHTML = x; // da sistemare\n```", "auto", libreria)
+    assert [f["riga"] for f in s2.finding if f["regola"] == "js_inner_html"] == [1]
+
+
+PATH_TRAVERSAL = '''import os
+
+
+def read_user_file(filename):
+    target = os.path.join("/srv/files", filename)
+    with open(target, "rb") as f:
+        return f.read()
+'''
+
+PATH_TRAVERSAL_SICURO = '''import os
+from pathlib import Path
+
+
+def read_safe(filename):
+    base = Path("/srv/files").resolve()
+    target = (base / filename).resolve()
+    target.relative_to(base)
+    with open(target, "rb") as f:
+        return f.read()
+
+
+def read_basename(filename):
+    target = os.path.join("/srv/files", os.path.basename(filename))
+    return open(target, "rb").read()
+'''
+
+
+def test_path_traversal_python_segnalato_e_senza_falsi_positivi(libreria):
+    s = MS.scansiona(f"```python file=app_vuln.py\n{PATH_TRAVERSAL}```", "auto", libreria)
+    trovati = [f for f in s.finding if f["cwe"] == "CWE-22"]
+    assert len(trovati) == 1 and trovati[0]["riga"] == 6 and trovati[0]["severita"] == "media"
+
+    s_ok = MS.scansiona(f"```python file=app_ok.py\n{PATH_TRAVERSAL_SICURO}```", "auto", libreria)
+    assert [f for f in s_ok.finding if f["cwe"] == "CWE-22"] == []
+
+
+def test_path_traversal_nessun_falso_positivo_sul_codice_di_verice(libreria):
+    from pathlib import Path as _P
+
+    from verice import hardware as _H
+    sorgenti = sorted(_P(_H.__file__).parent.rglob("*.py"))
+    assert len(sorgenti) > 20
+    falsi = []
+    for p in sorgenti:
+        el = MS.Elemento(p.name, p.read_text(encoding="utf-8"), "file", p.name)
+        falsi += [(p.name, f["riga"]) for f in MS.analizza_elemento(el, libreria, "auto", MS.Scansione())
+                  if f["cwe"] == "CWE-22"]
+    assert falsi == []
+
+
+def test_chiave_aws_lunga_in_assegnazione_esplicita(libreria):
+    # 40 caratteri, la forma della secret access key: più lunga dei 20 che `seg_aws` accetta.
+    lunga = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYzQ9f1AbCdE"
+    s = MS.scansiona(f'```python file=cfg.py\nAWS_SECRET_ACCESS_KEY = "{lunga}"\n```', "auto", libreria)
+    assert {f["regola"] for f in s.finding} and all(f["categoria"] == "segreti" for f in s.finding)
+    assert lunga not in s.finding[0]["estratto"] and "[nascosto]" in s.finding[0]["estratto"]
+    # I segnaposto restano fuori.
+    s_ph = MS.scansiona('```python file=cfg2.py\nAWS_SECRET_ACCESS_KEY = "your-secret-key-here-xxxx"\n```',
+                        "auto", libreria)
+    assert [f for f in s_ph.finding if f["categoria"] == "segreti"] == []

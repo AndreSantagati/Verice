@@ -117,6 +117,42 @@ def test_solo_il_26b_installato_lo_sceglie_per_ogni_compito():
             assert scelta and scelta["nome"] == G26, (hw["sistema"], compito)
 
 
+# ---------- ripiego: modelli in catalogo fuori dalle preferenze del compito (A1) ----------
+
+GPT_OSS = "gpt-oss:20b"
+
+
+def _per_compito(c):
+    return {x["compito"]: x for x in c["compiti"]}
+
+
+def test_solo_gpt_oss_installato_ogni_compito_lo_instrada():
+    """`gpt-oss:20b` è in catalogo ma in nessuna lista di preferenze: installato da solo deve
+    comunque essere instradato come ripiego, non dare `modello: None`."""
+    for hw in (RTX_5080, MAC_24):
+        s = _per_compito(H.consiglia(hw, [_dal_catalogo(GPT_OSS)], "q8_0"))
+        for compito in H.COMPITI_CATALOGO:
+            assert s[compito]["modello"] == GPT_OSS, (hw["sistema"], compito)
+            # È in catalogo: non va spacciato per un modello «fuori catalogo».
+            assert s[compito]["fuori_catalogo"] is False, (hw["sistema"], compito)
+
+
+def test_solo_devstral_installato_instradato_anche_fuori_dal_codice():
+    s = _per_compito(H.consiglia(RTX_5080, [_dal_catalogo(DEV, 12.6)], "q8_0"))
+    for compito in H.COMPITI_CATALOGO:
+        assert s[compito]["modello"] == DEV, compito
+    assert s["codice"]["fuori_catalogo"] is False
+    assert "specializzato per il codice" in s["chat"]["spiegazione"]
+
+
+def test_il_ripiego_non_scavalca_mai_un_generalista_installato():
+    """Lo specialista del codice e il modello fuori preferenze restano in fondo: con un
+    generalista installato l'ordine delle schede non cambia."""
+    modelli = [_dal_catalogo(DEV, 12.6), _dal_catalogo(GPT_OSS), _dal_catalogo(G12), _dal_catalogo(Q9)]
+    assert _scelte(RTX_5080, modelli) == {"chat": G12, "codice": DEV, "sicurezza_analisi": Q9,
+                                          "sicurezza_report": G12, "rapporto": G12}
+
+
 def test_schede_dichiarano_il_compito_atteso():
     """Il compito di ogni scheda viene dal manifest: qui si fissa la mappa che il routing usa."""
     compiti = {p.parent.name: json.loads(p.read_text(encoding="utf-8"))["compito_hardware"]

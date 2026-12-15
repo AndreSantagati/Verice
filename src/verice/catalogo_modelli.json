@@ -1,6 +1,6 @@
 {
   "versione": 1,
-  "nota": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato.",
+  "nota": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato. Sessione del 12-14/12/2026 (M5 Pro, 24 GiB unificati, Ollama locale): i profili per scheda restano questi, confermati sia dai benchmark pubblici (Gemma 4 12B IFEval 97,2% e LiveCodeBench 72,0%; Qwen 3.5 9B SWE-bench 50-51,2% e BFCL 62,8%; Devstral Small 2 SWE-bench 56-68%; Gemma 4 26B-A4B GPQA Diamond 82,3%) sia dalle prove dal vivo sul compito «codice» (qwen3.5:9b 9/9 test in 47,8 s contro gemma4:12b 0/1 in 225,2 s). gpt-oss:20b non compare in nessun elenco di preferenze e devstral-small-2 solo nel codice: NON sono per questo irraggiungibili, consiglia() li instrada come ultimo ripiego per i compiti che non li nominano (_prefissi_compito, 12/12). info_kv di qwen3.5:4b e qwen3.5:9b: letti da /api/show su Apple Silicon, dove i tag sono MLX (architettura qwen3_5, 32 strati, embedding 2560/4096, contesto 262144, 3,97/7,64 GB di file) e non dichiarano le teste KV; senza quelle la cache non si stima e la memoria resta «stimata grossolanamente» (1,1 x file + 1 GiB). dimensione_gb resta quella dei tag GGUF della libreria, che è la fonte dichiarata qui sopra.",
   "modelli": [
     {
       "tag": "gemma4:e4b",
@@ -66,7 +66,10 @@
       "descrizione": "Molto leggero: per i computer con poca memoria. Non misurato con Verice.",
       "ruoli": ["chat", "T0"],
       "misto_ammesso_interattivo": false,
-      "info_kv": null
+      "info_kv": {
+        "general.architecture": "qwen3_5", "qwen3_5.block_count": 32,
+        "qwen3_5.embedding_length": 2560, "qwen3_5.context_length": 262144
+      }
     },
     {
       "tag": "qwen3.5:9b",
@@ -77,7 +80,10 @@
       "descrizione": "Compatto, pensato anche per il codice; sta tutto in una scheda video da 8-12 GB. Non misurato con Verice.",
       "ruoli": ["codice", "chat", "T2"],
       "misto_ammesso_interattivo": false,
-      "info_kv": null
+      "info_kv": {
+        "general.architecture": "qwen3_5", "qwen3_5.block_count": 32,
+        "qwen3_5.embedding_length": 4096, "qwen3_5.context_length": 262144
+      }
     },
     {
       "tag": "gpt-oss:20b",

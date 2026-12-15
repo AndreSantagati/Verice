@@ -27,6 +27,19 @@
       "rimedio_base": "Revoca subito la credenziale e creane una nuova; poi leggila da una variabile d'ambiente o da un gestore di segreti, mai dal codice."
     },
     {
+      "id": "seg_aws_assegnazione",
+      "titolo": "Chiave segreta AWS assegnata nel codice",
+      "categoria": "segreti",
+      "severita": "critica",
+      "cwe": "CWE-798",
+      "estensioni": [
+        "*"
+      ],
+      "pattern": "(?i)\\bAWS_(?:SECRET_ACCESS_KEY|SECRET_KEY|ACCESS_KEY_ID|SESSION_TOKEN)\\b[\\\"']?\\s*[:=]\\s*[\\\"'](?P<segreto>[A-Za-z0-9/+=_-]{20,})[\\\"']",
+      "escludi": "(?i)^(\\$\\{.*|\\$[A-Z_]+|\\{\\{.*|<.*>|%\\(.*|x{4,}|\\*{3,}|your[_-].*|.*example.*|.*esempio.*|.*placeholder.*|changeit_in_env)$",
+      "rimedio_base": "Revoca subito la credenziale e creane una nuova; poi leggila da una variabile d'ambiente o da un gestore di segreti, mai dal codice."
+    },
+    {
       "id": "seg_github",
       "titolo": "Credenziale di accesso GitHub",
       "categoria": "segreti",
@@ -185,6 +198,18 @@
       ],
       "controllo": "sql_costruita",
       "rimedio_base": "Usa query parametrizzate (i segnaposto del driver, es. %s o ?) e passa i valori a parte; mai f-string, + o .format()."
+    },
+    {
+      "id": "py_path_traversal",
+      "titolo": "File aperto su un percorso che arriva dall'utente",
+      "categoria": "injection",
+      "severita": "media",
+      "cwe": "CWE-22",
+      "estensioni": [
+        ".py"
+      ],
+      "controllo": "path_traversal",
+      "rimedio_base": "Confina il percorso nella cartella di base: risolvilo (Path.resolve) e verificalo con relative_to, oppure tieni solo il nome del file con os.path.basename."
     },
     {
       "id": "js_eval",

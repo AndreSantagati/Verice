@@ -433,6 +433,10 @@ class Lettura:
     tutti: set                        # ogni percorso visto (letto o no): per la verifica dei percorsi citati
     nome: str                         # nome della cartella (o del file) per titolo e rapporto
     origine: str                      # "cartella" | "file" | "allegati" | "progetto"
+    # Nome della cartella radice dei percorsi relativi delle chiavi: con «PATH: src/verice/x.py»
+    # è «verice», non «x.py» come `nome`. Serve a _risolvi_file e _combacia_tutti per riconoscere
+    # un percorso citato dal modello come estensione verso la cartella corrente (12/12).
+    radice: str = ""
     focus: list = field(default_factory=list)
     scansione: MS.Scansione = field(default_factory=MS.Scansione)
     elementi: list = field(default_factory=list)
@@ -568,6 +572,7 @@ def leggi_percorso(percorso: str, *, annullato=None) -> Lettura:
         del el
     nome = (focus_rel if focus_rel else Path(scansione.radice).name) or str(p)
     return Lettura(TestiSuDisco(scansione.radice, impronte), tutti, nome, "file" if focus_rel else "cartella",
+                   Path(scansione.radice).name or nome,
                    focus_lista, scansione, [], scansione.cartelle_escluse + esclusi["build"],
                    righe=righe, analisi=analisi, trovati=trovati, avvisi_sicurezza=sicurezza_lettura.avvisi)
 
@@ -575,7 +580,10 @@ def leggi_percorso(percorso: str, *, annullato=None) -> Lettura:
 def leggi_sorgenti(sorgenti: dict[str, str], origine: str, nome: str) -> Lettura:
     elementi = [MS.Elemento(PurePosixPath(n).name, t, "file", n) for n, t in sorted(sorgenti.items())]
     scansione = MS.Scansione(trovati_totali=len(sorgenti), letti=len(sorgenti))
-    return Lettura(dict(sorted(sorgenti.items())), set(sorgenti), nome, origine, [], scansione, elementi)
+    # Allegati e progetto: i percorsi arrivano già come li ha scritti chi li ha inviati, non c'è una
+    # cartella radice vera; `nome` resta il riferimento di prima («file allegati»), che non combacia
+    # con nessun pezzo di percorso e lascia la risoluzione stretta com'era.
+    return Lettura(dict(sorted(sorgenti.items())), set(sorgenti), nome, origine, nome, [], scansione, elementi)
 
 
 def righe_lette(lettura: Lettura) -> dict[str, int]:
@@ -1666,7 +1674,8 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
                                            focus=[f for f in (focus or []) if f in g.nodi] or None)
                 if focus and not any(f in g.nodi for f in focus):
                     avvisi.append(f"Il file indicato ({', '.join(focus)}) non è fra i file sorgente letti: analisi della cartella.")
-                citati_mancanti = verifica_percorsi(richiesta, lettura.tutti | set(lettura.file), {}, lettura.nome)["inesistenti"]
+                citati_mancanti = verifica_percorsi(richiesta, lettura.tutti | set(lettura.file), {},
+                                                    lettura.radice)["inesistenti"]
                 if citati_mancanti:
                     avvisi.append("La richiesta cita file che non sono nella cartella analizzata: " + ", ".join(citati_mancanti[:6])
                                   + (". Analisi della cartella intera." if not sel.focus else "."))
@@ -1708,7 +1717,7 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
                 num_ctx=num_ctx, tetto_finestra=tetto_finestra,
                 traccia=traccia, annullato=annullato, maschera=lib.maschera,
             )
-    nuovi = applica_modifiche(modifiche, sorgenti, radice=lettura.nome)
+    nuovi = applica_modifiche(modifiche, sorgenti, radice=lettura.radice)
     patch, verificati, avvisi_patch = proposta_patch(nuovi, sorgenti)
     avvisi += avvisi_patch
     scartati_diff = set(nuovi) - set(verificati)
@@ -1746,7 +1755,7 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
 
     righe = {p: n["righe"] for p, n in g.nodi.items()}
     righe.update(righe_lette(lettura))
-    controllo = verifica_percorsi(testo_senza_blocchi, lettura.tutti | set(lettura.file), righe, lettura.nome)
+    controllo = verifica_percorsi(testo_senza_blocchi, lettura.tutti | set(lettura.file), righe, lettura.radice)
     prova = None
     # Il controllo di Docker costa fino a 16 s: solo se c'è davvero un test da provare e non è stato fermato.
     if nuovi and not _fermato(annullato) and test_adatto(g, nuovi) and (docker() if callable(docker) else bool(docker)):

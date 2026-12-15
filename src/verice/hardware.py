@@ -1096,6 +1096,11 @@ def _prefissi_catalogo(cat: dict) -> tuple[str, ...]:
     return tuple(sorted(pref))
 
 
+def _prefissi_compito(cat: dict, compito: str) -> tuple[str, ...]:
+    """I prefissi del catalogo che l'ordine di questo compito nomina davvero (GPU e CPU)."""
+    return tuple(cat["preferenze"][compito]) + tuple(cat["preferenze_cpu"].get(compito, ()))
+
+
 def _stessa_classe(nuovo: dict, vecchio: dict) -> bool:
     return nuovo["taglia"] is None or vecchio["taglia"] is None or \
         nuovo["taglia"] >= RAPPORTO_TAGLIA_MINIMO * vecchio["taglia"]
@@ -1194,6 +1199,7 @@ def _spiegazione(scelta: dict | None, voce: tuple | None, ignoti: dict[str, dict
               "contesto_corto": f"non in catalogo, contesto dichiarato {(a['contesto'] or 0) // 1024}k sotto i 32k",
               "senza_strumenti": "non in catalogo e senza supporto agli strumenti",
               "specialista_codice_altrove": "specializzato per il codice, unico ripiego per questo compito",
+              "ripiego_catalogo": "in catalogo ma non fra i preferiti di questo compito: unico ripiego installato",
               "fuori_catalogo": "non in catalogo: il più capace fra gli altri installati"}
     testo = motivi.get(voce[2], voce[2])
     if voce[0] == "nome":
@@ -1219,7 +1225,11 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
     la finestra più grande che Verice usa.
     I modelli installati fuori catalogo entrano nell'ordine di ogni compito con ordine_compito;
     embedding e simili (escluso_dal_routing) non entrano mai. `cat`: il catalogo effettivo
-    (catalogo_effettivo), altrimenti quello incluso."""
+    (catalogo_effettivo), altrimenti quello incluso.
+
+    Anche un modello DEL catalogo che le preferenze di un compito non nominano (gpt-oss, che non
+    compare in nessun elenco; devstral fuori dal codice) entra nell'ordine di quel compito con la
+    stessa euristica, come ultimo ripiego: senza, installato da solo dava «modello: None» (12/12)."""
     cat = _cat(cat)
     tua = fascia(hw)
     valutati, esatte_32k = _valuta_con_esatta(modelli, hw, FINESTRA_STIMA, kv_type)
@@ -1227,8 +1237,9 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
     for v in valutati:
         v["escluso_dal_routing"] = analisi[v["nome"]]["non_generativo"]
     prefissi = _prefissi_catalogo(cat)
-    ignoti = {n: a for n, a in analisi.items()
-              if not a["non_generativo"] and not any(_prefisso_corrisponde(n, p) for p in prefissi)}
+    generativi = {n: a for n, a in analisi.items() if not a["non_generativo"]}
+    ignoti = {n: a for n, a in generativi.items()
+              if not any(_prefisso_corrisponde(n, p) for p in prefissi)}
     budget_comodo = budget_unificata_interattivo(hw) if hw.get("memoria_unificata") else None
     compiti = []
     for compito in COMPITI_CATALOGO:
@@ -1237,6 +1248,15 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
             modelli, hw, finestra, kv_type)
         qui = [v for v in qui if not analisi[v["nome"]]["non_generativo"]]
         ordine = ordine_compito(compito, list(ignoti.values()), cat)
+        # In catalogo ma non fra i preferiti di QUESTO compito (gpt-oss, che nessun elenco nomina;
+        # devstral fuori dal codice): ultimo ripiego, dopo ogni preferenza e ogni ignoto, così non
+        # scavalca mai un generalista né un ordine scelto in catalogo_utente.json.
+        prefissi_qui = _prefissi_compito(cat, compito)
+        ripieghi = {n: a for n, a in generativi.items() if n not in ignoti
+                    and not any(_prefisso_corrisponde(n, p) for p in prefissi_qui)}
+        ordine += [("nome", u["nome"],
+                    "specialista_codice_altrove" if u["codice"] and compito != "codice" else "ripiego_catalogo")
+                   for u in sorted(ripieghi.values(), key=lambda u: _chiave_ignoto(u, compito))]
         passi = [("mista", ordine), ("cpu", [("prefisso", p, "catalogo") for p in cat["preferenze_cpu"][compito]] + ordine)]
         if compito in COMPITI_SOLO_VRAM_PRIMA:
             passi.insert(0, ("gpu", ordine))
@@ -1258,6 +1278,8 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
                 break
         prove = [e for e in EVIDENZE if e["compito"] == compito and scelta
                  and scelta["nome"].startswith(e["modello"].split("-it-")[0])]
+        # Un ripiego è scelto per «nome» come gli ignoti, ma in catalogo c'è: non va dichiarato fuori.
+        fuori = bool(voce_scelta and voce_scelta[0] == "nome" and voce_scelta[1] in ignoti)
         compiti.append({"compito": compito, "nome": NOMI_COMPITI[compito],
                         "modello": scelta["nome"] if scelta else None,
                         "dove": scelta["dove"] if scelta else None,
@@ -1265,9 +1287,9 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
                         "memoria_gib": scelta["memoria_gib"] if scelta else None,
                         "evidenze": prove,
                         "misurato": bool(prove),
-                        "fuori_catalogo": bool(voce_scelta and voce_scelta[0] == "nome"),
-                        "spiegazione": _spiegazione(scelta, voce_scelta, ignoti),
-                        "nota": _nota(scelta, prove, tua["codice"], bool(voce_scelta and voce_scelta[0] == "nome"))})
+                        "fuori_catalogo": fuori,
+                        "spiegazione": _spiegazione(scelta, voce_scelta, {**ripieghi, **ignoti}),
+                        "nota": _nota(scelta, prove, tua["codice"], fuori)})
     valutati.sort(key=lambda v: (_ORDINE_DOVE[v["dove"]], -(v["memoria_gib"] or 0)))
     return {"fascia": tua, "compiti": compiti, "modelli": valutati, "finestra_modelli": FINESTRA_STIMA,
             "kv_tipo": kv_type, "suggerimento_kv": suggerimento_kv(modelli, valutati, hw, kv_type)}

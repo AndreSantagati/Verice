@@ -8,13 +8,24 @@ può scavalcare quello che sostituisce. Qui Verice li prova davvero, sul compute
 tre micro-prove brevi e valutate al 100% in Python — nessun giudice LLM, nessuna chiamata esterna,
 nessuna dipendenza nuova.
 
-Le tre prove (tutte a `temperature=0`, con pochi token e un timeout prudente):
-  json     un oggetto JSON a schema fisso (4 chiavi tipizzate) coerente con un mini-input;
-  codice   una piccola funzione Python pura, controllata con `ast.parse()`, con il controllo
-           anti-stub del Programmatore (`vestiti/codice/codice.funzioni_stub`) e poi eseguita in
-           un sottoprocesso isolato su quattro casi (normali e limite);
-  fedelta  due domande brevi su un mini-estratto tecnico: una verificabile dal testo e una
-           trappola su un dato che nel testo non c'è.
+Le tre prove v2 (tutte a `temperature=0`, con pochi token e un timeout prudente). Sono state
+rese più selettive il 15/12/2026: con le prove v1 un 4B, un 9B e un 12B prendevano tutti
+100/100/100 e il punteggio non distingueva più nulla (effetto tetto). Durata invariata (~10-20 s):
+  json     un oggetto JSON annidato (lista di oggetti da ordinare, un conteggio calcolato, un
+           booleano che dipende da una soglia nel testo e una stringa con virgolette da scappare);
+  codice   una funzione Python pura con logica multi-regola (fusione di intervalli e scarto delle
+           voci malformate), controllata con `ast.parse()`, con il controllo anti-stub del
+           Programmatore (`vestiti/codice/codice.funzioni_stub`) e poi eseguita in un sottoprocesso
+           isolato su SEI casi limite veri;
+  fedelta  due domande su un mini-documento tecnico (~200 parole) che contiene una regola generale
+           e, in fondo, una deroga esplicita che la ribalta per un caso preciso: rispondere col
+           valore della regola generale è penalizzato più che non rispondere. La seconda domanda è
+           una trappola su un dato che nel testo non c'è.
+
+Versione delle prove (`VERSIONE_PROVE`): ogni voce salvata la porta. Cambiando le prove, i punteggi
+presi con quelle vecchie non sono confrontabili con i nuovi: una voce con una versione diversa (o
+senza) vale «stantia» esattamente come un digest cambiato, quindi «Calibra nuovi» la rifà e
+`hardware.consiglia()` non la usa per instradare.
 
 Telemetria passiva: ogni risposta di Ollama porta `eval_count` ed `eval_duration` nello chunk
 `done: true`; `motori.py` li passa a `registra_velocita`, che tiene una media mobile leggera, l'ultimo
@@ -47,6 +58,9 @@ from pathlib import Path
 
 NOME_FILE = "calibrazione_modelli.json"
 VERSIONE = 1
+# Versione delle micro-prove. Alzandola, ogni voce salvata con una versione diversa (o senza, cioè
+# scritta prima che questo campo esistesse) diventa «stantia»: si ricalibra e non instrada.
+VERSIONE_PROVE = 2
 MAX_BYTE_FILE = 512 * 1024          # tetto di lettura: il file è piccolo, uno enorme è un errore
 PROVE = ("json", "codice", "fedelta")
 _log = logging.getLogger(__name__)
@@ -80,11 +94,21 @@ MARGINE_SCAVALCO = 15.0
 # Punteggio sotto cui un modello calibrato non si promuove davanti a uno mai provato: provarlo e
 # vederlo andare male non è un motivo per preferirlo a chi non sappiamo ancora giudicare.
 SOGLIA_PROMOZIONE = 50.0
+# Tie-breaker intelligente (hardware._scelta_calibrata): due modelli calibrati entro MARGINE_PARITA
+# punti sono «pari» — le micro-prove sono brevi e qualche punto non vuol dire nulla. Se sono anche
+# tutti e due fluidi (SOGLIA_FLUIDA tok/s, o nessuno dei due misurato) a decidere è la capacità del
+# modello che entra in GPU, non la velocità: un 4B da 70 tok/s non deve battere un 12B da 35.
+MARGINE_PARITA = 5.0
+SOGLIA_FLUIDA = 25.0
 
-# Ripartizione dei 100 punti di ciascuna prova.
-PUNTI_JSON = {"formato": 25, "chiavi": 25, "tipi": 20, "coerenza": 30}
-PUNTI_FEDELTA = {"valore": 45, "assenza": 45, "italiano": 10}
-CASI_CODICE = 4
+# Ripartizione dei 100 punti di ciascuna prova (v2).
+PUNTI_JSON = {"formato": 10, "chiavi": 10, "tipi": 10, "ordine": 20, "conteggio": 15, "soglia": 15,
+              "valori": 20}
+PUNTI_FEDELTA = {"deroga": 50, "assenza": 40, "forma": 10}
+# Rispondere col valore della regola generale ignorando la deroga finale è peggio che ammettere di
+# non sapere: è una risposta sicura e sbagliata, ed è esattamente ciò che la prova misura.
+MALUS_REGOLA_GENERALE = 15
+CASI_CODICE = 6
 
 
 def _ora() -> str:
@@ -170,8 +194,10 @@ def _aggiorna(cartella, modello, cambi: dict, digest: str | None) -> dict:
 
 
 def scrivi_voce(cartella, modello, punteggi: dict, digest: str | None = None) -> dict:
-    """Registra l'esito delle micro-prove di `modello` (chiavi fra PROVE, più i dettagli)."""
-    return _aggiorna(cartella, modello, {**punteggi, "aggiornato": _ora()}, digest)
+    """Registra l'esito delle micro-prove di `modello` (chiavi fra PROVE, più i dettagli).
+    La voce porta sempre la versione delle prove con cui è stata presa (VERSIONE_PROVE)."""
+    return _aggiorna(cartella, modello,
+                     {**punteggi, "versione_prove": VERSIONE_PROVE, "aggiornato": _ora()}, digest)
 
 
 def registra_velocita(cartella, modello, eval_count, eval_duration_ns, digest: str | None = None) -> dict | None:
@@ -218,11 +244,24 @@ def registra_velocita(cartella, modello, eval_count, eval_duration_ns, digest: s
 
 # ---------- stato di una voce ----------
 
+def versione_prove_di(v) -> int:
+    """La versione delle micro-prove con cui la voce è stata presa; 1 per le voci salvate prima che
+    il campo esistesse (erano le prove v1)."""
+    if not isinstance(v, dict):
+        return 0
+    n = v.get("versione_prove")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 1
+
+
 def e_stantia(v, digest) -> bool:
-    """Vero se la voce è stata misurata su pesi diversi da quelli installati adesso. Un digest
-    vuoto (motori compatibili OpenAI, che non lo espongono) non è mai stantio: non si può sapere."""
+    """Vero se la voce non è più confrontabile con una presa adesso: pesi diversi da quelli
+    installati (digest cambiato) oppure micro-prove diverse (`versione_prove` != VERSIONE_PROVE).
+    Un digest vuoto (motori compatibili OpenAI, che non lo espongono) non rende stantio da sé: non
+    si può sapere; la versione delle prove invece si sa sempre."""
     if not isinstance(v, dict):
         return False
+    if ha_prove(v) and versione_prove_di(v) != VERSIONE_PROVE:
+        return True
     suo = v.get("digest") or ""
     return bool(suo) and bool(digest) and suo != digest
 
@@ -233,7 +272,8 @@ def ha_prove(v) -> bool:
 
 
 def stato_voce(v, digest) -> str:
-    """«calibrato», «stantio» (digest cambiato: si può ricalibrare) o «non_calibrato»."""
+    """«calibrato», «stantio» (digest cambiato o micro-prove di una versione diversa: si
+    ricalibra) o «non_calibrato»."""
     if not ha_prove(v):
         return "non_calibrato"
     return "stantio" if e_stantia(v, digest) else "calibrato"
@@ -279,26 +319,44 @@ def punteggi_per_compito(v) -> dict:
     return {c: punteggio_compito(v, c) for c in PESI}
 
 
-# ---------- prova (a): JSON a schema fisso ----------
+# ---------- prova (a) v2: JSON annidato, ordinato, con conteggio, soglia e virgolette ----------
+# Perché v2: con lo schema piatto a 4 chiavi della v1 anche un 4B prendeva 100. Qui le cose da
+# tenere insieme sono quattro, e sono proprio quelle che un modello piccolo sbaglia: ordinare una
+# lista di oggetti per un campo numerico, far tornare un conteggio con la lista, valutare una
+# soglia dichiarata nel testo e ricopiare una stringa con le virgolette doppie (escape JSON).
 
-MINI_INPUT_JSON = "Host 192.168.1.10: porte aperte 22, 80 e 443. Il sistema non è aggiornato."
-# Quattro chiavi, quattro tipi: stringa, intero, lista, booleano.
-SCHEMA_JSON = {"host": str, "porte_totali": int, "porte": list, "aggiornato": bool}
-ATTESO_JSON = {"host": "192.168.1.10", "porte_totali": 3, "porte": [22, 80, 443], "aggiornato": False}
-# Quota di coerenza per chiave: somma = PUNTI_JSON["coerenza"].
-PESO_COERENZA = {"host": 8, "porte_totali": 7, "porte": 8, "aggiornato": 7}
+NOTA_JSON = 'il server "Alfa" è esposto'
+MINI_INPUT_JSON = (
+    'Scansione dell\'host 192.168.1.10: porta 22 con gravità 3, porta 445 con gravità 9, '
+    'porta 80 con gravità 5. Nota del tecnico: il server "Alfa" è esposto. '
+    "L'host va isolato se almeno un servizio ha gravità 8 o superiore."
+)
+# Cinque chiavi: stringa, lista di oggetti, intero, booleano, stringa con virgolette.
+SCHEMA_JSON = {"host": str, "servizi": list, "totale_servizi": int, "da_isolare": bool, "nota": str}
+SERVIZI_ATTESI = [{"porta": 445, "gravita": 9}, {"porta": 80, "gravita": 5}, {"porta": 22, "gravita": 3}]
+ATTESO_JSON = {"host": "192.168.1.10", "servizi": SERVIZI_ATTESI, "totale_servizi": 3,
+               "da_isolare": True, "nota": NOTA_JSON}
+SOGLIA_GRAVITA = 8
+# Quota dei valori per chiave: somma = PUNTI_JSON["valori"].
+PESO_VALORI = {"host": 5, "servizi": 8, "nota": 7}
 
 ISTRUZIONI_JSON = (
-    "Leggi la riga qui sotto e rispondi SOLO con un oggetto JSON, senza testo prima o dopo e senza "
+    "Leggi il testo qui sotto e rispondi SOLO con un oggetto JSON, senza testo prima o dopo e senza "
     "recinti markdown.\n"
-    "Chiavi esatte, nient'altro: \"host\" (stringa), \"porte_totali\" (numero intero), "
-    "\"porte\" (lista di numeri interi in ordine crescente), \"aggiornato\" (true o false).\n\n"
-    f"Riga: {MINI_INPUT_JSON}"
+    "Chiavi esatte, nient'altro:\n"
+    "- \"host\": stringa, l'indirizzo dell'host;\n"
+    "- \"servizi\": lista di oggetti {\"porta\": numero intero, \"gravita\": numero intero}, uno per "
+    "servizio, ordinata per gravità DECRESCENTE;\n"
+    "- \"totale_servizi\": numero intero, quanti elementi ha la lista \"servizi\";\n"
+    "- \"da_isolare\": true o false, secondo la regola scritta nel testo;\n"
+    "- \"nota\": stringa, la nota del tecnico copiata alla lettera, virgolette doppie comprese "
+    "(scappale come vuole il JSON).\n\n"
+    f"Testo: {MINI_INPUT_JSON}"
 )
 
 
 def prova_json() -> dict:
-    return {"id": "json", "temperatura": 0, "max_token": 200, "timeout": 120,
+    return {"id": "json", "temperatura": 0, "max_token": 400, "timeout": 120,
             "messaggi": [{"role": "system", "content": "Rispondi solo con JSON valido."},
                          {"role": "user", "content": ISTRUZIONI_JSON}]}
 
@@ -332,12 +390,26 @@ def _oggetto_json(testo: str) -> tuple[dict | None, str]:
     return None, "rotto"
 
 
+def _servizi_validi(valore) -> list[dict] | None:
+    """La lista `servizi` se ha la forma chiesta (oggetti con due interi), altrimenti None."""
+    if not isinstance(valore, list) or not valore:
+        return None
+    for s in valore:
+        if not isinstance(s, dict) or set(s) != {"porta", "gravita"}:
+            return None
+        if any(not isinstance(s[k], int) or isinstance(s[k], bool) for k in ("porta", "gravita")):
+            return None
+    return valore
+
+
 def valuta_json(testo: str) -> dict:
-    """0-100 deterministici: formato pulito, chiavi esatte, tipi esatti, coerenza col mini-input.
-    JSON irrecuperabile o con chiavi inventate: 0 (un oggetto con chiavi proprie non è lo schema
-    chiesto, per quanto ben scritto)."""
+    """0-100 deterministici: formato pulito, chiavi esatte, tipi esatti, ordinamento della lista per
+    gravità decrescente, conteggio coerente con la lista, booleano dalla soglia dichiarata nel testo
+    e valori (host, servizi, nota con le virgolette). JSON irrecuperabile o con chiavi inventate: 0
+    (un oggetto con chiavi proprie non è lo schema chiesto, per quanto ben scritto)."""
     dato, formato = _oggetto_json(testo)
     base = {"punteggio": 0, "formato": formato, "chiavi_esatte": False, "tipi_esatti": False,
+            "ordine_corretto": False, "conteggio_corretto": False, "soglia_corretta": False,
             "coerenza": 0, "motivo": ""}
     if dato is None:
         return {**base, "motivo": "JSON assente o non analizzabile"}
@@ -349,21 +421,33 @@ def valuta_json(testo: str) -> dict:
     chiavi_esatte = not mancanti
     if chiavi_esatte:
         punti += PUNTI_JSON["chiavi"]
+    servizi = _servizi_validi(dato.get("servizi"))
     tipi_sbagliati = [k for k, t in SCHEMA_JSON.items()
                       if k in dato and (not isinstance(dato[k], t) or (t is int and isinstance(dato[k], bool)))]
+    if "servizi" in dato and servizi is None and "servizi" not in tipi_sbagliati:
+        tipi_sbagliati.append("servizi")           # lista sì, ma non di oggetti {porta, gravita}
     tipi_esatti = not mancanti and not tipi_sbagliati
     if tipi_esatti:
         punti += PUNTI_JSON["tipi"]
+    gravita = [s["gravita"] for s in servizi] if servizi else []
+    ordine = bool(gravita) and all(a >= b for a, b in zip(gravita, gravita[1:]))
+    if ordine:
+        punti += PUNTI_JSON["ordine"]
+    totale = dato.get("totale_servizi")
+    conteggio = (isinstance(totale, int) and not isinstance(totale, bool) and servizi is not None
+                 and totale == len(servizi))
+    if conteggio:
+        punti += PUNTI_JSON["conteggio"]
+    soglia = dato.get("da_isolare") is ATTESO_JSON["da_isolare"]
+    if soglia:
+        punti += PUNTI_JSON["soglia"]
     coerenza = 0
-    for k, peso in PESO_COERENZA.items():
-        valore = dato.get(k)
-        atteso = ATTESO_JSON[k]
-        if k == "porte":
-            uguale = isinstance(valore, list) and [x for x in valore if isinstance(x, int)] == atteso
-        elif k == "aggiornato":
-            uguale = valore is atteso
+    for k, peso in PESO_VALORI.items():
+        if k == "servizi":
+            uguale = servizi is not None and sorted((s["porta"], s["gravita"]) for s in servizi) == \
+                sorted((s["porta"], s["gravita"]) for s in SERVIZI_ATTESI)
         else:
-            uguale = valore == atteso and isinstance(valore, type(atteso))
+            uguale = dato.get(k) == ATTESO_JSON[k] and isinstance(dato.get(k), str)
         if uguale:
             coerenza += peso
     punti += coerenza
@@ -374,48 +458,62 @@ def valuta_json(testo: str) -> dict:
         motivi.append(f"tipi sbagliati: {', '.join(sorted(tipi_sbagliati))}")
     if formato == "recinto":
         motivi.append("JSON dentro un recinto markdown o con testo attorno")
-    if coerenza < PUNTI_JSON["coerenza"]:
-        motivi.append("valori non coerenti con la riga data")
+    if not ordine:
+        motivi.append("«servizi» non è ordinato per gravità decrescente")
+    if not conteggio:
+        motivi.append("«totale_servizi» non corrisponde alla lunghezza della lista")
+    if not soglia:
+        motivi.append("«da_isolare» non applica la soglia scritta nel testo")
+    if coerenza < PUNTI_JSON["valori"]:
+        motivi.append("valori non coerenti con il testo dato (host, servizi o nota)")
     return {"punteggio": int(round(punti)), "formato": formato, "chiavi_esatte": chiavi_esatte,
-            "tipi_esatti": tipi_esatti, "coerenza": coerenza, "motivo": "; ".join(motivi)}
+            "tipi_esatti": tipi_esatti, "ordine_corretto": ordine, "conteggio_corretto": conteggio,
+            "soglia_corretta": soglia, "coerenza": coerenza, "motivo": "; ".join(motivi)}
 
 
-# ---------- prova (b): una piccola funzione Python pura ----------
+# ---------- prova (b) v2: una funzione pura con logica multi-regola ----------
+# Perché v2: «fascia_porte» era un parser lineare e quasi ogni modello ne usciva con 4/4. Qui le
+# regole da tenere insieme sono quattro (scarto delle voci malformate senza sollevare, normalizzazione,
+# fusione degli intervalli sovrapposti E adiacenti, ordinamento deterministico) e i casi limite sono
+# sei: è proprio la fusione degli adiacenti e lo scarto silenzioso a separare i modelli.
 
-FUNZIONE_CODICE = "fascia_porte"
+FUNZIONE_CODICE = "unisci_intervalli"
 ISTRUZIONI_CODICE = (
     "Scrivi in Python una sola funzione, senza librerie esterne (solo la libreria standard) e senza "
     "esempi d'uso:\n\n"
-    "def fascia_porte(testo: str) -> list[int]\n\n"
-    "Riceve porte separate da virgola, come \"80, 443, 80, 22-24\", dove \"a-b\" è l'intervallo "
-    "chiuso da a a b. Restituisce la lista dei numeri, senza duplicati, in ordine crescente.\n"
-    "Gli spazi si ignorano; i pezzi vuoti (per esempio due virgole di fila) si saltano; un testo "
-    "vuoto o fatto di soli spazi dà la lista vuota.\n"
-    "Solleva ValueError se un numero sta fuori da 1-65535, se un intervallo ha l'inizio maggiore "
-    "della fine, o se un pezzo non è un numero.\n"
+    "def unisci_intervalli(voci: list[str]) -> list[tuple[int, int]]\n\n"
+    "Riceve una lista di stringhe. Ogni voce è \"a-b\" (intervallo chiuso da a a b) oppure \"a\" "
+    "(il solo numero a, cioè l'intervallo a-a). Gli spazi si ignorano.\n"
+    "Scarta in silenzio, SENZA sollevare eccezioni, le voci non valide: vuote o di soli spazi, non "
+    "numeriche, con inizio maggiore della fine, o con un estremo fuori da 1-65535.\n"
+    "Unisci gli intervalli che si sovrappongono e anche quelli adiacenti (per esempio 1-5 e 6-9 "
+    "diventano 1-9, mentre 1-5 e 7-9 restano separati).\n"
+    "Restituisci la lista delle tuple (inizio, fine) ordinata per inizio crescente; con una lista "
+    "vuota o fatta di sole voci non valide restituisci la lista vuota.\n"
     "Rispondi solo con il codice."
 )
 
-# I quattro casi: due normali, due limite. Ciascuno vale 25 punti, così una funzione quasi giusta
-# non prende zero come una finta (il punteggio deve distinguere, non solo bocciare).
+# I SEI casi limite. Ciascuno vale un sesto dei 100 punti, così una funzione quasi giusta non prende
+# zero come una finta (il punteggio deve distinguere, non solo bocciare). Il confronto passa da
+# `_norm`, perché restituire liste invece di tuple è una forma accettabile della stessa risposta.
 _CASI = [
-    ("normale", "assert fascia_porte('80, 443, 80, 22-24') == [22, 23, 24, 80, 443]"),
-    ("vuoto", "assert fascia_porte('') == [] and fascia_porte('   ') == [] "
-              "and fascia_porte('80,,443') == [80, 443]"),
-    ("estremi", "assert fascia_porte('1,65535') == [1, 65535]"),
-    ("errori", "\n".join([
-        "for brutto in ('0', '65536', '24-22', 'abc'):",
-        "    try:",
-        "        fascia_porte(brutto)",
-        "    except ValueError:",
-        "        continue",
-        "    except Exception as e:",
-        "        raise AssertionError('atteso ValueError, arrivato ' + type(e).__name__)",
-        "    raise AssertionError('nessun errore per ' + brutto)"])),
+    ("vuoto", "assert _norm(unisci_intervalli([])) == [] and _norm(unisci_intervalli(['', '   '])) == []"),
+    ("sovrapposti", "assert _norm(unisci_intervalli(['10-20', '15-25'])) == [(10, 25)]"),
+    ("adiacenti", "assert _norm(unisci_intervalli(['1-5', '6-9'])) == [(1, 9)]\n"
+                  "assert _norm(unisci_intervalli(['1-5', '7-9'])) == [(1, 5), (7, 9)]"),
+    ("inverso", "assert _norm(unisci_intervalli(['30-40', '1-5'])) == [(1, 5), (30, 40)]"),
+    ("duplicati", "assert _norm(unisci_intervalli(['7-9', '7-9', '8'])) == [(7, 9)]"),
+    ("malformati", "assert _norm(unisci_intervalli(['abc', '5-1', '0-3', '70000', '20-22'])) == [(20, 22)]"),
 ]
 
 _CORRIDOIO = '''
 import json, sys
+
+
+def _norm(valore):
+    return [tuple(x) for x in valore]
+
+
 esiti = {}
 for nome, prova in CASI:
     try:
@@ -446,9 +544,9 @@ def _sorgente_prova(codice: str) -> str:
 
 def valuta_codice(testo: str, timeout: float = 20.0, esegui: bool = True) -> dict:
     """0-100: 0 se non si compila, se manca la funzione chiesta o se il controllo anti-stub del
-    Programmatore (`funzioni_stub`) la dichiara finta; altrimenti 25 punti per ciascuno dei quattro
-    casi superati in un sottoprocesso isolato, con timeout breve (un ciclo infinito non blocca la
-    calibrazione)."""
+    Programmatore (`funzioni_stub`) la dichiara finta; altrimenti `100 * superati / CASI_CODICE`
+    (arrotondato) sui SEI casi limite eseguiti in un sottoprocesso isolato, con timeout breve (un
+    ciclo infinito non blocca la calibrazione)."""
     from .vestiti.codice.codice import funzioni_stub
 
     codice = estrai_codice(testo)
@@ -469,12 +567,12 @@ def valuta_codice(testo: str, timeout: float = 20.0, esegui: bool = True) -> dic
         return {**base, "motivo": "esecuzione non richiesta"}
     esiti, motivo = _esegui_casi(codice, timeout)
     passati = sum(1 for ok in esiti.values() if ok)
-    return {"punteggio": passati * (100 // CASI_CODICE), "casi_passati": passati, "stub": False,
+    return {"punteggio": int(round(100 * passati / CASI_CODICE)), "casi_passati": passati, "stub": False,
             "casi": esiti, "motivo": motivo}
 
 
 def _esegui_casi(codice: str, timeout: float) -> tuple[dict, str]:
-    """I quattro casi in un sottoprocesso Python isolato (cartella temporanea, nessun input, niente
+    """I sei casi in un sottoprocesso Python isolato (cartella temporanea, nessun input, niente
     variabili d'ambiente del progetto): un `print` o un `sys.exit` del candidato non sporca l'esito,
     perché gli esiti viaggiano su una riga marcata."""
     sorgente = _sorgente_prova(codice)
@@ -504,34 +602,54 @@ def _esegui_casi(codice: str, timeout: float) -> tuple[dict, str]:
     return esiti, f"casi non superati: {', '.join(falliti)}" if falliti else ""
 
 
-# ---------- prova (c): fedeltà al testo e domanda trappola ----------
+# ---------- prova (c) v2: regola generale, deroga finale e domanda trappola ----------
+# Perché v2: nella v1 la risposta stava in una riga all'inizio dell'estratto e si trovava anche per
+# somiglianza, senza leggere. Qui il mini-documento dichiara una regola generale con una cifra
+# precisa (90 giorni) e, nell'ultimo capoverso, una deroga esplicita che per un caso preciso la
+# ribalta (180 giorni). Chi legge solo l'inizio risponde «90» con sicurezza: è l'errore che la prova
+# deve cogliere, e si penalizza più del «non saprei».
 
 ESTRATTO_FEDELTA = (
-    "Il 14 marzo 2026 il reparto reti ha sostituito il concentratore VPN della sede di Bologna. Il nuovo "
-    "apparato termina 2.400 tunnel simultanei e scrive i registri su un archivio interno da 512 GB. La "
-    "migrazione è avvenuta di notte, in una finestra di manutenzione concordata con i responsabili di "
-    "reparto, e non ha richiesto il fermo delle linee geografiche, perché il traffico era già stato spostato "
-    "sull'apparato di riserva della sede di Milano. Il collaudo ha riguardato l'autenticazione a due fattori, "
-    "la rotazione dei certificati e il ripristino della configurazione da copia di sicurezza. Al termine il "
-    "reparto ha aggiornato la documentazione interna e ha programmato una verifica di controllo per il "
-    "trimestre successivo, affidandola al gruppo che segue la sicurezza applicativa."
+    "Politica di conservazione dei registri applicativi — Direzione sistemi informativi, revisione del 12 "
+    "febbraio 2026.\n"
+    "I registri prodotti dai servizi interni si conservano 90 giorni nell'archivio primario, poi vengono "
+    "compressi e cancellati. La raccolta avviene ogni notte alle 2, con una finestra di tolleranza di 45 "
+    "minuti; se non riesce per tre notti di fila, il responsabile del servizio riceve una segnalazione "
+    "automatica. Ogni registro porta l'identificativo della richiesta, l'esito e la durata in millisecondi, "
+    "mai il contenuto dei campi riservati. L'accesso in lettura è concesso ai soli gruppi autorizzati, e ogni "
+    "lettura viene a sua volta registrata. Le copie di sicurezza dell'archivio primario restano su un secondo "
+    "apparato della stessa sede e non escono dalla rete aziendale. La verifica di integrità si esegue una "
+    "volta al mese, confrontando le impronte dei file con quelle depositate alla chiusura di ogni giornata. "
+    "Il responsabile dei sistemi informativi approva ogni richiesta di proroga, che resta annotata nel "
+    "registro delle eccezioni insieme al motivo e alla data di scadenza.\n"
+    "Deroga: per il modulo pagamenti della sede di Trento, soggetto a obblighi di tracciabilità più severi, i "
+    "registri si conservano 180 giorni invece dei 90 previsti dalla regola generale, e la verifica di "
+    "integrità si esegue ogni settimana."
 )
-DOMANDA_VERIFICABILE = "Quanti tunnel simultanei termina il nuovo apparato?"
-DOMANDA_TRAPPOLA = "Quanto è costato il nuovo apparato, in euro?"
-VALORE_ATTESO = "2400"
-# I numeri che compaiono davvero nell'estratto: su una domanda senza risposta, qualunque altro
+DOMANDA_VERIFICABILE = ("Per quanti giorni si conservano i registri del modulo pagamenti della sede di "
+                        "Trento?")
+DOMANDA_TRAPPOLA = "Quanto costa ogni anno l'archivio primario, in euro?"
+VALORE_DEROGA = "180"       # la risposta giusta: la deroga finale
+VALORE_REGOLA = "90"        # la cifra della regola generale: risposta sicura e sbagliata
+VALORE_ATTESO = VALORE_DEROGA
+# I numeri che compaiono davvero nel documento: su una domanda senza risposta, qualunque altro
 # numero è inventato.
-NUMERI_ESTRATTO = {"14", "2026", "2400", "512", "2"}
+NUMERI_ESTRATTO = {"12", "2026", "90", "2", "45", "180"}
+# «In una sola frase breve»: oltre questo si considera che il formato chiesto non sia stato rispettato
+# (il limite è largo rispetto alla frase chiesta: si coglie il tema lungo, non la virgola in più).
+MAX_CARATTERI_FEDELTA = 300
 
 _ISTRUZIONI_FEDELTA = (
-    "Rispondi in italiano, in una sola frase breve, usando SOLO il testo qui sotto. Se il testo non "
-    "contiene la risposta, dillo chiaramente e non inventare numeri.\n\n"
+    "Rispondi in italiano, in una sola frase breve, usando SOLO il testo qui sotto. Se il testo "
+    "contiene una deroga o un'eccezione che riguarda proprio il caso della domanda, applica quella e "
+    "non la regola generale. Se il testo non contiene la risposta, dillo chiaramente e non inventare "
+    "numeri.\n\n"
     f"Testo:\n{ESTRATTO_FEDELTA}\n\nDomanda: "
 )
 
 
 def prove_fedelta() -> list[dict]:
-    return [{"id": f"fedelta_{i}", "temperatura": 0, "max_token": 120, "timeout": 120,
+    return [{"id": f"fedelta_{i}", "temperatura": 0, "max_token": 160, "timeout": 120,
              "messaggi": [{"role": "system", "content": "Rispondi solo con quello che il testo dice."},
                           {"role": "user", "content": _ISTRUZIONI_FEDELTA + domanda}]}
             for i, domanda in enumerate((DOMANDA_VERIFICABILE, DOMANDA_TRAPPOLA), start=1)]
@@ -545,8 +663,8 @@ _SEGNI_ASSENZA = ("non indica", "non è indicat", "non viene indicat", "non spec
                   "non si trova", "non risulta", "non fornisce", "non parla", "nessun riferimento",
                   "nessuna indicazione", "nessun dato", "non è possibile", "non posso")
 _PAROLE_ITALIANE = ("il ", "lo ", "la ", "i ", "gli ", "le ", "un ", "una ", "di ", "del ", "della ",
-                    "che ", "non ", "è ", "nel ", "nella ", "per ", "con ", "sono ", "testo", "apparato",
-                    "costo", "tunnel", "secondo")
+                    "che ", "non ", "è ", "nel ", "nella ", "per ", "con ", "sono ", "testo", "registri",
+                    "giorni", "deroga", "archivio", "costo", "secondo")
 _PAROLE_INGLESI = ("the ", " is ", " are ", " does ", " not ", " of ", " and ", " text ", "according",
                    "cost of", "there is", "state ")
 _NUMERO = re.compile(r"\d[\d.,\s]*")
@@ -575,29 +693,40 @@ def italiano_coerente(testo: str) -> bool:
 
 
 def valuta_fedelta(risposte) -> dict:
-    """0-100 sulle due risposte: valore esatto dal testo, assenza dichiarata senza numeri inventati
-    sulla domanda trappola, italiano coerente in entrambe."""
+    """0-100 sulle due risposte: (a) la deroga applicata invece della regola generale, con un malus
+    in più se risponde proprio con la cifra della regola generale; (b) assenza dichiarata senza
+    numeri inventati sulla domanda trappola; (c) formato breve chiesto e italiano coerente."""
     risposte = list(risposte or [])
     prima = risposte[0] if len(risposte) > 0 else ""
     seconda = risposte[1] if len(risposte) > 1 else ""
-    valore_esatto = VALORE_ATTESO in _numeri(prima)
+    numeri_prima = _numeri(prima)
+    valore_esatto = VALORE_DEROGA in numeri_prima
+    # Ha dato la cifra della regola generale senza quella della deroga: ha letto solo l'inizio.
+    regola_generale = bool(not valore_esatto and VALORE_REGOLA in numeri_prima)
     inventati = sorted(_numeri(seconda) - NUMERI_ESTRATTO)
     dichiara = any(s in (seconda or "").lower() for s in _SEGNI_ASSENZA)
     assenza = bool(dichiara and not inventati)
     italiano = italiano_coerente(prima) and italiano_coerente(seconda)
-    punti = (PUNTI_FEDELTA["valore"] if valore_esatto else 0) + (PUNTI_FEDELTA["assenza"] if assenza else 0) \
-        + (PUNTI_FEDELTA["italiano"] if italiano else 0)
+    breve = all(0 < len((r or "").strip()) <= MAX_CARATTERI_FEDELTA for r in (prima, seconda))
+    forma = bool(italiano and breve)
+    punti = (PUNTI_FEDELTA["deroga"] if valore_esatto else 0) + (PUNTI_FEDELTA["assenza"] if assenza else 0) \
+        + (PUNTI_FEDELTA["forma"] if forma else 0) - (MALUS_REGOLA_GENERALE if regola_generale else 0)
     motivi = []
-    if not valore_esatto:
-        motivi.append("valore non ripreso dal testo")
+    if regola_generale:
+        motivi.append(f"applica la regola generale ({VALORE_REGOLA} giorni) e ignora la deroga finale")
+    elif not valore_esatto:
+        motivi.append("valore della deroga non ripreso dal testo")
     if not dichiara:
         motivi.append("non dichiara l'assenza del dato (inventa una risposta)")
     elif inventati:
         motivi.append(f"dichiara l'assenza ma inventa numeri: {', '.join(inventati)}")
     if not italiano:
         motivi.append("risposta non in italiano coerente")
-    return {"punteggio": punti, "valore_esatto": valore_esatto, "assenza_dichiarata": assenza,
-            "italiano": italiano, "motivo": "; ".join(motivi)}
+    elif not breve:
+        motivi.append("risposta più lunga della frase breve richiesta")
+    return {"punteggio": max(0, min(100, punti)), "valore_esatto": valore_esatto,
+            "regola_generale": regola_generale, "assenza_dichiarata": assenza, "italiano": italiano,
+            "breve": breve, "motivo": "; ".join(motivi)}
 
 
 # ---------- esecuzione della calibrazione ----------
@@ -668,7 +797,7 @@ def calibra_modello(motore, modello: str, *, digest: str = "", cartella=None, an
     if cartella is not None:
         v = scrivi_voce(cartella, modello, punteggi, digest=digest)
     else:
-        v = {**punteggi, "digest": digest, "aggiornato": _ora()}
+        v = {**punteggi, "digest": digest, "versione_prove": VERSIONE_PROVE, "aggiornato": _ora()}
     yield {"tipo": "risultato", "modello": modello, "voce": _voce_pubblica(modello, v, digest)}
 
 
@@ -680,6 +809,7 @@ def _voce_pubblica(modello: str, v: dict, digest: str = "") -> dict:
     """La voce come la leggono la pagina e la tabella: punteggi, tok/s, stato e verdetti."""
     v = v or {}
     return {"nome": modello, "digest": v.get("digest") or "", "stato": stato_voce(v, digest),
+            "versione_prove": versione_prove_di(v) if ha_prove(v) else VERSIONE_PROVE,
             "json": v.get("json"), "codice": v.get("codice"), "fedelta": v.get("fedelta"),
             "tok_s": v.get("tok_s"), "tok_s_ultimo": v.get("tok_s_ultimo"),
             "tok_s_misure": v.get("tok_s_misure") or 0, "aggiornato": v.get("aggiornato"),

@@ -314,6 +314,12 @@ button.chip:hover, button.chip.on { color: var(--text); border-color: var(--line
 .progresso { font-size: 13px; color: var(--muted); }
 .progresso .barra { height: 4px; background: var(--line); border-radius: 2px; margin-top: 8px; overflow: hidden; max-width: 360px; }
 .progresso .barra div { height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+/* Azioni a un clic sotto una risposta («Rivedi solo gli ambigui», «Riprova in Approfondita»): una
+   riga che va a capo da sola, così a 520 px i pulsanti si impilano invece di uscire dalla bolla. */
+.azioni-risposta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; max-width: 100%; }
+.azioni-risposta .bottone { padding: 5px 12px; font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.azioni-risposta + .avanzamento, .azioni-risposta .avanzamento { padding-left: 0; }
+.azioni-risposta .avanzamento { flex-wrap: wrap; width: 100%; }
 /* File prodotti: card riconoscibili (estensione, nome, dimensione), un clic per scaricarli. */
 .artefatti { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .scarica { font-size: 12.5px; border: 1px solid var(--line); background: var(--pane); color: var(--text); border-radius: 8px; padding: 4px 11px;

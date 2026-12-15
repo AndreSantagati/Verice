@@ -302,3 +302,107 @@ def test_testi_dei_vestiti_interni_senza_gergo(tmp_path):
         testi += [x.get("aiuto", "") + x["nome"] for o in v["opzioni_messaggio"] for x in o["valori"]]
         for t in testi:
             assert not any(p in (t or "").lower() for p in GERGO), (v["id"], t)
+
+
+# ── Rapida in vicolo cieco: il rilancio a un clic verso l'Approfondita ─────────
+
+def esecuzione_quota(passati: int, totale: int):
+    """Esecuzione finta che fa passare `passati` test su `totale` per ogni modulo di test."""
+    eseguiti = []
+
+    def esegui(file, moduli):
+        eseguiti.append(int(file["soluzione.py"].split("# C")[1].split()[0]))
+        return {"stato": "completato",
+                "test": {f"{m}.T.test_{k}": {"esito": "passato" if k < passati else "fallito"}
+                         for m in moduli for k in range(totale)}}
+    esegui.eseguiti = eseguiti
+    return esegui
+
+
+@pytest.mark.parametrize("passati,totale", [(0, 1), (1, 7), (3, 7)])
+def test_rapida_senza_test_superati_propone_il_rilancio(modello, passati, totale):
+    modello()
+    fine = list(codice.risolvi(None, "m", "somma due numeri", docker=True,
+                               esegui=esecuzione_quota(passati, totale)))[-1]
+    r = fine["dettagli"]["rilancio_consigliato"]
+    assert r["modalita"] == "approfondita" and r["richiesta"] == "somma due numeri"
+    assert (r["superati"], r["totale"]) == (passati, totale)
+    assert r["motivo"] and r["consiglio"]
+    assert not any(g in (r["motivo"] + r["consiglio"]).lower() for g in GERGO)
+
+
+@pytest.mark.parametrize("passati,totale", [(1, 1), (4, 7), (7, 7)])
+def test_nessun_rilancio_se_passa_almeno_meta_dei_test(modello, passati, totale):
+    modello()
+    fine = list(codice.risolvi(None, "m", "somma", docker=True,
+                               esegui=esecuzione_quota(passati, totale)))[-1]
+    assert "rilancio_consigliato" not in fine["dettagli"]
+
+
+def test_nessun_rilancio_in_approfondita(modello):
+    modello()
+    fine = list(codice.risolvi(None, "m", "somma", docker=True, modalita="approfondita",
+                               esegui=esecuzione_quota(0, 1)))[-1]
+    assert fine["dettagli"]["modalita"] == "approfondita"
+    assert "rilancio_consigliato" not in fine["dettagli"]
+
+
+def test_nessun_rilancio_in_chiarimento_di_triage(modello):
+    modello(BLOCCO)
+    fine = list(codice.risolvi(None, "m", "calcola il 730 dalla RAL", docker=True,
+                               esegui=esecuzione_quota(0, 1)))[-1]
+    assert fine["dettagli"]["chiarimento"] is True
+    assert "rilancio_consigliato" not in fine["dettagli"]
+
+
+def test_nessun_rilancio_senza_la_verifica(modello):
+    """Senza l'ambiente isolato non c'è un esito da cui dedurre il vicolo cieco."""
+    modello()
+    fine = list(codice.risolvi(None, "m", "somma", docker=False))[-1]
+    assert fine["dettagli"]["verificato"] is False and "rilancio_consigliato" not in fine["dettagli"]
+
+
+def test_rilancio_dal_server_in_standard_senza_modello_consigliato(tmp_path, monkeypatch, modello):
+    """Modalità standard: il modello lo sceglie Verice, quindi non c'è nessun «torna all'automatico»."""
+    modello()
+    monkeypatch.setattr(codice, "stato_sandbox", lambda: (True, ""))
+    monkeypatch.setattr(codice, "_esegui_docker", esecuzione_quota(0, 1))
+    c = _app(tmp_path, docker=True)
+    cid = c.post("/api/conversazioni", json={"modo": "codice"}).json()["id"]
+    fine = _eventi(c.post("/api/chat", json={"conversazione": cid, "testo": "somma", "modo": "codice"}))[-1]
+    r = fine["dettagli"]["rilancio_consigliato"]
+    assert r["modalita"] == "approfondita" and r.get("modello_consigliato") is None
+    salvato = c.get(f"/api/conversazioni/{cid}").json()["messaggi"][-1]
+    assert salvato["dettagli"]["rilancio_consigliato"]["superati"] == 0
+
+
+def test_rilancio_dal_server_consiglia_lo_specialista_se_il_modello_e_forzato(tmp_path, monkeypatch, modello):
+    """Modalità avanzata con un modello scelto a mano diverso dallo specialista del codice: il
+    rilancio offre anche di tornare alla scelta automatica."""
+    modello()
+    monkeypatch.setattr(codice, "stato_sandbox", lambda: (True, ""))
+    monkeypatch.setattr(codice, "_esegui_docker", esecuzione_quota(0, 1))
+    altro = motori.Motore("ollama", "Ollama", "http://127.0.0.1:11434",
+                          ["gemma4:e4b", "qwen4-coder:7b"], {"gemma4:e4b": int(5 * GIB),
+                                                             "qwen4-coder:7b": int(5 * GIB)})
+    app = crea_app(tmp_path / "dati", scopri_motori=lambda: [altro], docker=True,
+                   rileva_hardware=lambda: {"sistema": "Linux", "cpu": "x", "thread": 8, "ram_gib": 32.0,
+                                            "ram_libera_gib": 24.0,
+                                            "gpu": [{"nome": "NVIDIA", "vram_gib": 16.0, "vram_libera_gib": 16.0,
+                                                     "fonte": "nvidia-smi"}],
+                                            "memoria_unificata": False, "disco_libero_gib": 100.0},
+                   info=lambda m, n: {}, rileva_kv=lambda: {"tipo": "f16"},
+                   cartella_vestiti=V.CARTELLA_INTERNI)
+    c = TestClient(app, base_url="http://127.0.0.1:7870", headers={"X-Verice": "1"})
+    cid = c.post("/api/conversazioni", json={"modo": "codice"}).json()["id"]
+    fine = _eventi(c.post("/api/chat", json={"conversazione": cid, "testo": "somma", "modo": "codice",
+                                             "modello": "gemma4:e4b", "motore_tipo": "ollama",
+                                             "motore_url": "http://127.0.0.1:11434"}))[-1]
+    r = fine["dettagli"]["rilancio_consigliato"]
+    assert r["modello_consigliato"] == "qwen4-coder:7b"      # lo specialista del codice su questa macchina
+    # Se a mano era già scelto lo specialista, nessun consiglio di modello.
+    cid2 = c.post("/api/conversazioni", json={"modo": "codice"}).json()["id"]
+    fine2 = _eventi(c.post("/api/chat", json={"conversazione": cid2, "testo": "somma", "modo": "codice",
+                                              "modello": "qwen4-coder:7b", "motore_tipo": "ollama",
+                                              "motore_url": "http://127.0.0.1:11434"}))[-1]
+    assert fine2["dettagli"]["rilancio_consigliato"].get("modello_consigliato") is None

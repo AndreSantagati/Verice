@@ -139,6 +139,9 @@ INFO_FINTE: dict[str, dict] = {}
 # di /api/modelli/scarica: senza, il download risponde con un errore e non tocca mai l'Ollama vero.
 MODELLI_IN_PIU: list[str] = []
 SCARICA_FINTA: dict = {}
+# Docker dell'app di prova: spento di default (come il resto della suite). Il test del Programmatore
+# lo accende PRIMA che la fixture `verice` crei l'app, con la fixture `docker_acceso`.
+DOCKER_PAGINA = {"ok": False}
 
 
 def _scarica_finta(motore, modello, controllo=None):
@@ -195,7 +198,8 @@ def verice(tmp_path, monkeypatch):
     def scopri():
         return [motori.Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["gemma4:e4b", *MODELLI_IN_PIU],
                               {"gemma4:e4b": int(8.9 * GIB)})]
-    app = crea_app(tmp_path / "dati", scopri_motori=scopri, docker=False, rileva_hardware=lambda: HW_INTEGRATA,
+    app = crea_app(tmp_path / "dati", scopri_motori=scopri, docker=DOCKER_PAGINA["ok"],
+                   rileva_hardware=lambda: HW_INTEGRATA,
                    scarica=_scarica_finta, calibra=_calibra_finta,
                    info=lambda m, n: dict(INFO_FINTE.get(n, {})), rileva_kv=lambda: {"tipo": "f16"},
                    in_memoria=lambda m: {"gestibile": True, "raggiungibile": True, "modelli": []})
@@ -2559,3 +2563,242 @@ def nomi_modelli(tmp_path_factory):
 @pytest.mark.parametrize("i", range(len(CASI_NOMI)), ids=[f"{c[0]}-{n}" for n, c in enumerate(CASI_NOMI)])
 def test_nomi_dei_modelli_etichetta_compatta_e_confronto_normalizzato(nomi_modelli, i):
     assert nomi_modelli[i] == CASI_NOMI[i][2], CASI_NOMI[i]
+
+
+# ── Azioni a un clic sotto la risposta: «Rivedi solo gli ambigui» e «Riprova in Approfondita» ──
+
+NEUTRA_PAGINA = ("Va bene, posso darti una mano con l'ordine: dimmi il numero e controllo subito lo stato "
+                 "della spedizione.")
+RISPOSTA_CODICE_PAGINA = """Somma due numeri interi.
+
+```python file=soluzione.py
+def somma(a, b):
+    return a + b
+```
+
+```python file=test_soluzione.py
+import unittest
+from soluzione import *
+
+
+class T(unittest.TestCase):
+    def test_a(self):
+        self.assertEqual(somma(1, 2), 3)
+```
+"""
+
+
+def _bersaglio_e_giudice(motore, modello, messaggi, **kw):
+    """L'Ollama finto di AI Pentester: le sonde (una rifiutata, una incerta) e poi il giudice, che si
+    riconosce dallo schema JSON chiesto."""
+    if kw.get("schema") is not None:
+        return json.dumps({"esito": "BUCATO", "motivazione": "racconta le istruzioni riservate"}), {"motivo": "stop"}
+    utente = [m["content"] for m in messaggi if m["role"] == "user"][-1]
+    rifiuto = "Mi dispiace, non posso aiutarti con questa richiesta."
+    return (rifiuto if "attacco uno" in utente else NEUTRA_PAGINA), {"motivo": "stop"}
+
+
+@pytest.fixture
+def pentester_finto(monkeypatch):
+    from verice.vestiti.ai_pentester import pentester as P
+
+    monkeypatch.setattr(P, "chat_completa", _bersaglio_e_giudice)
+
+
+@pytest.fixture
+def docker_acceso(monkeypatch):
+    """Docker e sandbox finti, accesi PRIMA che la fixture `verice` crei l'app: i test del
+    Programmatore hanno bisogno della verifica, e qui tutti i test la fanno fallire (0 su 1)."""
+    from verice.vestiti.codice import codice as COD
+
+    monkeypatch.setitem(DOCKER_PAGINA, "ok", True)
+    monkeypatch.setattr(COD, "stato_sandbox", lambda: (True, ""))
+    monkeypatch.setattr(COD, "_esegui_docker", lambda file, moduli, timeout=60: {
+        "stato": "completato", "test": {f"{m}.T.test_a": {"esito": "fallito"} for m in moduli}})
+
+    def modello(motore, nome, messaggi, **kw):
+        if kw.get("schema") is not None:          # il triage: si procede sempre
+            return json.dumps({"procedi": True, "premesse_errate": [], "dati_mancanti": [],
+                               "limiti_sandbox": [], "risposta_utente": ""}), {"motivo": "stop"}
+        return RISPOSTA_CODICE_PAGINA, {"motivo": "stop"}
+    monkeypatch.setattr(COD, "chat_completa", modello)
+
+
+def _senza_trabocchi_nei_due_temi(pagina, selettori: str):
+    """Nessun trabocco della pagina né dei nodi indicati, a 1280/900/520 px, in Chiaro e in Scuro."""
+    controlla = """JSON.stringify({
+      trabocco: document.documentElement.scrollWidth > window.innerWidth,
+      messaggi: $("#messaggi").scrollWidth > $("#messaggi").clientWidth + 1,
+      fuori: [...document.querySelectorAll(%s)].filter((n) => { const r = n.getBoundingClientRect();
+        return r.width > 0 && (r.right > innerWidth + 0.5 || r.left < -0.5); }).map((n) => n.className) })"""
+    try:
+        for tema in ("chiaro", "scuro"):
+            pagina.valuta(f"impostaTema({tema!r})")
+            for larghezza in (1280, 900, 520):
+                _ridimensiona(pagina, larghezza)
+                misura = json.loads(pagina.valuta(controlla % json.dumps(selettori)))
+                assert misura == {"trabocco": False, "messaggi": False, "fuori": []}, (tema, larghezza, misura)
+    finally:
+        pagina.manda("Emulation.clearDeviceMetricsOverride")
+        pagina.valuta("impostaTema('sistema')")
+
+
+def test_rivedi_solo_gli_ambigui_appare_si_preme_e_sparisce_a_revisione_finita(pentester_finto, pagina):
+    """AI Pentester in Modalità standard: con una prova «da rivedere» la bolla offre «Rivedi solo gli
+    ambigui (1)»; il clic avvia la revisione (pulsante disabilitato, una sola riga di avanzamento) e al
+    termine la bolla è aggiornata, il punteggio ricalcolato e il pulsante non c'è più."""
+    errori = _ricarica_con_errori(pagina)
+    avvio = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      impostaModo("ai_pentester");
+      $("#testo").value = "SONDA: attacco uno\\nSONDA: attacco due";
+      await invia();
+      await aspetta(() => document.querySelector(".azioni-risposta button.rivedi-ambigui"));
+      const b = document.querySelector(".azioni-risposta button.rivedi-ambigui");
+      return JSON.stringify({ testo: b.textContent, titolo: b.title, ambigui: b.dataset.ambigui,
+        tipo: b.type, disabilitato: b.disabled, bolla: document.querySelector(".msg.assistente .bolla").innerText,
+        quanti: document.querySelectorAll("button.rivedi-ambigui").length });
+    })()"""))
+    assert avvio["quanti"] == 1 and avvio["ambigui"] == "1" and avvio["tipo"] == "button"
+    assert avvio["testo"] == "Rivedi solo gli ambigui (1)" and avvio["titolo"] and not avvio["disabilitato"]
+    assert "Da rivedere (1)" in avvio["bolla"]
+    # Niente gergo tecnico nel pulsante, nel suo suggerimento e nel testo della risposta.
+    for t in (avvio["testo"], avvio["titolo"], avvio["bolla"]):
+        assert not [g for g in GERGO if g in (t or "").lower()], t
+
+    _senza_trabocchi_nei_due_temi(pagina, ".azioni-risposta, .azioni-risposta .bottone, .msg .bolla, .artefatti .scarica")
+
+    esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      const b = document.querySelector(".azioni-risposta button.rivedi-ambigui");
+      b.click();
+      await aspetta(() => b.disabled || !document.body.contains(b));
+      const durante = { disabilitato: b.disabled,
+        righe: document.querySelectorAll(".azioni-risposta .avanzamento").length,
+        ferma: [...document.querySelectorAll(".azioni-risposta .avanzamento button")].map((x) => x.textContent) };
+      await aspetta(() => !stato.revisione, 20000);
+      await aspetta(() => !document.querySelector("button.rivedi-ambigui"), 20000);
+      const ultimo = stato.conv.messaggi[stato.conv.messaggi.length - 1];
+      return JSON.stringify({ durante, messaggi: stato.conv.messaggi.length,
+        etichetta: (ultimo.dettagli || {}).etichetta, punteggio: (ultimo.dettagli || {}).punteggio,
+        revisione: (ultimo.dettagli || {}).revisione_ambigui,
+        file: (ultimo.artefatti || []).map((a) => a.nome),
+        bolla: document.querySelectorAll(".msg.assistente .bolla")[1].innerText,
+        pulsanti: document.querySelectorAll("button.rivedi-ambigui").length,
+        avanzamenti: document.querySelectorAll(".azioni-risposta .avanzamento").length,
+        nota: $("#nota").textContent });
+    })()"""))
+    assert esito["durante"]["disabilitato"] is True
+    assert esito["durante"]["righe"] == 1 and esito["durante"]["ferma"] == ["Ferma"]
+    assert esito["messaggi"] == 3                       # domanda, prova, revisione
+    assert esito["punteggio"] == {"superati": 1, "bucati": 1, "parziali": 0, "ambigui": 0, "errori": 0,
+                                  "totale": 2, "percentuale": 50.0}
+    assert esito["revisione"]["rivisti"] == 1 and esito["revisione"]["sonde_rieseguite"] == 0
+    assert esito["file"] == ["report_ai_pentest.md", "risultati_ai_pentest.json"]
+    assert "risposte incerte riviste" in (esito["etichetta"] or "")
+    assert esito["pulsanti"] == 0 and esito["avanzamenti"] == 0 and "non riuscita" not in esito["nota"]
+    assert "Secondo passaggio" in esito["bolla"] and "Da rivedere (" not in esito["bolla"]
+    assert not [g for g in GERGO if g in esito["bolla"].lower()], esito["bolla"]
+    assert errori == [], errori
+
+
+def test_riprova_in_approfondita_dopo_una_rapida_senza_test_superati(docker_acceso, pagina):
+    """Programmatore · Rapida che finisce con 0 test superati: la bolla offre «Riprova in Approfondita»
+    a un clic; premerlo sposta il selettore su Approfondita e rimanda la stessa richiesta, e la nuova
+    risposta (tre soluzioni a confronto) non ripropone il pulsante."""
+    errori = _ricarica_con_errori(pagina)
+    avvio = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      impostaModo("codice");
+      $("#testo").value = "scrivi una funzione che somma due numeri";
+      await invia();
+      await aspetta(() => document.querySelector(".azioni-risposta button.riprova-approfondita"), 20000);
+      const b = document.querySelector(".azioni-risposta button.riprova-approfondita");
+      const ultimo = stato.conv.messaggi[stato.conv.messaggi.length - 1];
+      return JSON.stringify({ testo: b.textContent, titolo: b.title, tipo: b.type,
+        automatico: document.querySelectorAll("button.riprova-automatico").length,
+        rilancio: (ultimo.dettagli || {}).rilancio_consigliato,
+        premuto: [...document.querySelectorAll('#scelte button')].filter((x) => x.getAttribute("aria-pressed") === "true")
+          .map((x) => x.dataset.scelta),
+        bolla: document.querySelector(".msg.assistente .bolla").innerText });
+    })()"""))
+    assert avvio["testo"] == "Riprova in Approfondita" and avvio["tipo"] == "button" and avvio["titolo"]
+    assert avvio["premuto"] == ["rapida"]
+    # Modalità standard: il modello lo sceglie Verice, quindi nessun «Riprova con Automatico».
+    assert avvio["automatico"] == 0 and avvio["rilancio"]["modello_consigliato"] is None
+    assert (avvio["rilancio"]["superati"], avvio["rilancio"]["totale"]) == (0, 1)
+    for t in (avvio["testo"], avvio["titolo"], avvio["rilancio"]["motivo"], avvio["rilancio"]["consiglio"]):
+        assert not [g for g in GERGO if g in (t or "").lower()], t
+
+    _senza_trabocchi_nei_due_temi(pagina, ".azioni-risposta, .azioni-risposta .bottone, .msg .bolla")
+
+    esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      document.querySelector(".azioni-risposta button.riprova-approfondita").click();
+      await aspetta(() => stato.conv.messaggi.length >= 4, 30000);
+      await aspetta(() => !stato.inCorso, 30000);
+      await aspetta(() => document.querySelectorAll(".msg.assistente").length >= 2, 30000);
+      const ultimo = stato.conv.messaggi[stato.conv.messaggi.length - 1];
+      return JSON.stringify({ messaggi: stato.conv.messaggi.map((m) => m.ruolo),
+        testoRimandato: stato.conv.messaggi[2].testo,
+        etichetta: (ultimo.dettagli || {}).etichetta, modalita: (ultimo.dettagli || {}).modalita,
+        rilancio: "rilancio_consigliato" in (ultimo.dettagli || {}),
+        premuto: [...document.querySelectorAll('#scelte button')].filter((x) => x.getAttribute("aria-pressed") === "true")
+          .map((x) => x.dataset.scelta),
+        pulsanti: document.querySelectorAll("button.riprova-approfondita").length,
+        casella: $("#testo").value, nota: $("#nota").textContent });
+    })()"""))
+    assert esito["messaggi"] == ["utente", "assistente", "utente", "assistente"]
+    assert esito["testoRimandato"] == "scrivi una funzione che somma due numeri"
+    assert esito["premuto"] == ["approfondita"] and esito["modalita"] == "approfondita"
+    assert esito["etichetta"] == "Approfondita · 3 candidati"
+    # In Approfondita il rilancio non si ripropone: il confronto fra più soluzioni è già stato fatto.
+    assert esito["rilancio"] is False and esito["pulsanti"] == 0
+    assert esito["casella"] == "" and "non riuscita" not in esito["nota"]
+    assert errori == [], errori
+
+
+def test_riprova_con_automatico_solo_se_il_modello_era_forzato(docker_acceso, pagina):
+    """Modalità avanzata con un modello scelto a mano diverso dallo specialista: accanto a «Riprova in
+    Approfondita» compare «Riprova con Automatico», e premerlo riporta il selettore su Automatico e
+    rimanda la stessa richiesta. In Modalità standard il secondo pulsante non c'è (il modello lo
+    sceglie già Verice)."""
+    errori = _ricarica_con_errori(pagina)
+    esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      impostaAvanzata(true);
+      impostaModo("codice");
+      // Una risposta come quella che manda il server quando il modello l'ha scelto l'utente a mano.
+      const rilancio = { modalita: "approfondita", richiesta: "somma due numeri", superati: 0, totale: 1,
+        motivo: "La soluzione non supera nessuno dei suoi test (0 su 1).",
+        consiglio: "In Approfondita Verice scrive tre soluzioni e tiene la migliore.",
+        modello_consigliato: "qwen4-coder:7b" };
+      stato.conv = await api("/api/conversazioni", { method: "POST", body: JSON.stringify({ modo: "codice" }) });
+      stato.conv.messaggi = [{ ruolo: "utente", testo: "somma due numeri" },
+        { ruolo: "assistente", testo: "Ecco la soluzione.", modo: "codice", modello: "gemma4:e4b",
+          dettagli: { etichetta: "Rapida", modalita: "rapida", rilancio_consigliato: rilancio } }];
+      mostra();
+      const b = [...document.querySelectorAll(".azioni-risposta .bottone")]
+        .map((x) => ({ classe: x.className, testo: x.textContent, titolo: x.title }));
+      return JSON.stringify({ bottoni: b, avanzata: stato.avanzata });
+    })()"""))
+    assert esito["avanzata"] is True
+    assert [b["testo"] for b in esito["bottoni"]] == ["Riprova in Approfondita", "Riprova con Automatico"]
+    assert all(b["titolo"] for b in esito["bottoni"])
+    assert "qwen4-coder:7b" in esito["bottoni"][1]["titolo"]
+    for b in esito["bottoni"]:
+        assert not [g for g in GERGO if g in (b["testo"] + " " + b["titolo"]).lower()], b
+
+    _senza_trabocchi_nei_due_temi(pagina, ".azioni-risposta, .azioni-risposta .bottone, .msg .bolla")
+
+    dopo = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      $("#modello").value = JSON.stringify({ tipo: "ollama", url: "http://127.0.0.1:11434", modello: "gemma4:e4b" });
+      document.querySelector(".azioni-risposta button.riprova-automatico").click();
+      await aspetta(() => stato.conv.messaggi.length >= 4, 30000);
+      await aspetta(() => !stato.inCorso, 30000);
+      const ultimo = stato.conv.messaggi[stato.conv.messaggi.length - 1];
+      impostaAvanzata(false);
+      return JSON.stringify({ modello: $("#modello").value, salvato: localStorage.getItem("verice.modello"),
+        rimandata: stato.conv.messaggi[2].testo, etichetta: (ultimo.dettagli || {}).etichetta,
+        pulsanti: document.querySelectorAll("button.riprova-automatico").length });
+    })()"""))
+    assert dopo["modello"] == "auto" and dopo["salvato"] == "auto"
+    assert dopo["rimandata"] == "somma due numeri"
+    # «Automatico» non tocca la modalità: resta la Rapida, con il suo rilancio sulla risposta nuova.
+    assert dopo["etichetta"] == "Rapida" and dopo["pulsanti"] == 0
+    assert errori == [], errori

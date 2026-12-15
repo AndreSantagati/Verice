@@ -30,7 +30,7 @@ const CHAT = { id: "chat", nome: "Chat", descrizione: "Conversazione libera con 
   nota: "Chat libera con il modello locale.", stato: "pronto", motivo: "", modello_auto: null, contesto_progetto: true };
 const stato = { motori: [], vestiti: [CHAT], gruppi: null, alias: {}, scartati: [], fascia: null, caricati: false,
   conv: null, modo: "chat", inCorso: null, titoloInCorso: null, opzioni: {}, lavoro: null, avvio: null, download: null, memoria: null,
-  calibrazione: null, cal: null,
+  calibrazione: null, cal: null, revisione: null,
   allegati: [], immagini: [], caricaAllegati: false,
   progetti: [], voci: [], progettoAttivo: null, guidaAperta: false,
   avanzata: localStorage.getItem("verice.avanzata") === "1" };
@@ -1772,8 +1772,142 @@ function bolla(m) {
       s.onclick = () => scaricaConStato(s, () => scaricaLavoro(modo, lid), etichetta);
       d.appendChild(s);
     }
+    const azioni = azioniRisposta(m);
+    if (azioni) d.appendChild(azioni);
   }
   return d;
+}
+
+// ── Azioni a un clic sotto una risposta ──
+// Nascono dai campi che il vestito mette nei «dettagli» dell'evento di fine: la pagina non conosce
+// nessun vestito, mostra quello che la risposta porta con sé. Solo sull'ULTIMA risposta della
+// conversazione: su una risposta già superata (rivista, o rifatta in Approfondita) il pulsante
+// proporrebbe di nuovo qualcosa che l'utente ha già fatto.
+function ultimaRisposta(m) {
+  const msg = (stato.conv && stato.conv.messaggi) || [];
+  return msg.length > 0 && msg[msg.length - 1] === m;
+}
+
+function azioniRisposta(m) {
+  const det = m.dettagli || {};
+  if (!ultimaRisposta(m)) return null;
+  const box = nodo("div", "azioni-risposta");
+  // AI Pentester: rivedere SOLO le prove rimaste «da rivedere», senza rifare nessun attacco.
+  const amb = det.rivedi_ambigui;
+  if (amb && amb.ambigui > 0) {
+    const cid = m.cid || (stato.conv && stato.conv.id);
+    const art = (m.artefatti || []).find((a) => a.nome === amb.artefatto);
+    if (cid && art) {
+      const b = nodo("button", "bottone secondario rivedi-ambigui", `Rivedi solo gli ambigui (${amb.ambigui})`);
+      b.type = "button";
+      b.title = "Fa rileggere a un giudice solo le prove rimaste «da rivedere», usando le risposte già " +
+        "salvate: nessuna prova viene rifatta sul modello.";
+      b.dataset.ambigui = String(amb.ambigui);
+      b.onclick = () => rivediAmbigui(b, cid, art.id);
+      box.appendChild(b);
+    }
+  }
+  // Programmatore · Rapida finita in un vicolo cieco: rifare con più soluzioni a confronto.
+  const ril = det.rilancio_consigliato;
+  if (ril && ril.modalita && ril.richiesta) {
+    const b = nodo("button", "bottone secondario riprova-approfondita", "Riprova in Approfondita");
+    b.type = "button";
+    b.title = [ril.motivo, ril.consiglio].filter(Boolean).join(" ");
+    b.onclick = () => riprovaRichiesta(b, m, { modalita: ril.modalita });
+    box.appendChild(b);
+    if (ril.modello_consigliato) {
+      const a = nodo("button", "bottone secondario riprova-automatico", "Riprova con Automatico");
+      a.type = "button";
+      a.title = `Rifà la stessa richiesta lasciando scegliere il modello a Verice (${ril.modello_consigliato}).`;
+      a.onclick = () => riprovaRichiesta(a, m, { automatico: true });
+      box.appendChild(a);
+    }
+  }
+  return box.children.length ? box : null;
+}
+
+// Rimanda la stessa richiesta cambiando una cosa sola: la modalità del vestito, oppure la scelta del
+// modello («Automatico»). Niente scorciatoie: si usa la stessa invia() di sempre.
+async function riprovaRichiesta(btn, m, { modalita, automatico } = {}) {
+  if (stato.inCorso || stato.creando || stato.revisione) return;
+  const ril = (m.dettagli || {}).rilancio_consigliato || {};
+  const modo = stato.alias[m.modo] || m.modo;
+  const v = vestito(modo);
+  if (!v || !ril.richiesta) return;
+  // L'azione è stata presa: la riga sparisce subito, così la vecchia risposta non la ripropone
+  // (la bolla di prima non viene ridisegnata quando se ne aggiunge una nuova).
+  const riga = btn && btn.closest(".azioni-risposta");
+  if (riga) riga.remove();
+  if (stato.modo !== modo) impostaModo(modo);
+  if (modalita) {
+    const opzione = (v.opzioni_messaggio || []).find((o) => (o.valori || []).some((x) => x.id === modalita));
+    if (opzione) { localStorage.setItem(chiaveScelta(v, opzione), modalita); disegnaScelte(); }
+  }
+  if (automatico && stato.avanzata) {
+    $("#modello").value = AUTO;
+    localStorage.setItem("verice.modello", AUTO);
+  }
+  $("#testo").value = ril.richiesta;
+  autoAltezza(); aggiornaInvia();
+  await invia();
+}
+
+// Revisione dei soli «da rivedere» (AI Pentester): stream SSE con l'avanzamento su una riga sola,
+// il pulsante disabilitato mentre gira e «Ferma» per chiuderla. Al termine la conversazione si
+// rilegge dal server, così bolla e file sono quelli aggiornati (e il pulsante sparisce se non
+// restano prove incerte).
+async function rivediAmbigui(btn, cid, aid) {
+  if (stato.inCorso || stato.revisione) return;
+  const controller = new AbortController();
+  stato.revisione = controller;
+  btn.disabled = true;
+  const riga = nodo("div", "avanzamento");
+  riga.setAttribute("role", "status"); riga.setAttribute("aria-live", "polite");
+  riga.innerHTML = `<div class="riga"><span class="giro"></span><span class="t">Preparo la revisione…</span><span class="tempo"></span></div><div class="barra" hidden><div></div></div>`;
+  const ferma = nodo("button", "bottone secondario", "Ferma");
+  ferma.type = "button"; ferma.onclick = () => controller.abort();
+  riga.appendChild(ferma);
+  btn.after(riga);
+  let errore = null;
+  try {
+    const r = await fetch("/api/ai_pentester/rivedi_ambigui", { method: "POST", signal: controller.signal,
+      headers: { "Content-Type": "application/json", "X-Verice": "1" },
+      body: JSON.stringify({ conversazione: cid, artefatto: aid, ...sceltaModello(), keep_alive: keepAlive() }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
+    const lettore = r.body.getReader(), dec = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await lettore.read();
+      buffer += done ? dec.decode() : dec.decode(value, { stream: true });
+      const parti = buffer.split(/\r?\n\r?\n/);
+      buffer = done ? "" : parti.pop();
+      for (const p of parti) {
+        if (!p.trim().startsWith("data:")) continue;
+        const ev = JSON.parse(p.trim().slice(5));
+        if (ev.tipo === "stato") {
+          riga.querySelector(".t").textContent = ev.testo;
+          const barra = riga.querySelector(".barra");
+          if (Number.isInteger(ev.passo) && Number.isInteger(ev.passi) && ev.passi > 0) {
+            barra.hidden = false;
+            barra.firstChild.style.width = Math.min(100, Math.round((100 * ev.passo) / ev.passi)) + "%";
+            riga.querySelector(".tempo").textContent = `${Math.min(ev.passo, ev.passi)} di ${ev.passi}`;
+          }
+        } else if (ev.tipo === "errore") errore = ev.testo;
+      }
+      if (done) break;
+    }
+  } catch (e) {
+    errore = e.name === "AbortError" ? null : e.message;
+  } finally {
+    stato.revisione = null;
+    riga.remove();
+    btn.disabled = false;
+    if (errore) $("#nota").textContent = "Revisione non riuscita: " + errore;
+    try {
+      if (stato.conv && stato.conv.id === cid) { stato.conv = await api(`/api/conversazioni/${cid}`); mostra(); }
+    } catch (e) { $("#nota").textContent = "Conversazione non ricaricata: " + e.message; }
+    caricaElenco();
+  }
 }
 
 function dimensioneLeggibile(b) {
@@ -2506,7 +2640,7 @@ async function caricaComputer() {
 // Vive solo qui dentro (#computer ha la classe «avanzato»): la Modalità standard non vede né i
 // punteggi né i tok/s né i pulsanti. La barra si aggiorna SUL POSTO, come quella del download:
 // ridisegnare la tabella a ogni evento faceva ripartire l'animazione e ballare i numeri.
-const STATI_CAL = { calibrato: "calibrato", stantio: "da rifare: modello riscaricato",
+const STATI_CAL = { calibrato: "calibrato", stantio: "da rifare: prove aggiornate o modello riscaricato",
   non_calibrato: "non calibrato" };
 const PASSO_CALIBRAZIONE_MS = 100;
 const puntoBreve = (x) => (x == null ? "—" : String(Math.round(x)));
@@ -2572,10 +2706,12 @@ function disegnaCalibrazione() {
       <td>${t(STATI_CAL[v.stato] || v.stato)}</td>
       <td><button class="scarica" data-calibra="${t(v.nome)}"${corre ? " disabled" : ""}>Calibra</button></td></tr>`;
   }
-  h += `</table><div class="nota-pc">Tre micro-prove brevi e sempre uguali — un JSON a schema fisso, una piccola funzione Python
-    e la fedeltà a un testo con una domanda trappola — valutate qui sul tuo computer, in modo deterministico e senza nessun
-    giudice esterno. I tok/s sono misurati sulle risposte vere, non stimati. Un modello riscaricato con lo stesso nome ha pesi
-    diversi: le sue misure risultano «da rifare». I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
+  h += `</table><div class="nota-pc">Tre micro-prove brevi e sempre uguali — un oggetto JSON con una lista da ordinare e un
+    conteggio da far tornare, una funzione Python messa alla prova su sei casi limite, e la fedeltà a un documento che
+    contiene una regola generale e una deroga che la ribalta — valutate qui sul tuo computer, in modo deterministico e senza
+    nessun giudice esterno. I tok/s sono misurati sulle risposte vere, non stimati. Un modello riscaricato con lo stesso nome
+    ha pesi diversi, e prove aggiornate non sono confrontabili con le vecchie: in tutti e due i casi le misure risultano «da
+    rifare». I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
   el.innerHTML = h;
   el.querySelectorAll("button[data-calibra]").forEach((b) => { b.onclick = () => calibraModelli(b.dataset.calibra); });
   const nuovi = el.querySelector("button[data-calibra-nuovi]");

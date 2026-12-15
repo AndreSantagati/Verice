@@ -13,6 +13,12 @@ i test scritti dal modello valgono più come giuria che uno per uno).
 Modalità (Blocco 4): «Rapida», il default, scrive un candidato solo, lo verifica e lo ripara
 se fallisce; «Approfondita» è il confronto fra 3 candidati descritto sopra.
 
+Rilancio a un clic (15/12/2026): se la Rapida finisce la verifica con meno di metà dei test
+superati (`SOGLIA_RILANCIO`), l'evento di risultato porta `dettagli["rilancio_consigliato"]` con la
+richiesta originale e il motivo; la pagina lo trasforma in «Riprova in Approfondita». Serve solo a
+rendere raggiungibile con un clic l'unica mossa utile in un vicolo cieco: vedi
+`rilancio_consigliato`.
+
 Prima dei candidati, un triage (una chiamata, temperatura 0, schema JSON) controlla
 premesse, dati mancanti e limiti della sandbox. Si risponde con un chiarimento invece di
 scrivere codice solo se ci sono premesse errate; dati mancanti e limiti diventano
@@ -555,6 +561,44 @@ def etichetta_modalita(modalita: str, n: int) -> str:
     return f"{nome} · {n} {'candidato' if n == 1 else 'candidati'}"
 
 
+# ---------- Rapida in vicolo cieco: il rilancio a un clic verso l'Approfondita ----------
+# Perché: la Rapida scrive un candidato solo e lo ripara una volta. Quando anche il riparato non
+# passa i suoi test, la risposta dice «supera 0/1 test» e lascia l'utente fermo: l'unica mossa utile
+# (rifare in Approfondita, dove i candidati sono tre e si confrontano) è a tre clic di distanza, in
+# un menù che in Modalità standard non si guarda. Qui la risposta porta con sé l'informazione che
+# serve alla pagina per offrirla con un clic solo.
+# ⚠ Che l'Approfondita risolva davvero questi casi NON è misurato: è un secondo tentativo con più
+# candidati, non una garanzia. Per questo il testo lo propone, non lo promette.
+SOGLIA_RILANCIO = 0.5               # tasso di test superati sotto cui la Rapida propone il rilancio
+MAX_RICHIESTA_RILANCIO = 4000       # la richiesta viaggia nei dettagli del messaggio: non senza tetto
+CONSIGLIO_RILANCIO = ("In Approfondita Verice scrive tre soluzioni, le mette alla prova con i test di "
+                      "tutte e tiene quella che ne supera di più.")
+
+
+def rilancio_consigliato(c: Candidato, modalita: str, n: int, richiesta: str) -> dict | None:
+    """Il rilancio da proporre dopo una Rapida finita male, o None se non serve proporre nulla.
+
+    Si propone solo dalla Rapida a un candidato, solo dopo una verifica vera (quindi mai su un
+    chiarimento di triage né senza l'ambiente isolato) e solo se la soluzione scelta supera meno di
+    `SOGLIA_RILANCIO` dei test: con metà dei test superati o più c'è già qualcosa su cui lavorare,
+    e un pulsante che invita a rifare tutto sarebbe rumore."""
+    if modalita != "rapida" or n != 1 or c is None or not c.valido:
+        return None
+    totale, superati = len(c.esiti), punteggio(c)
+    if totale and superati / totale >= SOGLIA_RILANCIO:
+        return None
+    if not totale:
+        motivo = "I test non sono stati eseguiti, quindi la soluzione non è stata verificata."
+    elif not superati:
+        motivo = (f"La soluzione non supera nessuno dei suoi test ({superati} su {totale}), nemmeno dopo "
+                  "la correzione automatica." if c.riparato else
+                  f"La soluzione non supera nessuno dei suoi test ({superati} su {totale}).")
+    else:
+        motivo = f"La soluzione supera solo {superati} test su {totale}."
+    return {"modalita": "approfondita", "richiesta": (richiesta or "")[:MAX_RICHIESTA_RILANCIO],
+            "superati": superati, "totale": totale, "motivo": motivo, "consiglio": CONSIGLIO_RILANCIO}
+
+
 def formatta_chiarimento(t: dict) -> str:
     righe = [MARCATORE_CHIARIMENTO, ""]
     if t["risposta_utente"]:
@@ -783,14 +827,18 @@ def risolvi(motore, modello: str, richiesta: str, storia: list[dict] | None = No
                               f"{len(riparato.esiti)} contro {punteggio(migliore)}/{len(migliore.esiti)}): "
                               "l'ho scartata e " + resta)
 
+    # Una simulazione scelta perché lo erano tutte non è codice verificato, qualunque sia il conto.
+    dettagli = {"verificato": not e_stub(migliore.codice), "simulazione": e_stub(migliore.codice),
+                "stub": _stub(candidati), "scelto": migliore.indice,
+                "punteggi": {c.indice: punteggio(c) for c in candidati if c.esiti},
+                "scartati": _scartati(candidati), "triage": esito_triage, "num_ctx": finestra, **base}
+    rilancio = rilancio_consigliato(migliore, modalita, n, richiesta)
+    if rilancio is not None:
+        dettagli["rilancio_consigliato"] = rilancio
     yield {"tipo": "risultato",
            "testo": _formatta(migliore, candidati, test_discriminanti(candidati), verificato=True,
                               triage=esito_triage, etichetta=etichetta),
-           # Una simulazione scelta perché lo erano tutte non è codice verificato, qualunque sia il conto.
-           "dettagli": {"verificato": not e_stub(migliore.codice), "simulazione": e_stub(migliore.codice),
-                        "stub": _stub(candidati), "scelto": migliore.indice,
-                        "punteggi": {c.indice: punteggio(c) for c in candidati if c.esiti},
-                        "scartati": _scartati(candidati), "triage": esito_triage, "num_ctx": finestra, **base},
+           "dettagli": dettagli,
            "artefatti": artefatti_di(migliore), "avvisi": avvisi}
 
 

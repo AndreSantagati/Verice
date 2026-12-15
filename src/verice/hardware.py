@@ -1249,6 +1249,8 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
               if not any(_prefisso_corrisponde(n, p) for p in prefissi)}
     budget_comodo = budget_unificata_interattivo(hw) if hw.get("memoria_unificata") else None
     calibrati = _calibrati(modelli, calibrazione)
+    # Capacità dei modelli per il tie-breaker della calibrazione (vedi _scelta_calibrata).
+    taglie = {m["nome"]: taglia_utile(m, analisi.get(m["nome"])) for m in modelli}
     compiti = []
     for compito in COMPITI_CATALOGO:
         finestra = CONTESTO_COMPITO[compito]
@@ -1290,7 +1292,8 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
             if scelta:
                 if calibrati:
                     scelta, voce_scelta = _scelta_calibrata(candidati, scelta, voce_scelta, compito,
-                                                            calibrati, ignoti, cat["personalizzati"])
+                                                            calibrati, ignoti, cat["personalizzati"],
+                                                            taglie)
                 break
         prove = [e for e in EVIDENZE if e["compito"] == compito and scelta
                  and scelta["nome"].startswith(e["modello"].split("-it-")[0])]
@@ -1331,6 +1334,18 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
 # ALL'INTERNO dello stesso livello di adattamento alla memoria (un calibrato ottimo che gira
 # sulla CPU non passa mai davanti a uno che sta tutto in VRAM: lì decide la macchina, non la prova).
 ETICHETTE_PROVE = {"json": "JSON", "codice": "codice", "fedelta": "fedeltà"}
+
+
+def taglia_utile(m: dict, analisi: dict | None = None) -> float:
+    """La «capacità» del modello per il tie-breaker della calibrazione: la dimensione reale dei pesi
+    in byte, che è il dato che il server dichiara davvero. I motori compatibili OpenAI non la
+    dichiarano: lì si ripiega sui miliardi di parametri letti dal nome (`analizza_tag`), convertiti
+    nella stessa scala così i due valori restano confrontabili. 0 se non si sa nulla."""
+    d = m.get("dimensione")
+    if isinstance(d, (int, float)) and not isinstance(d, bool) and d > 0:
+        return float(d)
+    t = (analisi or {}).get("taglia")
+    return float(t) * 1e9 if isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0 else 0.0
 
 
 def digest_installato(m: dict) -> str:
@@ -1375,24 +1390,47 @@ def _testo_calibrazione(compito: str, voce: dict, tok_s: float | None) -> str:
     return "calibrato: " + ", ".join(parti) if parti else "calibrato"
 
 
+def _parita(voci: list[dict]) -> list[dict] | None:
+    """Il gruppo «a pari merito» fra i candidati calibrati, o None se non c'è.
+
+    Pari merito = punteggio entro MARGINE_PARITA dal migliore (le micro-prove sono brevi: qualche
+    punto non vuol dire nulla) e tutti fluidi allo stesso modo, cioè tutti sopra SOGLIA_FLUIDA tok/s
+    oppure nessuno misurato. Se le taglie sono tutte uguali non c'è niente da dirimere: None, e a
+    decidere resta il criterio di sempre (punteggio, poi tok/s)."""
+    from . import calibrazione as cal
+    migliore = max(x["punteggio"] for x in voci)
+    gruppo = [x for x in voci if migliore - x["punteggio"] <= cal.MARGINE_PARITA]
+    if len(gruppo) < 2 or len({x["taglia"] for x in gruppo}) < 2:
+        return None
+    tok = [x["tok"] for x in gruppo]
+    fluidi = all(t is not None and t >= cal.SOGLIA_FLUIDA for t in tok) or all(t is None for t in tok)
+    return gruppo if fluidi else None
+
+
 def _scelta_calibrata(candidati: list[tuple], scelta: dict, voce_scelta: tuple, compito: str,
-                      calibrati: dict, ignoti: dict, personalizzati) -> tuple[dict, tuple]:
+                      calibrati: dict, ignoti: dict, personalizzati, taglie: dict | None = None) -> tuple[dict, tuple]:
     """(scelta, voce) dopo la calibrazione locale. `candidati` = [(indice nell'ordine, voce,
-    valutazione)] ammessi allo stesso passo di memoria.
+    valutazione)] ammessi allo stesso passo di memoria. `taglie`: nome → `taglia_utile`.
 
     Gerarchia, nell'ordine:
     1. un compito con l'ordine scelto a mano in catalogo_utente.json non si tocca mai;
     2. si confrontano solo i candidati allo STESSO livello di memoria della scelta standard;
-    3. fra modelli fuori catalogo (il caso che l'euristica dei nomi non sa decidere: due modelli
-       sconosciuti di pari taglia) il punteggio misurato decide da solo;
-    4. fra modelli del catalogo serve un vantaggio oggettivo (MARGINE_SCAVALCO);
-    5. un calibrato non scavalca mai uno mai provato, a meno che siano entrambi fuori catalogo e
+    3. a pari merito (vedi `_parita`) decide la capacità del modello, non la velocità: un 4B da
+       70 tok/s non deve battere un 12B da 35 tok/s che le prove giudicano uguale. Solo dopo
+       vengono i tok/s e l'ordine del catalogo;
+    4. fuori dalla parità (scarto oltre MARGINE_PARITA, o uno dei due sotto SOGLIA_FLUIDA) vince
+       come prima il punteggio più alto, poi i tok/s reali;
+    5. fra modelli fuori catalogo (il caso che l'euristica dei nomi non sa decidere: due modelli
+       sconosciuti di pari taglia) la misura decide da sola;
+    6. fra modelli del catalogo serve un vantaggio oggettivo (MARGINE_SCAVALCO);
+    7. un calibrato non scavalca mai uno mai provato, a meno che siano entrambi fuori catalogo e
        il calibrato abbia davvero superato le prove (SOGLIA_PROMOZIONE)."""
     from . import calibrazione as cal
     if compito in personalizzati:
         return scelta, voce_scelta
+    taglie = taglie or {}
     livello = _ORDINE_DOVE[scelta["dove"]]
-    migliori = []
+    voci = []
     for i, voce, v in candidati:
         dati = calibrati.get(v["nome"])
         if dati is None or _ORDINE_DOVE[v["dove"]] != livello:
@@ -1400,24 +1438,37 @@ def _scelta_calibrata(candidati: list[tuple], scelta: dict, voce_scelta: tuple, 
         punteggio = dati[0].get(compito)
         if punteggio is None:
             continue
-        migliori.append((-punteggio, -(dati[1] or 0.0), i, voce, v))
-    if not migliori:
+        voci.append({"punteggio": punteggio, "tok": dati[1], "taglia": taglie.get(v["nome"]) or 0.0,
+                     "i": i, "voce": voce, "v": v})
+    if not voci:
         return scelta, voce_scelta
-    migliori.sort(key=lambda x: x[:3])
-    _, _, _, voce_c, candidato = migliori[0]
+    gruppo = _parita(voci)
+    if gruppo is not None:
+        # A pari merito e pari fluidità: prima la taglia, poi i tok/s, poi l'ordine del catalogo.
+        def chiave(x):
+            return (-x["taglia"], -(x["tok"] or 0.0), x["i"])
+        ordinati = sorted(gruppo, key=chiave)
+    else:
+        def chiave(x):
+            return (-x["punteggio"], -(x["tok"] or 0.0), x["i"])
+        ordinati = sorted(voci, key=chiave)
+    primo = ordinati[0]
+    candidato, voce_c = primo["v"], primo["voce"]
     if candidato["nome"] == scelta["nome"]:
         return scelta, voce_scelta
-    punteggio = calibrati[candidato["nome"]][0][compito]
-    base = calibrati.get(scelta["nome"])
-    punteggio_base = base[0].get(compito) if base else None
+    base = next((x for x in voci if x["v"]["nome"] == scelta["nome"]), None)
     entrambi_fuori = scelta["nome"] in ignoti and candidato["nome"] in ignoti
-    if punteggio_base is None:
-        promosso = entrambi_fuori and punteggio >= cal.SOGLIA_PROMOZIONE
+    if base is None:
+        promosso = entrambi_fuori and primo["punteggio"] >= cal.SOGLIA_PROMOZIONE
     elif entrambi_fuori:
-        # Stesso criterio con cui i candidati sono ordinati: prima il punteggio, poi i tok/s reali.
-        promosso = (punteggio, calibrati[candidato["nome"]][1] or 0.0) > (punteggio_base, base[1] or 0.0)
+        # Stesso criterio con cui i candidati sono ordinati, tie-breaker compreso. Se la scelta
+        # standard è fuori dal gruppo a pari merito, con lei il confronto torna al punteggio.
+        if gruppo is not None and not any(x is base for x in gruppo):
+            promosso = (primo["punteggio"], primo["tok"] or 0.0) > (base["punteggio"], base["tok"] or 0.0)
+        else:
+            promosso = chiave(primo) < chiave(base)
     else:
-        promosso = punteggio >= punteggio_base + cal.MARGINE_SCAVALCO
+        promosso = primo["punteggio"] >= base["punteggio"] + cal.MARGINE_SCAVALCO
     if not promosso:
         return scelta, voce_scelta
     return candidato, (voce_c[0], voce_c[1], "calibrato")

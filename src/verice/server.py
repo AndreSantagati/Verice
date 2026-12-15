@@ -76,7 +76,25 @@ calibrati in SSE, una calibrazione alla volta, e chiudere la connessione la ferm
 passivamente su ogni risposta di Ollama (`motori.CARTELLA_TELEMETRIA`, impostata qui). `hardware.consiglia`
 riceve la calibrazione e riordina i modelli SOLO dentro lo stesso livello di memoria: catalogo_utente.json
 resta Priorità 1 e i modelli non calibrati si comportano esattamente come prima. Tutto vive nella Modalità
-avanzata, sotto «Il tuo computer»: la Modalità standard non ne vede traccia.
+avanzata, sotto «Il tuo computer»: la Modalità standard non ne vede traccia. Dal ciclo 2 (15/12) le
+micro-prove sono versionate (`calibrazione.VERSIONE_PROVE`): una voce presa con prove di un'altra versione
+vale «stantia» come un digest cambiato, quindi si ricalibra e non instrada.
+
+Azioni a un clic sotto una risposta (15/12): un vestito può mettere nei «dettagli» dell'evento di fine
+un campo che la pagina trasforma in un pulsante, senza che lo scheletro conosca il vestito.
+- `rilancio_consigliato` (Programmatore · Rapida finita con meno di metà dei test superati): la pagina
+  offre «Riprova in Approfondita». Solo lo scheletro sa se il modello l'ha scelto l'utente a mano: qui
+  si aggiunge `modello_consigliato`, lo specialista del compito, e la pagina offre anche «Riprova con
+  Automatico».
+- `rivedi_ambigui` (AI Pentester con almeno una prova rimasta «da rivedere»): la pagina offre «Rivedi
+  solo gli ambigui (N)», che chiama `POST /api/ai_pentester/rivedi_ambigui` (stesso controllo CSRF
+  locale delle altre /api/, flusso SSE come la chat). L'endpoint verifica che l'artefatto esista,
+  appartenga a QUELLA conversazione e sia il file JSON dei risultati, poi lo passa al vestito, che
+  rigiudica SOLO gli AMBIGUO leggendo le risposte già salvate: nessuna sonda viene rieseguita sul
+  bersaglio. Il giudice è il solito secondo modello (indipendente, co-residente o in sequenza con lo
+  scarico pulito), altrimenti lo stesso modello con una nota esplicita. A fine corsa il messaggio
+  aggiornato e i due file rigenerati si salvano nella conversazione; senza AMBIGUO risponde 400 senza
+  chiamare nessun modello.
 
 Finestra App (14/12, `sessione.py`): ogni pagina si registra al caricamento (`POST /api/sessione/attiva`, con
 l'header dell'app) e su `pagehide` manda `navigator.sendBeacon` a `POST /api/sessione/chiusura`. Un beacon non
@@ -291,6 +309,13 @@ class RichiestaLavoro(SceltaModello):
     conversazione: str
     testo: str = ""
     campi: dict[str, str] = {}
+
+
+class RichiestaRevisioneAmbigui(SceltaModello):
+    """Revisione mirata delle sole risposte AMBIGUO di una prova di AI Pentester già fatta:
+    l'artefatto dei risultati salvati e la conversazione a cui appartiene."""
+    conversazione: str
+    artefatto: str
 
 
 _NOMI_PORTA = {urlparse(u).port: nome for _, nome, u in SERVER_NOTI}
@@ -609,6 +634,20 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         return {"modello_secondario": nome, "secondario_sequenziale": True,
                 "prepara_secondario": lambda finestra_vestito=None: prepara_memoria(
                     motore, nome, compito, max(finestra_vestito or 0, finestra))}
+
+    def specialista_compito(compito: str, modello: str) -> str | None:
+        """Il modello che Verice sceglierebbe da sé per `compito`, se è diverso da quello che
+        l'utente ha scelto a mano. None se coincide o se la scelta automatica non si può calcolare:
+        serve solo a offrire «torna all'automatico» quando ha davvero senso."""
+        try:
+            _, c = consiglio()
+            scelta = hardware.modello_per_compito(c, compito)
+        except Exception:  # noqa: BLE001 — un consiglio che non si calcola non deve rompere la risposta
+            _log.warning("specialista di %s non calcolato", compito, exc_info=True)
+            return None
+        if not scelta or not scelta.get("nome") or stesso_modello(scelta["nome"], modello):
+            return None
+        return scelta["nome"]
 
     def capacita_modello(motore: Motore, modello: str) -> list[str] | None:
         """Le «capabilities» dichiarate dal server per il modello (solo Ollama), None se non le dice."""
@@ -1705,6 +1744,17 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
                             salvati, scartati = artefatti.salva(r.conversazione, ev.pop("artefatti"))
                             ev["artefatti"] = salvati
                             ev["avvisi"] = list(ev.get("avvisi") or []) + scartati
+                        if tipo == "fine" and isinstance(ev.get("dettagli"), dict) \
+                                and isinstance(ev["dettagli"].get("rilancio_consigliato"), dict):
+                            # Rilancio a un clic di un vestito (Programmatore · Rapida in vicolo cieco):
+                            # solo lo scheletro sa se il modello l'ha scelto l'utente e quale sarebbe
+                            # lo specialista del compito su questa macchina.
+                            ev = dict(ev)
+                            ev["dettagli"] = dict(ev["dettagli"])
+                            rilancio = dict(ev["dettagli"]["rilancio_consigliato"])
+                            rilancio["modello_consigliato"] = (None if auto is not None else
+                                                               specialista_compito(compito, modello))
+                            ev["dettagli"]["rilancio_consigliato"] = rilancio
                         fine = ev
                         if tipo == "fine" and primo_turno:
                             # Prima della fine, così la pagina lo riceve con la risposta (zero token in più).
@@ -1767,6 +1817,146 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
                     await run_in_threadpool(_chiudi_generatore, sse, ATTESA_CHIUSURA_CHAT_S)
 
         return StreamingResponse(flusso(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store"})
+
+    # ---------- revisione mirata delle risposte incerte (AI Pentester) ----------
+
+    def _risultati_salvati(r: RichiestaRevisioneAmbigui) -> tuple[V.Vestito, dict]:
+        """(vestito, risultati) dopo aver verificato che l'artefatto esista, appartenga a QUESTA
+        conversazione, sia citato da un suo messaggio e sia il file JSON dei risultati. Che dentro ci
+        siano davvero risultati utilizzabili lo dice poi il vestito (ValueError → 400)."""
+        vid = alias.get("ai_pentester", "ai_pentester")
+        vestito = registro.vestiti.get(vid)
+        if vestito is None or not vestito.ha("rivedi_ambigui"):
+            raise HTTPException(404, "La revisione delle risposte incerte non è disponibile su questo computer.")
+        stato = stato_di(vestito)
+        if stato["stato"] == "bloccato":
+            raise HTTPException(409, stato["motivo"])
+        try:
+            conv = archivio.leggi(r.conversazione)
+        except KeyError:
+            raise HTTPException(404, "conversazione inesistente")
+        try:
+            percorso, nome, _mime = artefatti.trova(r.conversazione, r.artefatto)
+        except KeyError:
+            raise HTTPException(404, "file dei risultati inesistente")
+        # L'artefatto dev'essere citato da un messaggio di questa conversazione: `trova` garantisce
+        # già la cartella, questo garantisce che sia uno dei file di questa prova.
+        if not any(isinstance(a, dict) and a.get("id") == r.artefatto
+                   for m in conv.get("messaggi") or [] for a in (m.get("artefatti") or [])):
+            raise HTTPException(404, "file dei risultati inesistente")
+        if not nome.lower().endswith(".json"):
+            raise HTTPException(400, "Il file indicato non è il file dei risultati della prova: la revisione "
+                                     "vuole il file JSON, non il rapporto.")
+        try:
+            dati = json.loads(percorso.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            raise HTTPException(400, "Il file dei risultati non è leggibile: rifai la prova.")
+        return vestito, dati
+
+    @app.post("/api/ai_pentester/rivedi_ambigui")
+    def rivedi_ambigui(r: RichiestaRevisioneAmbigui):
+        """Rivede SOLO le prove rimaste «da rivedere» (AMBIGUO) di una prova di AI Pentester già
+        fatta, leggendo i risultati salvati: nessuna sonda viene rieseguita sul bersaglio, si chiama
+        soltanto il giudice (il secondo modello indipendente, co-residente o in sequenza, se c'è).
+        Flusso SSE come la chat; a fine corsa il messaggio aggiornato e i due file rigenerati si
+        salvano nella conversazione. Se non c'è nessuna risposta incerta risponde 400 senza chiamare
+        nessun modello."""
+        vestito, dati = _risultati_salvati(r)
+        vid = vestito.id
+        compito = vestito.manifest["compito_hardware"]
+        motore, modello, _auto = scelta_modello(r, compito)
+        # Il riferimento per l'indipendenza del giudice è il modello che ERA in prova, non quello
+        # scelto adesso: un giudice «indipendente» deve avere pesi diversi da chi è stato attaccato.
+        salvato = dati.get("modello") if isinstance(dati, dict) else None
+        riferimento = salvato if isinstance(salvato, str) and salvato else modello
+        minimo = vestito.manifest.get("num_ctx") or None
+        controllo = Scaricamento()
+        extra = modello_secondario(vestito, motore, riferimento, minimo, {"giudice": "ibrido"})
+        contesto = V.Contesto(conversazione=r.conversazione, testo="", storia=[], motore=motore,
+                              modello=riferimento, max_token=4096, docker=docker_stato()[0],
+                              num_ctx=minimo, opzioni={"giudice": "ibrido"}, annullamento=controllo, **extra)
+        sorgente = vestito.istanza.rivedi_ambigui(contesto, dati)
+        try:
+            primo = next(sorgente)
+        except StopIteration:
+            raise HTTPException(500, "La revisione non ha prodotto nessun risultato.")
+        except ValueError as e:
+            # Il vestito ha letto i risultati e non c'è niente da rivedere (o non sono i suoi):
+            # nessun modello è stato chiamato.
+            raise HTTPException(400, str(e))
+        # Il giudice in sequenza libera la memoria da sé, quando gli serve (prepara_secondario).
+        giudice = extra.get("modello_secondario") or riferimento
+        memoria_prima = [] if extra.get("secondario_sequenziale") else prepara_memoria(
+            motore, giudice, compito, minimo)
+        inizio = time.monotonic()
+
+        def eventi():
+            parti: list[str] = []
+            fine: dict = {}
+            salvata = False
+
+            def salva_risposta():
+                nonlocal salvata, fine
+                if salvata:
+                    return
+                salvata = True
+                if not fine:
+                    fine = {"tipo": "fine", "avvisi": [AVVISO_INTERROTTA]}
+                testo = "".join(parti)
+                if not testo and fine.get("tipo") != "errore":
+                    return                      # niente da salvare: nessun messaggio a metà
+                extra_msg = {"artefatti": fine["artefatti"]} if fine.get("artefatti") else {}
+                try:
+                    archivio.aggiungi(r.conversazione, "assistente", testo, modo=vid, modello=riferimento,
+                                      secondi=round(time.monotonic() - inizio, 1),
+                                      avvisi=fine.get("avvisi", []), dettagli=fine.get("dettagli"),
+                                      errore=fine.get("testo") if fine.get("tipo") == "errore" else None,
+                                      **extra_msg)
+                except KeyError:
+                    try:
+                        artefatti.elimina_conversazione(r.conversazione)
+                    except KeyError:
+                        pass
+
+            try:
+                for ev in memoria_prima:
+                    yield _sse(ev)
+                for ev in [primo, *sorgente]:
+                    tipo = ev.get("tipo") if isinstance(ev, dict) else None
+                    if tipo == "testo":
+                        parti.append(ev["testo"])
+                    elif tipo in ("fine", "errore"):
+                        if tipo == "fine" and "artefatti" in ev:
+                            ev = dict(ev)
+                            salvati, scartati = artefatti.salva(r.conversazione, ev.pop("artefatti"))
+                            ev["artefatti"] = salvati
+                            ev["avvisi"] = list(ev.get("avvisi") or []) + scartati
+                        fine = ev
+                        salva_risposta()
+                    elif tipo != "stato":
+                        continue
+                    yield _sse(ev)
+                if not fine:
+                    fine = {"tipo": "fine", "avvisi": ["La revisione si è chiusa senza la fine dichiarata: "
+                                                       "potrebbe essere incompleta."]}
+                    salva_risposta()
+                    yield _sse(fine)
+            except Exception as e:  # noqa: BLE001 — l'errore va mostrato, non perso nel log
+                _log.warning("revisione delle risposte incerte non riuscita", exc_info=True)
+                if not controllo.annullato.is_set():
+                    fine = {"tipo": "errore", "testo": f"{type(e).__name__}: {e}"}
+                    salva_risposta()
+                    yield _sse(fine)
+            finally:
+                controllo.annulla()
+                try:
+                    sorgente.close()
+                except Exception:  # noqa: BLE001 — un vestito che si chiude male non ferma il salvataggio
+                    pass
+                salva_risposta()
+
+        return StreamingResponse(eventi(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})
 
     # ---------- sessione della Finestra App (sessione.py) ----------

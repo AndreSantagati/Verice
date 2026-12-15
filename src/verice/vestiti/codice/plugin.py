@@ -63,7 +63,8 @@ class Programmatore:
         if instradamento is not None:
             eventi = repo.analizza(contesto.motore, contesto.modello, instradamento, contesto.storia,
                                    num_ctx=num_ctx, traccia=traccia_di(contesto), annullato=annullato_di(contesto),
-                                   docker=lambda: bool(contesto.docker) and self._stato_sandbox()[0], progetto=progetto)
+                                   docker=lambda: bool(contesto.docker) and self._stato_sandbox()[0],
+                                   progetto=progetto, ttcv=True)
         else:
             verificabile = bool(contesto.docker) and self._stato_sandbox()[0]
             eventi = codice.risolvi(contesto.motore, contesto.modello, contesto.testo, contesto.storia,

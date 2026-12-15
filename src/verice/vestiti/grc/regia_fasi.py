@@ -28,6 +28,7 @@ import unicodedata
 from regia.intera import _TESTO, _elenco, _ogg
 from regia.rischio import RIF, ErroreRegia, Regia, pulisci_sezione
 
+from ... import documenti_mirati as DM
 from . import definizioni as D
 from . import riferimento as RF
 
@@ -377,7 +378,8 @@ TIPI_RILIEVO = ("lacuna", "errore", "miglioramento")
 NOMI_CONTROLLO = {"sezione_mancante": "Sezione mancante", "valutazione_incoerente": "Valutazione incoerente con la matrice",
                   "valore_non_ammesso": "Valore fuori scala", "riferimenti_assenti": "Riferimenti ai documenti assenti",
                   "valutazioni_non_trovate": "Valutazioni non controllabili",
-                  "stato_non_ammesso": "Stato fuori elenco", "stati_non_trovati": "Stati non controllabili"}
+                  "stato_non_ammesso": "Stato fuori elenco", "stati_non_trovati": "Stati non controllabili",
+                  "rimando_interno_rotto": "Rimando interno assente"}
 # Intestazioni con cui una bozza scrive di solito lo stato di una verifica.
 NOMI_STATO = ("stato", "esito", "conformità", "conformita", "stato di conformità", "classe", "classificazione",
               "categoria", "status", "compliance")
@@ -537,6 +539,10 @@ def controlli_bozza(d: dict, bozza: str, nomi_documenti=()) -> dict:
         if not _RIFERIMENTI.search(s["testo"]) and not any(n and n in s["testo"].lower() for n in nomi):
             controlli.append({"tipo": "riferimenti_assenti", "gravita": "media", "sezione": t,
                               "messaggio": f"La sezione «{t}» non cita i documenti: nessuna fonte o riferimento."})
+    pre = DM.precontrollo_bozza(bozza)
+    for prob in pre["problemi"]:
+        if prob["tipo"] == "rimando_interno_rotto":
+            controlli.append(prob)
     return {"controlli": controlli, "corrispondenze": corrisp}
 
 

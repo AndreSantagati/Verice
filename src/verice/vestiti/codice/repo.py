@@ -45,6 +45,7 @@ from ...motori import (CARATTERI_PER_TOKEN_DENSO, GRADINI_FINESTRA, SOGLIA_GRADI
                        estrai_json, finestra_a_gradini, stima_token)
 from ..vuln_scanner import motore_scan as MS
 from . import grafo as G
+from . import ttcv as TTCV
 
 MODALITA_REPO = "analisi_repo"
 ETICHETTA = "Analisi repo"
@@ -1277,13 +1278,14 @@ def test_adatto(g: G.Grafo, nuovi: dict[str, str]) -> tuple[str, str] | None:
     return None
 
 
-def prova_test(g: G.Grafo, nuovi: dict[str, str], esegui, annullato=None) -> dict | None:
-    """Il test prima e dopo la modifica (vedi `test_adatto`); None se il caso non si presta o viene fermato."""
+def _prova_test_dettagliata(g: G.Grafo, nuovi: dict[str, str], esegui,
+                            annullato=None) -> tuple[dict | None, dict | None, dict | None]:
+    """(prova, esito_prima, esito_dopo) senza rieseguire il container due volte."""
     if _fermato(annullato):
-        return None
+        return None, None, None
     coppia = test_adatto(g, nuovi)
     if coppia is None:
-        return None
+        return None, None, None
     p, t = coppia
     stem, nome_t = PurePosixPath(p).stem, PurePosixPath(t).name
     prima = esegui({f"{stem}.py": g.testi[p], nome_t: g.testi[t]}, [nome_t[:-3]])
@@ -1293,9 +1295,9 @@ def prova_test(g: G.Grafo, nuovi: dict[str, str], esegui, annullato=None) -> dic
         dettaglio = (_errore_import(prima) or str(prima.get("dettaglio") or "").strip()[:140]
                      or "nessun test eseguito prima della modifica")
         return {"test": t, "prima": [pp, tp], "dopo": None, "saltato_dopo": True,
-                "stato": stato_prima, "dettaglio": dettaglio}
+                "stato": stato_prima, "dettaglio": dettaglio}, prima, None
     if _fermato(annullato):
-        return None
+        return None, prima, None
     dopo = esegui({f"{stem}.py": nuovi[p], nome_t: g.testi[t]}, [nome_t[:-3]])
     pd, td = _conta_test(dopo)
     stato_dopo = dopo.get("stato")
@@ -1304,7 +1306,12 @@ def prova_test(g: G.Grafo, nuovi: dict[str, str], esegui, annullato=None) -> dic
         dettaglio = (_errore_import(dopo) or str(dopo.get("dettaglio") or "").strip()[:140]
                      or (f"esecuzione {stato_dopo}" if stato_dopo != "completato" else "nessun test eseguito dopo la modifica"))
     return {"test": t, "prima": [pp, tp], "dopo": [pd, td], "saltato_dopo": False,
-            "stato": stato_dopo, **({"dettaglio": dettaglio} if dettaglio else {})}
+            "stato": stato_dopo, **({"dettaglio": dettaglio} if dettaglio else {})}, prima, dopo
+
+
+def prova_test(g: G.Grafo, nuovi: dict[str, str], esegui, annullato=None) -> dict | None:
+    """Il test prima e dopo la modifica (vedi `test_adatto`); None se il caso non si presta o viene fermato."""
+    return _prova_test_dettagliata(g, nuovi, esegui, annullato=annullato)[0]
 
 
 # ---------- rapporto e grafo come artefatti ----------
@@ -1437,6 +1444,8 @@ def rapporto_md(g: G.Grafo, lettura: Lettura, punti, finding, sel: G.Selezione |
             r.append(f"- Controllo automatico della patch: approvata ({rev['motivo']}).")
     if verifica.get("test"):
         r.append("- " + _riepilogo_prova(verifica["test"]))
+    if verifica.get("ttcv"):
+        r += ["", TTCV.formatta_certificato_md(verifica["ttcv"])]
     if sel:
         r += ["", "## Trasparenza sul contesto mandato al modello", "",
               f"Modalità: {sel.modalita}" + (f" · focus: {', '.join(f'`{f}`' for f in sel.focus)}" if sel.focus else ""),
@@ -1573,7 +1582,8 @@ def _risultato(testo, dettagli, avvisi, artefatti=None):
 
 def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | None = None, *,
              num_ctx: int | None = None, traccia=None, annullato=None, docker=None, esegui=None,
-             progetto: str = "", hw: dict | None = None, kv_type: str | None = None):
+             progetto: str = "", hw: dict | None = None, kv_type: str | None = None,
+             ttcv: bool = False, max_tentativi: int | None = None):
     """Generatore di eventi come codice.risolvi: {"tipo": "stato", ...} … {"tipo": "risultato", ...}.
     `docker`: funzione senza argomenti → bool, chiamata solo se c'è un test da provare; `esegui`:
     l'esecuzione dei test (default: la sandbox di codice.py)."""
@@ -1717,20 +1727,157 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
                 num_ctx=num_ctx, tetto_finestra=tetto_finestra,
                 traccia=traccia, annullato=annullato, maschera=lib.maschera,
             )
-    nuovi = applica_modifiche(modifiche, sorgenti, radice=lettura.radice)
-    patch, verificati, avvisi_patch = proposta_patch(nuovi, sorgenti)
-    avvisi += avvisi_patch
-    scartati_diff = set(nuovi) - set(verificati)
-    if scartati_diff:
-        for m in modifiche:
-            if m.percorso in scartati_diff and m.esito == "applicata":
-                errore_sintassi = any(
-                    "errore di sintassi" in av.lower() and m.percorso in av for av in avvisi_patch
-                )
-                m.esito = ("scartata: errore di sintassi nella patch"
-                           if errore_sintassi else "scartata: non ha superato la verifica del diff")
-    nuovi = {p: t for p, t in nuovi.items() if p in verificati}
-    candidate_ok = [m for m in modifiche if m.esito == "applicata" and m.percorso in nuovi]
+
+    docker_valutato: list[bool | None] = [None]
+
+    def _docker_attivo() -> bool:
+        if docker_valutato[0] is None:
+            docker_valutato[0] = (docker() if callable(docker) else bool(docker))
+        return bool(docker_valutato[0])
+
+    # Pre-calcolo del budget TTCV: su T0/T1/no-GPU non si interroga neppure Docker.
+    budget_hw = TTCV.budget_ttcv(
+        hw, docker_attivo=(False if docker is False else True), max_tentativi=max_tentativi,
+    )
+    max_tent_eff = budget_hw["max_tentativi"] if ttcv else 1
+    storico_ttcv: list[dict] = []
+    ultimo_errore_ttcv = ""
+    prova = None
+    patch = ""
+    nuovi: dict[str, str] = {}
+    verificati: list[str] = []
+    avvisi_patch: list[str] = []
+    candidate_ok: list[Modifica] = []
+    esegui_din = esegui
+    patch_prec_str = ""
+    modifiche_iniziali = modifiche
+
+    for tentativo in range(1, max_tent_eff + 1):
+        if tentativo > 1:
+            modificabili = _file_modificabili_da_contesto(sel, sorgenti)
+            if not modificabili or _fermato(annullato):
+                break
+            passi = max(passi, passo + 1)
+            yield stato(f"Riparo la patch dopo i controlli automatici (tentativo {tentativo}/{max_tent_eff})…")
+            richiesta_rip = instr.richiesta.strip() or "Analizza e migliora il codice."
+            utente_rip = TTCV.prompt_riparazione_ttcv(
+                richiesta_rip, ultimo_errore_ttcv, modificabili, sorgenti,
+                patch_prec_str, maschera=lib.maschera,
+            )
+            messaggi_rip = [{"role": "system", "content": TTCV.PROMPT_RIPARAZIONE_TTCV},
+                            {"role": "user", "content": utente_rip}]
+            finestra_rip = None
+            if num_ctx:
+                finestra_rip = finestra_a_gradini(stima_token(messaggi_rip), TTCV.MAX_TOKEN_RIPARAZIONE, num_ctx)
+                if tetto_finestra is not None:
+                    finestra_rip = min(finestra_rip, max(num_ctx, tetto_finestra))
+            try:
+                testo_rip, _ = chat_completa(motore, modello, messaggi_rip, temperatura=0.0,
+                                             max_token=TTCV.MAX_TOKEN_RIPARAZIONE, finestra=finestra_rip, **_kw(traccia))
+            except Exception as e:  # noqa: BLE001 — fallback trasparente al budget
+                ultimo_errore_ttcv = f"riparazione non riuscita ({type(e).__name__})"
+                break
+            testo_rip = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>\s*", "", testo_rip or "", flags=re.S | re.I).strip()
+            if not testo_rip or re.fullmatch(r"`*NESSUNA_PATCH`*", testo_rip, re.I):
+                ultimo_errore_ttcv = "il modello non ha prodotto alcuna riparazione applicabile"
+                break
+            modifiche, _ = estrai_modifiche(testo_rip)
+            if tentativo == 2 and not modifiche_iniziali:
+                modifiche_iniziali = modifiche
+
+        nuovi_cand = applica_modifiche(modifiche, sorgenti, radice=lettura.radice)
+        patch, verificati, avvisi_patch = proposta_patch(nuovi_cand, sorgenti)
+        avvisi += avvisi_patch
+        scartati_diff = set(nuovi_cand) - set(verificati)
+        if scartati_diff:
+            for m in modifiche:
+                if m.percorso in scartati_diff and m.esito == "applicata":
+                    errore_sintassi = any(
+                        "errore di sintassi" in av.lower() and m.percorso in av for av in avvisi_patch
+                    )
+                    m.esito = ("scartata: errore di sintassi nella patch"
+                               if errore_sintassi else "scartata: non ha superato la verifica del diff")
+        nuovi = {p: t for p, t in nuovi_cand.items() if p in verificati}
+        candidate_ok = [m for m in modifiche if m.esito == "applicata" and m.percorso in nuovi]
+
+        if not modifiche and tentativo == 1:
+            break
+
+        if not nuovi:
+            motivi_scarto = [f"{m.file}: {m.esito}" for m in modifiche if m.esito]
+            det_appl = "; ".join(motivi_scarto[:4]) or "nessuna modifica valida estratta o applicabile"
+            g_copia = {"ok": False, "file_verificati": [], "dettaglio": det_appl}
+            g_statico = {"ok": False, "ast_ok": False, "nuovi_finding": [], "finding_prima": 0,
+                         "finding_dopo": 0, "dettaglio": det_appl}
+            g_dinamico = None
+            prova = None
+            ok_tentativo = False
+            ultimo_errore_ttcv = det_appl
+            storico_ttcv.append({
+                "tentativo": tentativo, "esito": "fallito",
+                "gate_copia": g_copia, "gate_statico": g_statico, "gate_dinamico": None,
+                "dettaglio": det_appl,
+            })
+            patch_prec_str = ""
+            continue
+
+        patch_prec_str = patch
+        g_copia = TTCV.gate_copia_isolata(sorgenti, nuovi, patch)
+        g_statico = TTCV.gate_statico(sorgenti, nuovi, lib)
+        g_dinamico = None
+        prova = None
+
+        # Gate dinamico su container isolato: solo se i gate statici passano, l'hardware lo consente,
+        # c'è un test unittest adatto sul grafo e Docker è attivo.
+        if (g_copia["ok"] and g_statico["ok"] and budget_hw["usa_docker"]
+                and not _fermato(annullato) and test_adatto(g, nuovi) and _docker_attivo()):
+            if esegui_din is None:
+                from .codice import _esegui_docker as esegui_din
+            try:
+                prova, es_prima, es_dopo = _prova_test_dettagliata(g, nuovi, esegui_din, annullato=annullato)
+                g_dinamico = TTCV.gate_dinamico_da_prova(g, nuovi, prova, es_prima, es_dopo)
+            except Exception as e:  # noqa: BLE001 — la prova è un di più
+                avvisi.append(f"La prova dei test nell'ambiente isolato non è riuscita ({type(e).__name__}).")
+                g_dinamico = {"ok": False, "regressioni": [], "migliorati": [],
+                              "dettaglio": f"esecuzione sandbox fallita ({type(e).__name__})"}
+
+        parti_err = []
+        if not g_copia["ok"]:
+            parti_err.append(f"copia isolata: {g_copia['dettaglio']}")
+        if not g_statico["ok"]:
+            parti_err.append(f"gate statico: {g_statico['dettaglio']}")
+        if g_dinamico is not None and not g_dinamico["ok"]:
+            parti_err.append(f"gate dinamico: {g_dinamico['dettaglio']}")
+
+        ok_tentativo = not parti_err
+        ultimo_errore_ttcv = "; ".join(parti_err)
+        storico_ttcv.append({
+            "tentativo": tentativo,
+            "esito": "superato" if ok_tentativo else "fallito",
+            "gate_copia": g_copia,
+            "gate_statico": g_statico,
+            "gate_dinamico": g_dinamico,
+            "dettaglio": ultimo_errore_ttcv or "tutti i gate superati",
+        })
+        if ok_tentativo:
+            break
+
+    # Se l'ultimo tentativo non ha superato i gate deterministici di sicurezza/copia (o dinamico in TTCV),
+    # blocchiamo la patch invece di consegnarla come valida.
+    ultimo_esito = storico_ttcv[-1] if storico_ttcv else None
+    budget_esaurito = bool(ttcv and ultimo_esito and ultimo_esito["esito"] == "fallito"
+                           and len(storico_ttcv) >= max_tent_eff)
+    if ultimo_esito and ultimo_esito["esito"] == "fallito" and nuovi:
+        blocco_dinamico = (ttcv and ultimo_esito.get("gate_dinamico") is not None
+                           and not ultimo_esito["gate_dinamico"]["ok"])
+        blocco_statico = (not ultimo_esito["gate_copia"]["ok"] or not ultimo_esito["gate_statico"]["ok"])
+        if blocco_statico or blocco_dinamico:
+            patch = ""
+            nuovi = {}
+            for m in candidate_ok:
+                m.esito = f"scartata dal controllo deterministico (TTCV): {ultimo_errore_ttcv}"
+            avvisi.append(f"La patch proposta è stata bloccata dai controlli deterministici: {ultimo_errore_ttcv}")
+
     revisione = None
     if patch:
         if _fermato(annullato):
@@ -1756,18 +1903,27 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
     righe = {p: n["righe"] for p, n in g.nodi.items()}
     righe.update(righe_lette(lettura))
     controllo = verifica_percorsi(testo_senza_blocchi, lettura.tutti | set(lettura.file), righe, lettura.radice)
-    prova = None
-    # Il controllo di Docker costa fino a 16 s: solo se c'è davvero un test da provare e non è stato fermato.
-    if nuovi and not _fermato(annullato) and test_adatto(g, nuovi) and (docker() if callable(docker) else bool(docker)):
-        if esegui is None:
-            from .codice import _esegui_docker as esegui
-        try:
-            prova = prova_test(g, nuovi, esegui, annullato=annullato)
-        except Exception as e:  # noqa: BLE001 — la prova è un di più
-            avvisi.append(f"La prova dei test nell'ambiente isolato non è riuscita ({type(e).__name__}).")
 
+    budget_finale = TTCV.budget_ttcv(
+        hw,
+        docker_attivo=(bool(docker_valutato[0]) if docker_valutato[0] is not None else (docker is not False)),
+        max_tentativi=max_tentativi,
+    )
     test_ok = bool(prova and not prova.get("saltato_dopo") and prova.get("stato") == "completato"
                    and prova.get("dopo") and prova["dopo"][1] and prova["dopo"][0] == prova["dopo"][1])
+    gate_ok_finale = bool(storico_ttcv and storico_ttcv[-1]["esito"] == "superato" and bool(patch))
+    verificato_finale = bool(test_ok or (gate_ok_finale and prova is None and bool(patch) and ttcv))
+    # Nota: `verificato` nei dettagli del chat continua a indicare la prova test quando non è un esito TTCV
+    # su soli gate statici, oppure `test_ok` nei test storici senza TTCV; su `cert` distinguiamo chiaramente.
+    certificato_ttcv = TTCV.certificato_dict(
+        budget_finale,
+        storico_ttcv,
+        verificato=bool(patch and gate_ok_finale and (prova is None or test_ok)),
+        budget_esaurito=budget_esaurito,
+        patch_presente=bool(patch),
+    )
+    if ttcv and budget_hw["limitato"] and storico_ttcv:
+        avvisi.append(budget_hw["motivo"])
     if nuovi and candidate_ok:
         stato_rev = (revisione or {}).get("stato")
         if test_ok:
@@ -1781,7 +1937,8 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
         for m in candidate_ok:
             m.esito = etichetta_ok
 
-    verifica = {**controllo, "modifiche": [{"file": m.file, "esito": m.esito} for m in modifiche]}
+    verifica = {**controllo, "modifiche": [{"file": m.file, "esito": m.esito} for m in modifiche],
+                "ttcv": certificato_ttcv}
     if modifiche_chieste and testo_modello.strip() and not modifiche:
         verifica["nota_patch"] = NOTA_FORMATO_PATCH
     if revisione is not None:
@@ -1844,6 +2001,12 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
         piede.append("- " + _riepilogo_prova(prova))
     elif nuovi:
         piede.append("- La modifica non è stata provata con i test: applicala su una copia e fai girare i tuoi test.")
+    if storico_ttcv:
+        piede.append(
+            f"- Certificato automatico (TTCV): {certificato_ttcv['esito']} "
+            f"({certificato_ttcv['tentativi_usati']}/{certificato_ttcv['max_tentativi']} tentativi; "
+            f"{certificato_ttcv['adattamento_hardware']})."
+        )
     if sel:
         piede.append(f"- Contesto letto dal modello: {len(sel.interi)} file per intero"
                      + (f", {len(sel.parziali)} in parte" if sel.parziali else "")
@@ -1873,7 +2036,7 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
     dettagli = {"cartella": lettura.nome, "origine": lettura.origine, "file_nel_grafo": len(g.nodi),
                 "contesto": sel.a_dict() if sel else {}, "percorsi_inesistenti": controllo["inesistenti"],
                 "modifiche": verifica["modifiche"], "file_modificati": sorted(nuovi), "num_ctx": finestra,
-                "verificato": test_ok}
+                "verificato": test_ok, "ttcv": certificato_ttcv}
     if revisione is not None:
         dettagli["revisione_patch"] = revisione
     if prova:

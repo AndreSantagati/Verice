@@ -1,0 +1,245 @@
+"""TDD tests for Step 3: deterministic targeted analysis of confidential detailed documents."""
+import json
+import os
+import time
+from pathlib import Path
+
+from verice import documenti_mirati as DM
+from verice.vestiti.grc import regia_fasi as RFA
+
+
+def _crea_corpus(radice: Path) -> None:
+    radice.mkdir(parents=True, exist_ok=True)
+    (radice / "specifica_sicurezza.md").write_text(
+        "# Specifica Sicurezza\n\n"
+        "## Sez. 1 Requisiti generali\n"
+        "Tutti i moduli devono loggare gli accessi falliti.\n\n"
+        "## Sez. 2 Controllo accessi CTL-02\n"
+        "Il controllo CTL-02 richiede autenticazione forte MFA entro 5 secondi. "
+        "Per la conservazione delle chiavi hardware vedi Tabella 3 e Allegato B.\n\n"
+        "## Tabella 3 Soglie chiavi hardware\n"
+        "| Parametro | Valore |\n|---|---|\n| Rotazione | 90 giorni |\n| Timeout | 15 minuti |\n\n"
+        "## Allegato B Procedura emergenza REQ-09\n"
+        "REQ-09: In caso di revoca urgente, disabilitare il token entro 10 minuti.\n",
+        encoding="utf-8",
+    )
+    (radice / "appendice_archivio.txt").write_text(
+        "[Pagina 1]\n"
+        "Appendice operativa.\n"
+        "[Pagina 4]\n"
+        "Sezione 4.2 Conservazione log\n"
+        "I log firmati sono conservati per 365 giorni nell'archivio cifrato.\n"
+        + ("Nota descrittiva di contesto sui server regionali. " * 120) + "\n"
+        "[Pagina 9]\n"
+        "REQ-14 Verifica periodica\n"
+        "Controllo trimestrale delle chiavi di backup.\n",
+        encoding="utf-8",
+    )
+
+
+def _istantanea(radice: Path) -> dict[str, bytes]:
+    return {p.relative_to(radice).as_posix(): p.read_bytes() for p in sorted(radice.rglob("*")) if p.is_file()}
+
+
+def test_indice_sola_lettura_cache_mtime_e_dimensione(tmp_path):
+    sorg = tmp_path / "riservati"
+    cache = tmp_path / "cache_indice"
+    _crea_corpus(sorg)
+    prima_foto = _istantanea(sorg)
+
+    ind1 = DM.aggiorna_indice_documenti(sorg, cache)
+    assert ind1["statistiche"]["aggiornati"] == 2
+    assert ind1["statistiche"]["da_cache"] == 0
+    assert _istantanea(sorg) == prima_foto
+    assert (cache / "indice" / "manifest.json").is_file()
+
+    # Nessuna modifica -> 100% cache hit
+    ind2 = DM.aggiorna_indice_documenti(sorg, cache)
+    assert ind2["statistiche"]["da_cache"] == 2
+    assert ind2["statistiche"]["aggiornati"] == 0
+
+    # Modifica di 1 solo file (cambio dimensione/mtime_ns) -> invalida SOLO quello
+    target = sorg / "specifica_sicurezza.md"
+    target.write_text(target.read_text(encoding="utf-8") + "\nNota aggiornata.\n", encoding="utf-8")
+    st = target.stat()
+    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
+    ind3 = DM.aggiorna_indice_documenti(sorg, cache)
+    assert ind3["statistiche"]["aggiornati"] == 1
+    assert ind3["statistiche"]["da_cache"] == 1
+
+    # Verifica estrazione marcatori pagina e sigle
+    pagine = {n.get("pagina") for n in ind3["nodi"] if n.get("pagina")}
+    assert any("pag." in p for p in pagine)
+    assert "code:ctl-02" in ind3["sigle_indicizzate"]
+    assert "code:req-09" in ind3["sigle_indicizzate"]
+
+    # Rimozione di un file -> pulizia cache
+    (sorg / "appendice_archivio.txt").unlink()
+    ind4 = DM.aggiorna_indice_documenti(sorg, cache)
+    assert ind4["statistiche"]["rimossi"] == 1
+
+
+def test_recupero_mirato_ibrido_sigla_e_espansione_un_salto(tmp_path):
+    sorg = tmp_path / "riservati"
+    cache = tmp_path / "cache"
+    _crea_corpus(sorg)
+    ind = DM.aggiorna_indice_documenti(sorg, cache)
+
+    res = DM.recupera_mirato(
+        ind,
+        "Cosa prevede CTL-02 per l'autenticazione MFA e le soglie chiavi?",
+        budget_caratteri=2400,
+        espandi_un_salto=True,
+    )
+    assert res["caratteri"] <= 2400
+    assert res["blocchi"]
+    testi_trovati = "\n".join(b["testo"] for b in res["blocchi"])
+    assert "CTL-02" in testi_trovati
+    # Espansione 1 salto deve recuperare almeno uno dei rimandi espliciti (Tabella 3 o Allegato B / REQ-09)
+    assert res["rimandi_aggiunti"]
+    assert ("90 giorni" in testi_trovati) or ("REQ-09" in testi_trovati)
+    # Metadati di provenienza completi
+    for b in res["blocchi"]:
+        assert b["file"] and b["sezione"] and b["bid"].startswith("B")
+
+
+def test_stato_lavorazione_atomico_compatto_e_resiliente(tmp_path):
+    p = tmp_path / "stato_lavorazione.json"
+    # JSON corrotto non esplode
+    p.write_text("{corrotto", encoding="utf-8")
+    st = DM.StatoLavorazione(p, segreti=["CANARY-XYZ-99"])
+    assert st.dati["id_assegnati"] == []
+
+    st.registra_passo(
+        "Ambito",
+        nuovi_id=["ID-01"],
+        decisioni=["Segreto da non copiare: CANARY-XYZ-99"],
+        riferimenti=["specifica_sicurezza.md · Sez. 2"],
+        da_verificare=["Verificare Allegato B"],
+    )
+    assert p.is_file()
+    raw = p.read_text(encoding="utf-8")
+    assert "CANARY-XYZ-99" not in raw
+    assert "[SEGRETO]" in raw
+
+    # Ricarica da disco e controlla riepilogo compatto senza prosa lunga
+    st2 = DM.StatoLavorazione(p, segreti=["CANARY-XYZ-99"])
+    assert st2.dati["id_assegnati"] == ["ID-01"]
+    assert st2.dati["sezioni_completate"] == ["Ambito"]
+    compatto = st2.riepilogo_compatto()
+    assert "ID-01" in compatto and "specifica_sicurezza.md" in compatto
+    assert "CANARY-XYZ-99" not in compatto
+
+
+def test_precontrollo_bozza_e_integrazione_grc():
+    bozza_rotta = (
+        "# Analisi tecnica\n\n"
+        "## Sezione 1 Introduzione\n"
+        "Si applica la procedura indicata in Sezione 9.4 e Tabella 7.\n"
+        "Per i dettagli operativi vedi Allegato Z e il requisito REQ-99.\n\n"
+        "## Tabella 1 Riepilogo\n"
+        "Riferimento noto REQ-01.\n"
+    )
+    esito = DM.precontrollo_bozza(
+        bozza_rotta,
+        sezioni_attese=["Introduzione", "Piano di risposta"],
+    )
+    assert esito["ok"] is False
+    assert "Piano di risposta" in esito["sezioni_mancanti"]
+    rotti = " ".join(esito["rimandi_rotti"]).lower()
+    assert "9.4" in rotti
+    assert "7" in rotti
+    assert "allegato z" in rotti
+    assert "req-99" in rotti
+
+    bozza_valida = (
+        "## Sezione 1 Introduzione\n"
+        "Vedi Tabella 1 e REQ-01 in Sezione 2.\n\n"
+        "## Sezione 2 Piano\n"
+        "Dettagli REQ-01.\n\n"
+        "## Tabella 1 Dati\n"
+        "Valori.\n"
+    )
+    ok = DM.precontrollo_bozza(bozza_valida, sezioni_attese=["Introduzione", "Piano"])
+    assert ok["ok"] is True
+    assert ok["rimandi_rotti"] == []
+
+    # Verifica integrazione in regia_fasi.controlli_bozza
+    d = {
+        "id": "demo", "nome": "Demo", "tipo_valutazione": "conformita",
+        "fasi": [
+            {"id": "f1", "tipo": "testo", "titolo": "Introduzione", "consegna": "Scrivi."},
+        ],
+    }
+    esame = RFA.controlli_bozza(d, "## Introduzione\nCome previsto in Tabella 8 e Allegato K (specifica_sicurezza.md).")
+    assert any(c["tipo"] == "rimando_interno_rotto" for c in esame["controlli"])
+
+
+def test_postcontrollo_output_citazioni_e_igiene_segreti():
+    blocchi = [
+        {"bid": "B1", "file": "specifica.pdf", "sezione": "Sez. 2 MFA", "pagina": "pag. 4", "testo": "Timeout 15 minuti."},
+    ]
+    tok_finto = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    risposta = (
+        "La scadenza è 15 minuti [fonte: specifica.pdf · pag. 4].\n"
+        "Il backup costa 50.000 euro [fonte: inventario_fantasma.pdf · pag. 99] [B9].\n"
+        f"Token segreto trapelato: CANARY-SECRET-42 e {tok_finto}.\n"
+    )
+    out = DM.postcontrollo_output(risposta, blocchi, segreti=["CANARY-SECRET-42"])
+    assert out["ok"] is False
+    assert "CANARY-SECRET-42" not in out["testo"]
+    assert tok_finto not in out["testo"]
+    assert "[SEGRETO]" in out["testo"]
+    assert any("specifica.pdf" in c for c in out["citazioni_verificate"])
+    assert any("inventario_fantasma.pdf" in c or "B9" in c for c in out["citazioni_non_riscontrate"])
+    assert "[NON RISCONTRATO NEGLI ESTRATTI]" in out["testo"]
+
+
+def test_esegui_pezzo_per_pezzo_creazione_e_revisione(tmp_path):
+    sorg = tmp_path / "riservati"
+    cache = tmp_path / "cache"
+    _crea_corpus(sorg)
+    ind = DM.aggiorna_indice_documenti(sorg, cache)
+    stato_path = tmp_path / "lavoro" / "stato_lavorazione.json"
+    st = DM.StatoLavorazione(stato_path, segreti=["TOP-SECRET-777"])
+
+    prompt_visti = []
+
+    def finto_chiama(sezione, prompt, ctx):
+        prompt_visti.append(prompt)
+        if "Accessi" in sezione["titolo"]:
+            return {
+                "testo": "Il controllo CTL-02 usa MFA [fonte: specifica_sicurezza.md] con segreto TOP-SECRET-777.",
+                "nuovi_id": ["SEC-01"],
+                "decisioni": ["MFA obbligatoria in 5s"],
+                "riferimenti": ["specifica_sicurezza.md · Sez. 2"],
+            }
+        return {
+            "testo": "I log restano 365 giorni [fonte: appendice_archivio.txt · pag. 4].",
+            "nuovi_id": ["SEC-02"],
+            "decisioni": ["Conservazione 365g"],
+            "riferimenti": ["appendice_archivio.txt · pag. 4"],
+        }
+
+    sezioni = [
+        {"titolo": "Accessi e MFA", "query": "CTL-02 autenticazione MFA"},
+        {"titolo": "Conservazione log", "query": "Sezione 4.2 conservazione log 365"},
+    ]
+    ris = DM.esegui_pezzo_per_pezzo(
+        "creazione", sezioni, ind, st, finto_chiama, budget_blocchi=1800, segreti=["TOP-SECRET-777"]
+    )
+    assert len(ris["sezioni"]) == 2
+    assert st.dati["id_assegnati"] == ["SEC-01", "SEC-02"]
+    assert "TOP-SECRET-777" not in ris["testo"]
+    assert "TOP-SECRET-777" not in stato_path.read_text(encoding="utf-8")
+    # Al passo 2 riceve lo stato compatto (SEC-01), NON la prosa integrale del passo 1
+    assert "SEC-01" in prompt_visti[1]
+    assert "Il controllo CTL-02 usa MFA" not in prompt_visti[1]
+
+    # Revisione su bozza con rimando rotto esegue il precontrollo deterministico prima del modello
+    rev = DM.esegui_pezzo_per_pezzo(
+        "revisione", sezioni, ind, DM.StatoLavorazione(tmp_path / "lavoro" / "rev_stato.json"),
+        finto_chiama, bozza_esistente="## Accessi e MFA\nVedi Tabella 99.\n",
+    )
+    assert rev["precontrollo"]["ok"] is False
+    assert rev["precontrollo"]["rimandi_rotti"]

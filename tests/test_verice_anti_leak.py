@@ -33,9 +33,9 @@ RILASCIO = "rilascio/" if SVILUPPO else ""
 RADICE_PUBBLICA = ("README.md", "README.it.md", "LICENSE", ".gitignore", ".gitattributes")
 
 # Il perimetro pubblico: cartelle (tutto il contenuto) e file singoli, relativi alla radice.
-CARTELLE = ("src/verice", "src/regia")
+CARTELLE = ("src/verice", "src/regia", "scripts", ".github/workflows")
 FILE = ("src/lexical.py", "tests/conftest.py", "tests/test_regia.py", "tests/test_regia_intera.py",
-        "tests/test_lexical.py", "avvia_verice.sh", "avvia_verice.bat", "avvia_verice.command",
+        "tests/test_lexical.py", "tests/test_genera_catalogo.py", "avvia_verice.sh", "avvia_verice.bat", "avvia_verice.command",
         REQUISITI, "requirements-dev.txt", "docs/GUIDA.md") + tuple(RILASCIO + f for f in RADICE_PUBBLICA)
 # Solo nella repo di sviluppo: il diario tecnico, che non si esporta ma si controlla lo stesso.
 FILE_SVILUPPO = ("docs/" + "VERICE.md",)
@@ -234,7 +234,7 @@ SOLO_TEST = {"pytest", "websockets"}
 
 def _moduli_del_perimetro() -> set[str]:
     nomi = {"verice", "regia", "lexical", "conftest"}
-    nomi |= {p.stem for p in PERIMETRO if p.parent == RADICE / "tests" and p.suffix == ".py"}
+    nomi |= {p.stem for p in PERIMETRO if p.parent in (RADICE / "tests", RADICE / "scripts") and p.suffix == ".py"}
     return nomi
 
 

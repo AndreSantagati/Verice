@@ -1,0 +1,112 @@
+# Ogni lunedì rigenera src/verice/catalogo_modelli.json dai benchmark pubblici e apre (o aggiorna)
+# una PR. Verice in uso non contatta nessuna di queste sorgenti: la raccolta avviene solo qui.
+#
+# La PR si unisce da sola soltanto se il gate anti-degrado di scripts/genera_catalogo.py dà il via
+# libera E i test sono verdi; altrimenti prende l'etichetta «revisione-manuale» e aspetta.
+# Nelle impostazioni del repo servono: «Allow GitHub Actions to create and approve pull requests»,
+# «Allow auto-merge» e una regola di protezione su main (senza, `--auto` non ha niente da attendere).
+name: Aggiorna catalogo modelli
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Mostra che cosa cambierebbe, senza aprire la PR"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: aggiorna-catalogo
+  cancel-in-progress: false
+
+jobs:
+  aggiorna:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CATALOGO: src/verice/catalogo_modelli.json
+      RAMO: bot/aggiorna-catalogo
+      DRY_RUN: ${{ inputs.dry_run || false }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Installa le dipendenze
+        run: python -m pip install --quiet -r requirements.txt -r requirements-dev.txt
+
+      - name: Rigenera il catalogo
+        id: genera
+        run: |
+          opzioni=()
+          if [ "$DRY_RUN" = "true" ]; then opzioni+=(--dry-run); fi
+          python scripts/genera_catalogo.py --report-md /tmp/report_catalogo.md --esito-json /tmp/esito_catalogo.json "${opzioni[@]}"
+          cat /tmp/report_catalogo.md >> "$GITHUB_STEP_SUMMARY"
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          esito = json.load(open("/tmp/esito_catalogo.json", encoding="utf-8"))
+          for chiave in ("cambiato", "auto_merge_sicuro"):
+              print(f"{chiave}={'true' if esito[chiave] is True else 'false'}")
+          PY
+
+      - name: Controlla che sia cambiato solo il catalogo
+        if: env.DRY_RUN != 'true'
+        run: |
+          altri="$(git status --porcelain --untracked-files=all | cut -c4- | grep -Fxv "$CATALOGO" || true)"
+          if [ -n "$altri" ]; then
+            echo "::error::File cambiati oltre al catalogo:"
+            echo "$altri"
+            exit 1
+          fi
+
+      - name: Test di catalogo, hardware, instradamento e anti-leak
+        id: test
+        if: steps.genera.outputs.cambiato == 'true' && env.DRY_RUN != 'true'
+        continue-on-error: true      # rossi: la PR si apre lo stesso, ma per la revisione manuale
+        run: |
+          python -m pytest -q tests/test_genera_catalogo.py tests/test_verice_catalogo.py \
+            tests/test_verice_hardware.py tests/test_verice_scarica.py tests/test_verice_routing_schede.py \
+            tests/test_verice_routing_futuro.py tests/test_verice_memoria_routing.py tests/test_verice_anti_leak.py
+
+      - name: Apri o aggiorna la PR
+        if: steps.genera.outputs.cambiato == 'true' && env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SICURO: ${{ steps.genera.outputs.auto_merge_sicuro }}
+          TEST: ${{ steps.test.outcome }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git switch -C "$RAMO"
+          git add -- "$CATALOGO"
+          git commit -m "chore: aggiorna il catalogo dei modelli dai benchmark pubblici"
+          git push --force origin "HEAD:refs/heads/$RAMO"
+
+          { cat /tmp/report_catalogo.md; echo; echo "Test: $TEST"; } > /tmp/corpo_pr.md
+          titolo="Catalogo modelli: aggiornamento settimanale"
+          numero="$(gh pr list --head "$RAMO" --base main --state open --json number --jq '.[0].number // empty')"
+          if [ -z "$numero" ]; then
+            gh pr create --head "$RAMO" --base main --title "$titolo" --body-file /tmp/corpo_pr.md
+            numero="$(gh pr list --head "$RAMO" --base main --state open --json number --jq '.[0].number')"
+          else
+            gh pr edit "$numero" --title "$titolo" --body-file /tmp/corpo_pr.md
+          fi
+
+          if [ "$SICURO" = "true" ] && [ "$TEST" = "success" ]; then
+            gh pr edit "$numero" --remove-label revisione-manuale || true
+            gh pr merge "$numero" --auto --squash \
+              || echo "::warning::Auto-merge non disponibile (impostazioni del repo): la PR resta aperta."
+          else
+            # Una PR della settimana prima può avere l'auto-merge già acceso: si spegne per primo.
+            gh pr merge "$numero" --disable-auto || true
+            gh label create revisione-manuale --color D93F0B --description "Serve uno sguardo umano" || true
+            gh pr edit "$numero" --add-label revisione-manuale
+          fi

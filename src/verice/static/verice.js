@@ -182,6 +182,7 @@ async function caricaStato() {
   stato.avvio = s.avvio || null;
   disegnaAvvio(); aggiornaNotaModello();
   aggiornaInvia();
+  riagganciaDownload();
 }
 
 // «Automatico (per compito)»: accanto al nome, il modello che Verice userà per il vestito attivo.
@@ -2079,9 +2080,26 @@ function pannelloDownload(sugg, etichetta) {
   } else {
     if (d && d.errore) box.appendChild(nodo("div", "errore", d.errore));
     if (d && d.annullato) box.appendChild(nodo("div", "testo", "Download annullato. Puoi riprovare quando vuoi."));
-    azioni.appendChild(bottone(d && (d.errore || d.annullato) ? "Riprova il download" : etichetta, () => scaricaModello(sugg.modello)));
+    // «Riprova» ripete quello che non è riuscito, che può essere un'alternativa e non la proposta.
+    const ripeti = d && (d.errore || d.annullato);
+    azioni.appendChild(bottone(ripeti ? "Riprova il download" : etichetta, () => scaricaModello(ripeti ? d.modello : sugg.modello)));
   }
   box.appendChild(azioni);
+  return box;
+}
+
+// Le altre opzioni di primo avvio (al più due): parole semplici, nessun punteggio.
+function alternativeAvvio(s) {
+  const altre = (s.consigliati || []).filter((x) => !x.consigliato);
+  if (!altre.length || (stato.download && stato.download.corre)) return null;
+  const box = nodo("div", "alternative");
+  box.appendChild(nodo("div", "piccolo", "Oppure scegli tu:"));
+  for (const x of altre) {
+    const riga = nodo("div", "alternativa"), testo = nodo("div", "alternativa-testo");
+    testo.append(nodo("b", "", x.etichetta), nodo("span", "", `${x.nome}, circa ${gb(x.byte)}`));
+    riga.append(testo, bottone("Scarica", () => scaricaModello(x.modello), true));
+    box.appendChild(riga);
+  }
   return box;
 }
 
@@ -2109,8 +2127,11 @@ function schedaAvvio() {
   c.appendChild(nodo("p", "", `Ollama è acceso, ma non ha ancora un modello. Per questo computer ti consigliamo ${s.nome}: circa ${gb(s.byte)}.`));
   c.appendChild(nodo("p", "piccolo", s.motivo));
   c.appendChild(nodo("p", "piccolo", "Ollama lo scarica da internet una sola volta. Dopo, Verice funziona anche senza connessione e le tue conversazioni non lasciano mai il computer."));
+  if (s.avviso) c.appendChild(nodo("div", "avviso", s.avviso));
   if (a.spazio_sufficiente === false) c.appendChild(nodo("div", "avviso", `Sul disco sembra non esserci abbastanza spazio libero: servono circa ${gb(s.byte)}.`));
   c.appendChild(pannelloDownload(s, "Scarica il modello consigliato"));
+  const altre = alternativeAvvio(s);
+  if (altre) c.appendChild(altre);
   return c;
 }
 
@@ -2118,13 +2139,17 @@ function schedaAvvio() {
 function disegnaAvvisoModello() {
   const el = $("#avviso-modello"); el.innerHTML = "";
   const a = stato.avvio;
+  // «Non ora» vale anche se la proposta cambia con la RAM libera: basta che il modello rifiutato sia
+  // ancora fra le opzioni, altrimenti l'avviso tornerebbe a ogni oscillazione.
+  const proposti = a && a.suggerito ? [a.suggerito.modello, ...(a.suggerito.consigliati || []).map((x) => x.modello)] : [];
   const vedi = a && a.caso === "nessun_consigliato" && a.scaricabile &&
-    (localStorage.getItem("verice.nascondi_modello") !== a.suggerito.modello || (stato.download && stato.download.modello === a.suggerito.modello));
+    (!proposti.includes(localStorage.getItem("verice.nascondi_modello")) || (stato.download && stato.download.modello === a.suggerito.modello));
   el.style.display = vedi ? "block" : "none";
   if (!vedi) return;
   const s = a.suggerito, box = nodo("div", "avviso-modello");
   box.appendChild(nodo("div", "", `Per questo computer c'è un modello più adatto di quelli che hai: ${s.nome} (circa ${gb(s.byte)}). Puoi continuare a usare i tuoi intanto.`));
   box.appendChild(nodo("div", "piccolo", s.motivo + " Ollama lo scarica da internet una sola volta."));
+  if (s.avviso) box.appendChild(nodo("div", "piccolo", s.avviso));
   const pd = pannelloDownload(s, "Scaricalo");
   if (!(stato.download && stato.download.corre)) {
     pd.querySelector(".azioni").appendChild(bottone("Non ora", () => { localStorage.setItem("verice.nascondi_modello", s.modello); disegnaAvvisoModello(); }, true));
@@ -2139,15 +2164,34 @@ function disegnaAvvio() {
   if ((!stato.conv || !stato.conv.messaggi.length) && !stato.lavoro) mostra();
 }
 
-async function scaricaModello(modello) {
+// Un download già partito (la pagina è stata ricaricata, o l'ha avviato un'altra finestra): la barra
+// riprende da dove è arrivato. Il server continua a scaricare per qualche secondo senza pagine.
+const MASSIMO_RIAGGANCI = 5;      // di fila senza un avanzamento: poi si mostra «C'è già un download in corso»
+function riagganciaDownload() {
+  const a = stato.avvio;
+  if (!a || !a.download_in_corso || !a.download_modello || (stato.download && stato.download.corre)) return;
+  if ((stato.riagganci || 0) >= MASSIMO_RIAGGANCI) return;
+  stato.riagganci = (stato.riagganci || 0) + 1;
+  const s = a.download_stato || {};
+  scaricaModello(a.download_modello, { testo: s.fase, scaricati: s.scaricati, totale: s.totale, percentuale: s.percentuale });
+}
+
+// `ripresa`: l'avanzamento da cui ripartire se il download è già in corso (si segue, non si avvia).
+async function scaricaModello(modello, ripresa = null) {
   if (stato.download && stato.download.corre) return;
   const controller = new AbortController();
-  stato.download = { modello, corre: true, controller, testo: "Avvio il download…" };
+  stato.download = { modello, corre: true, controller, testo: "Avvio il download…", ...(ripresa || {}) };
   disegnaAvvio();
   let esito = null;
   try {
-    const r = await fetch("/api/modelli/scarica", { method: "POST", signal: controller.signal,
-      headers: { "Content-Type": "application/json", "X-Verice": "1" }, body: JSON.stringify({ modello }) });
+    const r = ripresa ? await fetch("/api/modelli/scarica/segui", { signal: controller.signal, headers: { "X-Verice": "1" } })
+      : await fetch("/api/modelli/scarica", { method: "POST", signal: controller.signal,
+        headers: { "Content-Type": "application/json", "X-Verice": "1" }, body: JSON.stringify({ modello }) });
+    if (ripresa && r.status === 409) {           // finito proprio adesso: lo dice /api/stato
+      stato.download = null;
+      await caricaStato().catch(() => {});
+      return;
+    }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
     const lettore = r.body.getReader(), dec = new TextDecoder();
     let buffer = "";
@@ -2162,6 +2206,7 @@ async function scaricaModello(modello) {
         if (ev.tipo === "progresso") {
           Object.assign(stato.download, { testo: ev.stato, scaricati: ev.scaricati, totale: ev.totale,
             percentuale: ev.percentuale ?? stato.download.percentuale });
+          stato.riagganci = 0;
           programmaAvanzamento();                // sul posto, al più ogni 100 ms
         } else if (["fine", "errore", "annullato"].includes(ev.tipo)) esito = ev;
       }
@@ -2557,7 +2602,10 @@ const STATI = { pronto: "pronto", limitato: "⚠ limitato", sotto_fascia: "sotto
 function gib(x) { return x == null ? "?" : x.toFixed(1) + " GiB"; }
 async function caricaComputer() {
   const el = $("#computer");
-  el.textContent = "Rilevo i componenti…";
+  // Già disegnato (catalogo aggiornato, download finito): resta com'è finché arrivano i dati nuovi, e
+  // dopo si torna allo stesso punto. Svuotarlo riportava in cima chi stava leggendo l'elenco.
+  const scorrimento = $("#catalogo-online") ? el.scrollTop : null;
+  if (scorrimento === null) el.textContent = "Rilevo i componenti…";
   let d;
   try { d = await api("/api/hardware"); } catch (e) { el.textContent = "Rilevamento non riuscito: " + e.message; return; }
   const hw = d.hardware, gpu = (hw.gpu || []).filter((g) => g.vram_gib || g.fonte === "sysctl");
@@ -2568,6 +2616,11 @@ async function caricaComputer() {
     ${gpu.length ? gpu.map((g) => `${t(g.nome)} ${g.vram_gib ? gib(g.vram_gib) : ""}`).join(", ") : "nessuna GPU rilevata"} · disco libero ${gib(hw.disco_libero_gib)}</div>
     <div class="nota-pc">Cache KV di Ollama: <b>${t(d.kv.tipo)}</b> (${t(d.kv.spiegazione)}; letta da: ${t(d.kv.fonte || "variabili d'ambiente")})</div>
     ${hw.memoria_unificata && hw.memoria_gpu_gib ? `<div class="nota-pc">Memoria concessa alla GPU (Metal): ${gib(hw.memoria_gpu_gib)} — ${t(hw.memoria_gpu_fonte)}</div>` : ""}`;
+  stato.computer = d;
+  // Su un computer senza modelli la prima cosa da vedere è che cosa si può scaricare.
+  const catalogo = `<h3>Catalogo dei modelli</h3><div id="catalogo-online"></div>`;
+  el.classList.toggle("senza-modelli", !d.modelli.length);
+  if (!d.modelli.length) h += catalogo;
   h += `<h3>Memoria dei modelli</h3><div id="memoria-pc"></div>`;
   h += `<h3>Calibrazione locale dei modelli</h3><div id="calibrazione-pc"></div>`;
   const s = d.suggerimento_kv;
@@ -2586,17 +2639,7 @@ async function caricaComputer() {
       <td>${prove || "<i>non misurato</i>"}${c.spiegazione ? `<div class="spiegazione-pc">${codiceInline(c.spiegazione)}</div>` : ""}<div class="nota-pc">${t(c.nota)}</div></td></tr>`;
   }
   h += "</table>";
-  if ((d.catalogo || []).length) {
-    h += `<h3>Altri modelli dal catalogo compatibili con questo PC</h3><table><tr><th>Modello</th><th>Da scaricare</th><th>Dove gira (8k)</th><th></th></tr>`;
-    for (const m of d.catalogo) {
-      h += `<tr title="${t(m.memoria_gib + " GiB, " + m.memoria_provenienza)}"><td>${t(m.nome)} <span class="nota-pc">(${t(m.tag)}, ${t(m.famiglia)})</span>
-        <div class="nota-pc">${t(m.descrizione)}</div></td><td>${t(gb(m.byte))}</td><td class="dove">${t(DOVE[m.dove] || m.dove)}</td>
-        <td class="dl-catalogo" data-tag="${t(m.tag)}" data-scaricabile="${d.catalogo_scaricabile ? 1 : 0}"></td></tr>`;
-    }
-    h += `</table><div class="nota-pc">Modelli non installati che su questo computer girano almeno sul processore, con 8k token di contesto.
-      Le descrizioni sono un giudizio: «non misurato» vuol dire che Verice non li ha ancora provati. Si scaricano con Ollama, solo quando premi «Scarica».</div>`;
-  }
-  h += `<h3>Catalogo dei modelli</h3><div id="catalogo-online"></div>`;
+  if (d.modelli.length) h += catalogo;
   // Una sola serie (memoria richiesta a 32k token di contesto) contro due soglie: VRAM e RAM utili.
   // Le soglie le calcola il server (hardware.soglie_memoria: integrate escluse, RAM mai negativa);
   // su un Mac a memoria unificata la soglia «GPU» è la memoria che macOS concede a Metal.
@@ -2633,6 +2676,7 @@ async function caricaComputer() {
   disegnaCatalogoOnline(d.catalogo_stato, d.catalogo_scaricabile);
   disegnaDownloadCatalogo();
   disegnaMemoria();
+  if (scorrimento !== null) el.scrollTop = scorrimento;
   await aggiornaCalibrazione();
 }
 
@@ -2778,6 +2822,80 @@ function dataBreve(iso) {
   const d = iso ? new Date(iso) : null;
   return !d || isNaN(d) ? (iso || "mai") : d.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
 }
+function dataGiorno(iso) {                // «2026-12-15» è un giorno, non un istante: niente fuso orario
+  const d = iso ? new Date(String(iso).slice(0, 10) + "T00:00:00Z") : null;
+  return !d || isNaN(d) ? "" : d.toLocaleDateString("it-IT", { timeZone: "UTC" });
+}
+const adatti = (n) => n === 1 ? "1 modello adatto a questo PC" : `${n} modelli adatti a questo PC`;
+
+// ── Vetrina: i modelli scaricabili, con i filtri. La lista arriva già ordinata dal server ──
+const COMPATIBILITA = { gpu: "GPU", mista: "GPU + CPU", cpu_veloce: "CPU veloce", cpu: "CPU", poca_ram: "Poca RAM libera",
+  non_entra: "Non entra" };
+const COMPATIBILITA_SPIEGATA = { gpu: "Lavora tutto sulla scheda video", mista: "In parte sulla scheda video, in parte sul processore: più lento",
+  cpu_veloce: "Lavora sul processore, con risposte scorrevoli", cpu: "Lavora sul processore: funziona, ma è più lento",
+  poca_ram: "Entra nella RAM di questo PC, ma non in quella libera adesso: chiudi qualche applicazione prima di usarlo",
+  non_entra: "Serve più memoria di quella di questo PC" };
+const COMPITI_VETRINA = { chat: "Chat", codice: "Codice", sicurezza: "Sicurezza", documenti: "Documenti" };
+const FILTRI_VETRINA = [["pc", "Per questo PC"], ["tutti", "Tutti"], ["codice", "Codice"], ["chat", "Chat"], ["sicurezza", "Sicurezza"]];
+const passaFiltro = (m, f) => f === "tutti" || (f === "pc" ? m.per_questo_pc || !!m.installato : m.compiti.includes(f));
+
+function fontiBenchmark(b) {
+  const misure = Object.entries((b || {}).misure || {});
+  if (!misure.length) return "";
+  const t = (x) => esc(String(x ?? "")), fonti = [...new Set(misure.map(([, v]) => v.fonte))];
+  return `<div class="vetrina-fonti" title="${t(misure.map(([k, v]) => `${k}: ${v.valore} (${v.fonte})`).join("\n"))}">Prove pubbliche: ${t(fonti.join(", "))}</div>`;
+}
+
+function htmlVetrina() {
+  const voci = (stato.computer || {}).vetrina || [], t = (x) => esc(String(x ?? "")), filtro = stato.filtroVetrina || "pc";
+  let h = `<div class="vetrina-filtri" role="group" aria-label="Filtra i modelli">` + FILTRI_VETRINA.map(([k, nome]) =>
+    `<button type="button" class="filtro" data-filtro="${k}" aria-pressed="${k === filtro}">${nome}</button>`).join("") + `</div>
+    <div id="vetrina-download"></div><div id="vetrina">`;
+  for (const m of voci) {
+    h += `<div class="vetrina-voce" data-tag="${t(m.tag)}"><div class="vetrina-testo">
+      <div class="vetrina-titolo"><b>${t(m.nome)}</b>${m.consigliato ? `<span class="vetrina-badge">Consigliato</span>` : ""}
+        ${m.compiti.map((c) => `<span class="vetrina-compito">${t(COMPITI_VETRINA[c] || c)}</span>`).join("")}</div>
+      <div class="vetrina-desc">${t(m.descrizione)}</div>
+      <div class="vetrina-dati"><span>${t(gb(m.byte))} su disco</span>
+        <span title="${t(m.memoria_provenienza)}, con una conversazione di lunghezza normale">~${t(gib(m.memoria_gib))} in memoria</span>
+        <span class="vetrina-compat ${t(m.compatibilita)}" title="${t(COMPATIBILITA_SPIEGATA[m.compatibilita])}">${t(COMPATIBILITA[m.compatibilita] || m.compatibilita)}</span></div>
+      ${fontiBenchmark(m.benchmark)}</div>
+      <div class="dl-catalogo" data-tag="${t(m.tag)}" data-installato="${m.installato ? 1 : 0}" data-scaricabile="${stato.catalogoScaricabile ? 1 : 0}"></div></div>`;
+  }
+  return h + `<div class="nota-pc" id="vetrina-vuota" hidden>Nessun modello con questo filtro.</div></div>
+    <div class="nota-pc">Le descrizioni sono un giudizio: «non misurato» vuol dire che Verice non ha ancora provato quel modello. Si scaricano con Ollama, solo quando premi «Scarica».</div>`;
+}
+// Il filtro nasconde le righe, non le ridisegna: un download in corso non perde la sua barra.
+function filtraVetrina() {
+  const voci = new Map(((stato.computer || {}).vetrina || []).map((m) => [m.tag, m])), filtro = stato.filtroVetrina || "pc";
+  let viste = 0;
+  for (const r of document.querySelectorAll("#vetrina .vetrina-voce")) {
+    r.hidden = !passaFiltro(voci.get(r.dataset.tag), filtro);
+    if (!r.hidden) viste++;
+  }
+  const vuota = $("#vetrina-vuota"); if (vuota) vuota.hidden = viste > 0;
+  for (const b of document.querySelectorAll(".vetrina-filtri .filtro")) b.setAttribute("aria-pressed", String(b.dataset.filtro === filtro));
+}
+
+// ── Esito di «Controlla aggiornamenti catalogo»: sempre un testo, uno per caso ──
+function esitoCatalogo(r) {
+  const data = dataGiorno(r.catalogo_del), del = data ? ` del ${data}` : "";
+  const nuovi = (r.nuovi || []).length ? ` Nuovi: ${r.nuovi.slice(0, 4).join(", ")}${r.nuovi.length > 4 ? ` e altri ${r.nuovi.length - 4}` : ""}.` : "";
+  const cosa = r.novita ? `Catalogo aggiornato alla versione${del || " più recente"}: ${adatti(r.adatti)}.${nuovi}`
+    : `Nessuna novità: hai già la versione corrente del catalogo${data ? ` (${data})` : ""}, ${adatti(r.adatti)}.`;
+  if (!r.ollama_attivo) return { caso: "ollama", testo: `${cosa} Ollama però non è attivo: aprilo per scaricare un modello.` };
+  return { caso: r.novita ? "novita" : "allineato", testo: cosa };
+}
+function esitoIniziale(s, n) {
+  const data = dataGiorno(s.catalogo_del), base = `Catalogo in uso${data ? ` del ${data}` : ""}: ${adatti(n)}.`;
+  return stato.catalogoScaricabile ? { caso: "fermo", testo: base }
+    : { caso: "ollama", testo: `${base} Ollama non è attivo: aprilo per scaricare un modello.` };
+}
+function mostraEsitoCatalogo(e) {
+  const el = $("#catalogo-esito");
+  if (el) { el.textContent = e.testo; el.dataset.caso = e.caso; }
+}
+
 function disegnaCatalogoOnline(s, scaricabile) {
   const el = $("#catalogo-online");
   if (!el || !s) return;
@@ -2791,21 +2909,32 @@ function disegnaCatalogoOnline(s, scaricabile) {
   h += `<label class="interruttore"><input type="checkbox" id="consenso-online"${s.online_attivo ? " checked" : ""}>
     Consenti controllo elenco modelli online (opt-in)</label>
     <div class="nota-pc">Scarica solo elenchi pubblici di modelli. Nessun dato del PC, delle chat o dei file viene mai inviato.</div>`;
+  const quanti = ((stato.computer || {}).vetrina || []).filter((m) => m.per_questo_pc).length;
   if (s.online_attivo) {
     h += `<div class="catalogo-azioni"><button class="scarica" id="catalogo-aggiorna">Controlla aggiornamenti catalogo</button>
       <span class="nota-pc">Ultimo aggiornamento: ${t(aggiornato ? dataBreve(s.aggiornato_il) : "mai (in uso il catalogo incluso)")}</span></div>
-      <div id="catalogo-esito" class="nota-pc">${t(stato.catalogoEsito || "")}</div>
-      <form id="cerca-hf" class="catalogo-azioni"><input id="cerca-hf-q" maxlength="80" autocomplete="off"
+      <div id="catalogo-esito" class="nota-pc" role="status"></div>`;
+  }
+  h += htmlVetrina();
+  if (s.online_attivo) {
+    h += `<form id="cerca-hf" class="catalogo-azioni"><input id="cerca-hf-q" maxlength="80" autocomplete="off"
         placeholder="Cerca nuovi modelli (Hugging Face GGUF)" aria-label="Cerca nuovi modelli (Hugging Face GGUF)">
         <button class="scarica" type="submit">Cerca</button></form>
+      <div id="ricerche-rapide" class="catalogo-azioni"><span class="nota-pc">Prova con:</span>
+        ${((stato.computer || {}).ricerche_rapide || []).map((q) => `<button type="button" class="filtro" data-q="${t(q)}">${t(q)}</button>`).join("")}</div>
       <div id="cerca-hf-risultati"></div>`;
   }
   el.innerHTML = h;
+  document.querySelectorAll(".vetrina-filtri .filtro").forEach((b) => {
+    b.onclick = () => { stato.filtroVetrina = b.dataset.filtro; filtraVetrina(); disegnaDownloadCatalogo(); };
+  });
+  filtraVetrina(); disegnaDownloadCatalogo();
+  mostraEsitoCatalogo(stato.catalogoEsito || esitoIniziale(s, quanti));
   $("#consenso-online").onchange = async (e) => {
     const box = e.target; box.disabled = true;
     try {
       await api("/api/impostazioni", { method: "PATCH", body: JSON.stringify({ aggiornamenti_catalogo_attivi: box.checked }) });
-      if (!box.checked) { stato.ricercaHF = null; stato.catalogoEsito = ""; }
+      if (!box.checked) { stato.ricercaHF = null; stato.catalogoEsito = null; }
       disegnaCatalogoOnline(await api("/api/catalogo/stato"), stato.catalogoScaricabile);
     } catch (err) {
       box.checked = !box.checked; box.disabled = false;
@@ -2814,25 +2943,34 @@ function disegnaCatalogoOnline(s, scaricabile) {
   };
   if (!s.online_attivo) return;
   $("#catalogo-aggiorna").onclick = async (e) => {
-    const b = e.target; b.disabled = true; $("#catalogo-esito").textContent = "Controllo l'elenco pubblico…";
+    const b = e.target; b.disabled = true; mostraEsitoCatalogo({ caso: "attesa", testo: "Controllo l'elenco pubblico…" });
     try {
-      const r = await api("/api/catalogo/aggiorna", { method: "POST" });
-      stato.catalogoEsito = `Catalogo aggiornato: ${r.modelli} modelli.`;
-      caricaComputer();                    // consigli e «Altri modelli» col catalogo nuovo
+      stato.catalogoEsito = esitoCatalogo(await api("/api/catalogo/aggiorna", { method: "POST" }));
+      mostraEsitoCatalogo(stato.catalogoEsito);
+      await caricaComputer();              // consigli e vetrina col catalogo nuovo
     } catch (err) {
-      stato.catalogoEsito = err.message; $("#catalogo-esito").textContent = err.message; b.disabled = false;
+      const data = dataGiorno(s.catalogo_del);
+      stato.catalogoEsito = { caso: "errore", testo: `Elenco pubblico non raggiunto: controlla la connessione o il proxy. ` +
+        `Continuo con il catalogo locale${data ? ` del ${data}` : ""}: ${adatti(quanti)}. Dettaglio: ${err.message}` };
+      mostraEsitoCatalogo(stato.catalogoEsito);
     }
+    b.disabled = false;
   };
+  const chip = $("#ricerche-rapide"), campo = $("#cerca-hf-q");
+  const mostraChip = () => { chip.hidden = !!campo.value.trim(); };
+  campo.oninput = mostraChip;
+  chip.querySelectorAll("button").forEach((b) => { b.onclick = () => { campo.value = b.dataset.q; $("#cerca-hf").requestSubmit(); }; });
   $("#cerca-hf").onsubmit = async (e) => {
     e.preventDefault();
-    const q = $("#cerca-hf-q").value.trim();
+    const q = campo.value.trim();
+    mostraChip();
     if (!q) return;
     const out = $("#cerca-hf-risultati"); out.textContent = "Cerco su Hugging Face…";
     try { stato.ricercaHF = await api("/api/catalogo/cerca?q=" + encodeURIComponent(q)); }
     catch (err) { stato.ricercaHF = null; out.textContent = err.message; return; }
     disegnaRicercaHF();
   };
-  if (stato.ricercaHF) { $("#cerca-hf-q").value = stato.ricercaHF.q; disegnaRicercaHF(); }
+  if (stato.ricercaHF) { campo.value = stato.ricercaHF.q; mostraChip(); disegnaRicercaHF(); }
 }
 function disegnaRicercaHF() {
   const out = $("#cerca-hf-risultati"), r = stato.ricercaHF;
@@ -2860,19 +2998,33 @@ function disegnaRicercaHF() {
   disegnaDownloadCatalogo();
 }
 
-// Ultima colonna dei risultati Hugging Face: download in corso (barra aggiornata sul posto),
+// Ultima colonna della vetrina e dei risultati Hugging Face: download in corso (barra aggiornata sul posto),
 // «Installato» se Ollama ha già quel modello (confronto senza maiuscole), altrimenti «Scarica».
+function rigaDownload(d) {
+  const riga = nodo("div", "dl-riga"); riga.dataset.download = d.modello;
+  const numeri = nodo("div", "dl-numeri");
+  numeri.append(nodo("span", "dl-perc", testoPercentuale(d)), bottone("Annulla", annullaDownload, true));
+  riga.append(barraDownload(d), statoDownload(d), numeri);
+  return riga;
+}
 function disegnaDownloadCatalogo() {
-  for (const td of document.querySelectorAll("td.dl-catalogo")) {
+  // Un download senza una riga visibile (ripreso dopo un reload da una ricerca, o nascosto dal filtro)
+  // compare sopra la vetrina: altrimenti i pulsanti sarebbero spenti senza dire perché.
+  const altrove = $("#vetrina-download"), in_corso = stato.download && stato.download.corre ? stato.download : null;
+  if (altrove) {
+    altrove.innerHTML = "";
+    const visibile = in_corso && [...document.querySelectorAll(".dl-catalogo")].some((x) => x.dataset.tag === in_corso.modello
+      && !(x.closest(".vetrina-voce") || {}).hidden);
+    if (in_corso && !visibile) {
+      altrove.append(nodo("div", "nota-pc", `Sto scaricando ${etichettaModello(in_corso.modello, modelliInstallati())}`), rigaDownload(in_corso));
+    }
+  }
+  for (const td of document.querySelectorAll(".dl-catalogo")) {
     td.innerHTML = "";
     const tag = td.dataset.tag, d = stato.download;
     if (d && d.modello === tag && d.corre) {
-      const riga = nodo("div", "dl-riga"); riga.dataset.download = tag;
-      const numeri = nodo("div", "dl-numeri");
-      numeri.append(nodo("span", "dl-perc", testoPercentuale(d)), bottone("Annulla", annullaDownload, true));
-      riga.append(barraDownload(d), statoDownload(d), numeri);
-      td.appendChild(riga);
-    } else if (eInstallato(tag)) {
+      td.appendChild(rigaDownload(d));
+    } else if (eInstallato(tag) || td.dataset.installato === "1") {
       const b = nodo("span", "installato", "Installato");
       b.title = "Già scaricato: lo trovi fra i modelli di Ollama";
       td.appendChild(b);

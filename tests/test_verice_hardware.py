@@ -1,4 +1,5 @@
 """Rilevamento del computer, fascia e consiglio dei modelli (src/verice/hardware.py)."""
+import pytest
 from fastapi.testclient import TestClient
 
 from verice import hardware
@@ -145,3 +146,153 @@ def test_endpoint_hardware(tmp_path):
     # 7,6 GiB misurati contro ~7,2 utili su 8 GiB: su T2 il 12b a 32k non entra tutto nella VRAM.
     assert d["fascia"]["codice"] == "T2" and d["modelli"][0]["dove"] == "mista"
     assert chiamate == {"rileva": 1, "info": 1}                # entrambi in cache
+
+
+# ── invariante fisico della stima di memoria (15/12) ──────────────────────────
+
+def _catalogo_info(tag):
+    v = hardware.CATALOGO_DOWNLOAD[tag]
+    return v["byte"], v["info"]
+
+
+@pytest.mark.parametrize("finestra", [2048, 8192, 16384, 32768])
+@pytest.mark.parametrize("kv_type", ["f16", "q8_0", "q4_0"])
+@pytest.mark.parametrize("con_metadati", [True, False])
+def test_la_stima_non_scende_mai_sotto_il_peso_del_file(finestra, kv_type, con_metadati):
+    for tag in hardware.CATALOGO_DOWNLOAD:
+        byte, info = _catalogo_info(tag)
+        info = info if con_metadati else {}
+        mem, _ = hardware.memoria_modello(tag, byte, info, finestra, kv_type)
+        kv_min = hardware.kv_gib(info, finestra, kv_type) or 0.0
+        assert mem >= byte / GIB + kv_min + 0.30 - 1e-9, (tag, finestra, kv_type)
+
+
+@pytest.mark.parametrize("finestra", [8192, 16384, 32768])
+@pytest.mark.parametrize("kv_type", ["f16", "q8_0"])
+@pytest.mark.parametrize("con_metadati", [True, False])
+def test_il_12b_occupa_sempre_piu_dell_e4b(finestra, kv_type, con_metadati):
+    """Il caso segnalato: gemma4:12b (8,02 GB su disco) risultava stimato meno di gemma4:e4b (6,58 GB)
+    perché la misura storica (7,6 GiB) è più bassa del peso attuale del file."""
+    stime = {}
+    for tag in ("gemma4:e4b", "gemma4:12b"):
+        byte, info = _catalogo_info(tag)
+        stime[tag] = hardware.memoria_modello(tag, byte, info if con_metadati else {}, finestra, kv_type)[0]
+    assert stime["gemma4:12b"] > stime["gemma4:e4b"]
+    assert stime["gemma4:12b"] >= 8.02e9 / GIB
+
+
+def test_se_vince_il_pavimento_la_provenienza_non_dice_misurata():
+    byte, info = _catalogo_info("gemma4:12b")
+    assert hardware.memoria_modello("gemma4:12b", byte, info)[1] == "stimata dal peso del file"
+    assert hardware.memoria_modello("gemma4:12b", byte, info, 8192, "q8_0")[1] == "stimata dal peso del file (KV q8_0)"
+    # Dove la misura sta sopra il peso del file resta una misura.
+    byte, info = _catalogo_info("gemma4:e4b")
+    assert hardware.memoria_modello("gemma4:e4b", byte, info) == (8.5, "misurata")
+
+
+# ── primo avvio: si guarda la RAM libera adesso, non solo quella montata (15/12) ─
+
+# Il PC Windows della segnalazione: 16 GB montati, 6,32 GiB liberi con le solite applicazioni aperte.
+OPTIPLEX = {"sistema": "Windows", "cpu": "Intel Core i5", "thread": 12, "ram_gib": 15.69, "ram_libera_gib": 6.32,
+            "gpu": [], "memoria_unificata": False, "disco_libero_gib": 200.0}
+PICCOLI = {"qwen3.5:4b", "qwen3.5:2b", "granite4.2:3b", "lfm3:1.7b"}
+
+
+def test_optiplex_non_propone_un_modello_che_non_sta_nella_ram_libera():
+    d = hardware.suggerisci_primo_modello(OPTIPLEX, [])
+    assert d["fascia"] == "T1" and d["da_scaricare"] is True
+    assert d["modello"] in PICCOLI and d["modello"] != "gemma4:e4b"
+    assert d["memoria_gib"] <= 6.32 * 0.90 and d["avviso"] == ""
+    # È il primo di preferenze_cpu che entra, non uno a caso.
+    cpu = hardware.PREFERENZE_CPU["chat"]
+    prima = cpu[:next(i for i, p in enumerate(cpu) if d["modello"].startswith(p))]
+    for tag, v in hardware.CATALOGO_DOWNLOAD.items():
+        if any(tag.startswith(p) for p in prima):
+            assert hardware.memoria_modello(tag, v["byte"], v["info"], 8192)[0] > 6.32 * 0.90
+
+
+def test_consigliati_al_massimo_tre_ordinati_e_tutti_dentro_la_ram_libera():
+    d = hardware.suggerisci_primo_modello(OPTIPLEX, [])
+    voci = d["consigliati"]
+    assert 2 <= len(voci) <= 3
+    assert voci[0]["modello"] == d["modello"] and [v["consigliato"] for v in voci] == [True] + [False] * (len(voci) - 1)
+    assert voci[0]["etichetta"].startswith("Consigliato")
+    assert len({v["modello"] for v in voci}) == len(voci) == len({v["etichetta"] for v in voci})
+    for v in voci:
+        assert set(v) == {"modello", "nome", "etichetta", "byte", "memoria_gib", "consigliato"}
+        assert v["memoria_gib"] <= 6.32 * 0.90 + 0.05 and v["byte"] > 0
+    for gergo in ("T0", "T1", "Q4", "KV", "tok/s", "BFCL", "IFEval"):
+        assert gergo not in d["motivo"] + "".join(v["etichetta"] + v["nome"] for v in voci)
+
+
+def test_con_ram_libera_abbondante_resta_il_modello_della_fascia():
+    d = hardware.suggerisci_primo_modello({**OPTIPLEX, "ram_libera_gib": 12.5}, [])
+    assert d["modello"] == "gemma4:e4b" and d["avviso"] == ""
+    assert hardware.suggerisci_primo_modello({**OPTIPLEX, "ram_libera_gib": None}, [])["modello"] == "gemma4:e4b"
+
+
+def test_se_non_entra_niente_propone_il_piu_leggero_e_chiede_di_chiudere_qualcosa():
+    d = hardware.suggerisci_primo_modello({**OPTIPLEX, "ram_libera_gib": 0.9}, [])
+    stime = {t: hardware.memoria_modello(t, v["byte"], v["info"], 8192)[0] for t, v in hardware.CATALOGO_DOWNLOAD.items()}
+    assert d["modello"] == min(stime, key=stime.get)
+    assert d["avviso"] == "Chiudi qualche applicazione per liberare RAM prima di avviarlo."
+    assert [v["modello"] for v in d["consigliati"]] == [d["modello"]]
+
+
+def test_con_la_gpu_o_la_memoria_unificata_la_ram_libera_non_cambia_la_proposta():
+    for hw in (_hw(64, _nvidia(16)), _hw(16, _nvidia(8)), _hw(24, unificata=True)):
+        prima = hardware.modello_da_scaricare(hw, [])
+        dopo = hardware.suggerisci_primo_modello({**hw, "ram_libera_gib": 1.0}, [])
+        assert dopo["modello"] == prima["modello"] and dopo["avviso"] == ""
+        assert 1 <= len(dopo["consigliati"]) <= 3 and dopo["consigliati"][0]["modello"] == prima["modello"]
+
+
+def test_un_modello_piccolo_gia_installato_basta_anche_se_la_ram_libera_cambia():
+    for libera in (6.32, 12.5, 0.9):
+        hw = {**OPTIPLEX, "ram_libera_gib": libera}
+        for installato in ("qwen3.5:2b", "lfm3:1.7b", "gemma4:e4b-t1"):
+            d = hardware.suggerisci_primo_modello(hw, [installato])
+            assert d["installato"] == installato and d["da_scaricare"] is False
+        assert hardware.suggerisci_primo_modello(hw, ["llama3:8b"])["da_scaricare"] is True
+
+
+# ── vetrina: i modelli del catalogo valutati per questo PC (15/12) ────────────
+
+def test_vetrina_stima_alla_finestra_interattiva_e_dice_come_gira():
+    voci = hardware.vetrina_catalogo(OPTIPLEX, ["lfm3:1.7b"])
+    per_tag = {v["tag"]: v for v in voci}
+    assert set(per_tag) == set(hardware.CATALOGO_DOWNLOAD)
+    for tag, v in per_tag.items():
+        byte, info = _catalogo_info(tag)
+        assert v["memoria_gib"] == round(hardware.memoria_modello(tag, byte, info, 8192)[0], 1)    # non 32768
+        assert v["memoria_gib"] >= round(byte / GIB, 1)
+    assert per_tag["gemma4:e4b"]["compatibilita"] == "poca_ram" and per_tag["gemma4:e4b"]["per_questo_pc"] is True
+    assert per_tag["qwen3.5:2b"]["compatibilita"] == "cpu_veloce"
+    assert per_tag["devstral-small-2:24b"]["compatibilita"] == "non_entra"
+    assert per_tag["devstral-small-2:24b"]["per_questo_pc"] is False
+    assert per_tag["lfm3:1.7b"]["installato"] == "lfm3:1.7b" and per_tag["qwen3.5:2b"]["installato"] is None
+    # Un solo consigliato, il primo della lista, lo stesso della scheda di primo avvio.
+    assert [v["tag"] for v in voci if v["consigliato"]] == [hardware.suggerisci_primo_modello(OPTIPLEX, [])["modello"]]
+    assert voci[0]["consigliato"]
+    # Prima quelli per questo PC, poi gli altri.
+    ordine = [v["per_questo_pc"] for v in voci]
+    assert ordine == sorted(ordine, reverse=True)
+
+
+def test_vetrina_su_gpu_e_compiti():
+    per_tag = {v["tag"]: v for v in hardware.vetrina_catalogo(_hw(64, _nvidia(16)), [])}
+    assert per_tag["gemma4:12b"]["compatibilita"] == "gpu"
+    assert per_tag["gemma4:26b-a4b-it-qat"]["compatibilita"] == "mista"
+    assert "codice" in per_tag["devstral-small-2:24b"]["compiti"]
+    assert {"chat", "documenti"} <= set(per_tag["gemma4:26b-a4b-it-qat"]["compiti"])
+    for v in per_tag.values():
+        assert v["compiti"] and set(v["compiti"]) <= {"chat", "codice", "sicurezza", "documenti"}
+
+
+def test_ram_libera_adesso_rilegge_solo_la_memoria(monkeypatch):
+    monkeypatch.setattr(hardware, "_ram_windows", lambda: (15.69, 6.32))
+    assert hardware.ram_libera("Windows") == 6.32
+    monkeypatch.setattr(hardware, "_leggi", lambda p: "MemTotal: 16777216 kB\nMemAvailable: 8388608 kB\n")
+    assert hardware.ram_libera("Linux") == 8.0
+    monkeypatch.setattr(hardware, "_esegui", lambda *a, **k: "")
+    assert hardware.ram_libera("Darwin") is None

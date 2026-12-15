@@ -16,11 +16,13 @@ lascia il campo vuoto invece di inventare.
 """
 import copy
 import json
+import math
 import os
 import platform
 import re
 import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 GIB = 2 ** 30
@@ -33,7 +35,9 @@ RISERVA_VRAM_GIB = 1.5
 VRAM_DEDICATA_MIN_GIB = 3.5  # sotto, la GPU non conta (integrate e schede vecchie)
 
 # Memoria occupata a num_ctx 32768, letta da `ollama ps` (misurata, Ollama 0.40.15, 5/12/2026).
-# Per i modelli assenti si stima dal file: 1,1 × dimensione + 0,5 GiB (stimato).
+# Per i modelli assenti si stima dal file. Il 12b misurato (7,6) sta sotto il peso attuale del suo
+# file più la cache: i tag della libreria cambiano, la misura no. Per questo memoria_modello non
+# scende mai sotto il pavimento fisico (_pavimento_memoria), nemmeno con una misura in tabella.
 MEMORIA_MISURATA_GIB = {
     "gemma4:e4b": 8.5,
     "gemma4:12b": 7.6,
@@ -178,11 +182,80 @@ CHIAVI_CATALOGO_UTENTE = ("versione", "commento", "modelli", "preferenze", "pref
 MASSIMO_MODELLI_CATALOGO = 100       # tetti per i cataloghi che non vengono dal repo (utente, rete)
 MASSIMO_PREFERENZE_COMPITO = 30
 MAX_STRATI_KV = 1024                 # tetto realistico ai block_count dei metadati KV
+MASSIMO_FONTI_BENCHMARK = 40
+
+
+def _numero(v, minimo: float, massimo: float) -> bool:
+    """Un numero vero e finito in [minimo, massimo]: json.loads accetta anche NaN e Infinity."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and minimo <= v <= massimo
+
+
+def _testo_breve(v, massimo: int) -> bool:
+    return isinstance(v, str) and bool(v.strip()) and len(v) <= massimo and not any(ord(c) < 32 or ord(c) == 127 for c in v)
+
+
+def _data_iso(v) -> bool:
+    if not _testo_breve(v, 40):
+        return False
+    try:
+        datetime.fromisoformat(v)
+        return True
+    except ValueError:
+        return False
+
+
+def _fonte_valida(f, chiave_nome: str = "nome") -> bool:
+    """{"nome"|"fonte": testo, "url"?: https, "letta_il"?: data}: testo mostrato, mai un link da aprire."""
+    return (isinstance(f, dict) and _testo_breve(f.get(chiave_nome), 160)
+            and ("url" not in f or (_testo_breve(f["url"], 300) and f["url"].startswith("https://")))
+            and ("letta_il" not in f or _data_iso(f["letta_il"])))
+
+
+def _valida_benchmark(b, dove: str) -> None:
+    """«benchmark» di un modello: punteggi 0-100 per compito, confidenza e misure con la loro fonte."""
+    guasto = lambda cosa: ErroreCatalogo(f"{dove}: «benchmark» non valido ({cosa})")
+    if not isinstance(b, dict):
+        raise guasto("dev'essere un oggetto")
+    punteggi = b.get("punteggi", {})
+    if not isinstance(punteggi, dict) or not set(punteggi) <= set(COMPITI_CATALOGO) \
+            or not all(_numero(v, 0, 100) for v in punteggi.values()):
+        raise guasto("punteggi: numeri fra 0 e 100 per i compiti del catalogo")
+    if "confidenza" in b and not _numero(b["confidenza"], 0, 1):
+        raise guasto("confidenza: numero fra 0 e 1")
+    misure = b.get("misure", {})
+    if not isinstance(misure, dict) or len(misure) > MASSIMO_FONTI_BENCHMARK \
+            or not all(_testo_breve(k, 60) and _fonte_valida(v, "fonte") and _numero(v.get("valore"), -1e6, 1e6)
+                       for k, v in misure.items()):
+        raise guasto("misure: ognuna con «valore» numerico e «fonte»")
+
+
+def _valida_campi_opzionali(dati: dict) -> None:
+    """I campi che scrive scripts/genera_catalogo.py. Tutti facoltativi: un catalogo di prima, o
+    quello di un utente, resta valido senza; se ci sono, devono essere quello che dicono."""
+    if "aggiornato_il" in dati and not _data_iso(dati["aggiornato_il"]):
+        raise ErroreCatalogo("«aggiornato_il» dev'essere una data ISO (AAAA-MM-GG)")
+    fonti = dati.get("fonti_benchmark", [])
+    if not isinstance(fonti, list) or len(fonti) > MASSIMO_FONTI_BENCHMARK or not all(_fonte_valida(f) for f in fonti):
+        raise ErroreCatalogo(f"«fonti_benchmark» dev'essere una lista di al massimo {MASSIMO_FONTI_BENCHMARK} "
+                             "oggetti con «nome» ed eventuale «url» https")
+    for i, m in enumerate(dati["modelli"]):
+        dove = f"modelli[{i}]"
+        if "fascia_minima" in m and m["fascia_minima"] not in FASCE_CATALOGO:
+            raise ErroreCatalogo(f"{dove}: «fascia_minima» dev'essere una fra {', '.join(FASCE_CATALOGO)}")
+        for chiave in ("parametri_b", "parametri_attivi_b"):
+            if chiave in m and not _numero(m[chiave], 0.01, 5000):
+                raise ErroreCatalogo(f"{dove}: «{chiave}» dev'essere un numero fra 0,01 e 5000 (miliardi)")
+        if "parametri_attivi_b" in m and m["parametri_attivi_b"] > m.get("parametri_b", math.inf):
+            raise ErroreCatalogo(f"{dove}: «parametri_attivi_b» non può superare «parametri_b»")
+        if "benchmark" in m:
+            _valida_benchmark(m["benchmark"], dove)
 
 
 def valida_catalogo_esteso(dati) -> dict:
-    """valida_catalogo più i tetti di quantità: per i cataloghi che non viaggiano con il codice."""
+    """valida_catalogo più i tetti di quantità e i campi facoltativi del catalogo generato: per i
+    cataloghi che non viaggiano con il codice e per quello che scripts/genera_catalogo.py scrive."""
     valida_catalogo(dati)
+    _valida_campi_opzionali(dati)
     if len(dati["modelli"]) > MASSIMO_MODELLI_CATALOGO:
         raise ErroreCatalogo(f"«modelli»: al massimo {MASSIMO_MODELLI_CATALOGO}")
     for i, m in enumerate(dati["modelli"]):
@@ -517,6 +590,18 @@ def _limite_gpu_mac(ram_gib: float | None) -> float | None:
     return None
 
 
+def ram_libera(sistema: str | None = None) -> float | None:
+    """GiB di RAM disponibili in questo momento, o None. Solo la memoria: `rileva` cerca anche le
+    schede video e costa molto di più, ma chi propone un modello al primo avvio deve sapere quanta
+    RAM c'è adesso, non quanta ce n'era quando Verice è partito."""
+    sistema = sistema or platform.system()
+    if sistema == "Windows":
+        return _ram_windows()[1]
+    if sistema == "Darwin":
+        return _ram_libera_mac(_esegui(["vm_stat"], timeout=2.0))
+    return _ram_linux(_leggi("/proc/meminfo"))[1]
+
+
 def rileva() -> dict:
     """Componenti del computer. I campi che una sonda non riesce a leggere restano None."""
     sistema = platform.system()
@@ -704,24 +789,26 @@ MOE_POCHI_ATTIVI = tuple(m["prefisso"] for m in CATALOGO["modelli"] if m.get("mi
 
 # Modelli scaricabili (tag esatti) e, per fascia, in ordine: il primo che gira è quello da
 # proporre; averne installato uno qualsiasi (o una sua variante) basta a non proporre nulla.
-CATALOGO_DOWNLOAD = {m["tag"]: {"nome": m["nome"], "famiglia": m["famiglia"], "descrizione": m["descrizione"],
-                                "ruoli": list(m.get("ruoli", [])), "byte": int(round(m["dimensione_gb"] * 1e9)),
-                                "motivo": m.get("motivo", ""),
-                                "info": m.get("info_kv") or {}}
-                     for m in CATALOGO["modelli"]}
+def _voce_download(m: dict) -> dict:
+    return {"nome": m["nome"], "famiglia": m["famiglia"], "descrizione": m["descrizione"],
+            "ruoli": list(m.get("ruoli", [])), "byte": int(round(m["dimensione_gb"] * 1e9)),
+            "motivo": m.get("motivo", ""), "info": m.get("info_kv") or {},
+            # Facoltativi (catalogo generato): None in un catalogo che non li ha.
+            "fascia_minima": m.get("fascia_minima"), "parametri_b": m.get("parametri_b"),
+            "parametri_attivi_b": m.get("parametri_attivi_b"), "benchmark": m.get("benchmark")}
+
+
+CATALOGO_DOWNLOAD = {m["tag"]: _voce_download(m) for m in CATALOGO["modelli"]}
 CONSIGLIATI_FASCIA = {f: list(CATALOGO["download_per_fascia"][f]) for f in FASCE_CATALOGO}
 
 
 def prepara_catalogo(dati: dict, personalizzati=frozenset()) -> dict:
     """Le strutture derivate di un catalogo valido, come le costanti del modulo qui sopra."""
-    return {"modelli": dati["modelli"],
+    return {"modelli": dati["modelli"], "aggiornato_il": dati.get("aggiornato_il"),
             "preferenze": {c: list(dati["preferenze"][c]) for c in COMPITI_CATALOGO},
             "preferenze_cpu": {c: list(dati["preferenze_cpu"][c]) for c in COMPITI_CATALOGO},
             "moe": tuple(m["prefisso"] for m in dati["modelli"] if m.get("misto_ammesso_interattivo")),
-            "download": {m["tag"]: {"nome": m["nome"], "famiglia": m["famiglia"], "descrizione": m["descrizione"],
-                                    "ruoli": list(m.get("ruoli", [])), "byte": int(round(m["dimensione_gb"] * 1e9)),
-                                    "motivo": m.get("motivo", ""), "info": m.get("info_kv") or {}}
-                         for m in dati["modelli"]},
+            "download": {m["tag"]: _voce_download(m) for m in dati["modelli"]},
             "consigliati": {f: list(dati["download_per_fascia"][f]) for f in FASCE_CATALOGO},
             "personalizzati": frozenset(personalizzati)}
 
@@ -731,7 +818,7 @@ def _cat(cat: dict | None) -> dict:
     copiate all'import, così chi le sostituisce nei test viene rispettato)."""
     if cat is not None:
         return cat
-    return {"modelli": CATALOGO["modelli"], "preferenze": PREFERENZE, "preferenze_cpu": PREFERENZE_CPU,
+    return {"modelli": CATALOGO["modelli"], "aggiornato_il": CATALOGO.get("aggiornato_il"), "preferenze": PREFERENZE, "preferenze_cpu": PREFERENZE_CPU,
             "moe": MOE_POCHI_ATTIVI, "download": CATALOGO_DOWNLOAD, "consigliati": CONSIGLIATI_FASCIA,
             "personalizzati": frozenset()}
 
@@ -929,6 +1016,14 @@ def _kv_stima(info: dict, finestra: int, kv_type: str) -> tuple[float | None, st
     return (totale * FATTORI_KV[kv_type] + fisso) / GIB, nota
 
 
+def _pavimento_memoria(dimensione_byte: int, info: dict | None, finestra: int, kv_type: str) -> float:
+    """Il minimo fisico: i pesi del file, la cache KV della finestra chiesta e i buffer. Senza i
+    metadati della cache vale la stima grossolana, che è più alta: non si può dire di meno."""
+    kv = kv_gib(info or {}, finestra, kv_type)
+    peso = dimensione_byte / GIB
+    return peso * 1.1 + 1.0 if kv is None else peso + kv + SOVRACCARICO_GIB
+
+
 def memoria_modello(nome: str, dimensione_byte: int | None, info: dict | None = None,
                     finestra: int = FINESTRA_STIMA, kv_type: str = "f16") -> tuple[float | None, str]:
     """(GiB a num_ctx `finestra` con cache KV `kv_type`, provenienza).
@@ -940,16 +1035,22 @@ def memoria_modello(nome: str, dimensione_byte: int | None, info: dict | None = 
       stessa, che è un tetto (la cache non può che essere più piccola);
     - altrimenti file + cache KV + buffer («stimata»; sul 12b 7,8 GiB contro 7,6 misurati),
       o 1,1 × file + 1 GiB senza metadati («stimata grossolanamente»).
+    Mai sotto _pavimento_memoria: una misura vecchia più bassa del peso attuale del file dava il
+    12b (8,02 GB) più leggero dell'e4b (6,58 GB). Dove vince il pavimento la provenienza è
+    «stimata dal peso del file»: non è più una misura.
     Con una cache quantizzata la provenienza lo dice: «stimata (KV q8_0)»."""
     tipo = "" if kv_type == "f16" else f" (KV {kv_type})"
     for prefisso, gib in MEMORIA_MISURATA_GIB.items():
         if nome == prefisso or nome.startswith(prefisso + "-") or nome == prefisso + ":latest":
-            if finestra == FINESTRA_STIMA and kv_type == "f16":
-                return gib, "misurata"
             kv_misura, kv_qui = kv_gib(info or {}), kv_gib(info or {}, finestra, kv_type)
-            if kv_misura is None or kv_qui is None:
-                return gib, "misurata a 32k, per eccesso" + tipo
-            return gib - kv_misura + kv_qui, "stimata dalla misura" + tipo
+            if finestra == FINESTRA_STIMA and kv_type == "f16":
+                stima, provenienza = gib, "misurata"
+            elif kv_misura is None or kv_qui is None:
+                stima, provenienza = gib, "misurata a 32k, per eccesso" + tipo
+            else:
+                stima, provenienza = gib - kv_misura + kv_qui, "stimata dalla misura" + tipo
+            minimo = _pavimento_memoria(dimensione_byte, info, finestra, kv_type) if dimensione_byte else 0.0
+            return (stima, provenienza) if stima >= minimo else (minimo, "stimata dal peso del file" + tipo)
     if not dimensione_byte:
         return None, "sconosciuta"
     kv, nota = kv_stima(info or {}, finestra, kv_type)
@@ -1502,7 +1603,8 @@ def modello_da_scaricare(hw: dict, installati: list[str], kv_type: str = "f16", 
 
     Per la fascia si prende, in CONSIGLIATI_FASCIA, il primo che alla finestra della chat
     (8k) gira come la chat lo vorrebbe: T3 il 26B-A4B se entra almeno misto, altrimenti il
-    12b; T2 il 12b solo se entra tutto in VRAM, altrimenti e4b; T1 e T0 e4b. `da_scaricare`
+    12b; T2 il 12b solo se entra tutto in VRAM, altrimenti e4b; T1 e T0 e4b. Se nessuno gira come
+    si vorrebbe, quello che almeno gira e legge meno memoria per token. `da_scaricare`
     è falso se uno dei consigliati della fascia (o una sua variante) è già installato.
     La memoria è stimata come in `consiglia`, con i metadati del catalogo."""
     cat = _cat(cat)
@@ -1510,18 +1612,17 @@ def modello_da_scaricare(hw: dict, installati: list[str], kv_type: str = "f16", 
     codice = fascia(hw)["codice"]
     candidati = cat["consigliati"][codice]
     finestra = CONTESTO_COMPITO["chat"]
-    scelta, dove = candidati[-1], None
+    scelta, dove, provati = None, None, []
     for tag in candidati:
         voce = scaricabili[tag]
         mem, _ = memoria_modello(tag, voce["byte"], voce["info"], finestra, kv_type)
         dove = adattamento(mem, hw)["dove"]
+        provati.append((dove == "non_entra", mem if dove == "non_entra" else _attivi(voce), len(provati), tag, dove))
         if _ammesso({"nome": tag, "dove": dove}, "gpu" if codice in ("T2", "T3") else "cpu", cat["moe"]):
             scelta = tag
             break
     else:
-        mem, _ = memoria_modello(scelta, scaricabili[scelta]["byte"], scaricabili[scelta]["info"],
-                                 finestra, kv_type)
-        dove = adattamento(mem, hw)["dove"]
+        *_, scelta, dove = min(provati)
     installato = next((n for n in installati for tag in candidati if _variante_di(n, tag)), None)
     # Parole semplici: la scheda di benvenuto della Modalità standard non parla di VRAM.
     motivo = (scaricabili[scelta]["motivo"] + " " + _MOTIVO_DOVE.get(dove, "")).strip()
@@ -1529,6 +1630,168 @@ def modello_da_scaricare(hw: dict, installati: list[str], kv_type: str = "f16", 
     return {"fascia": codice, "modello": scelta, "nome": voce["nome"], "byte": voce["byte"], "dove": dove,
             "motivo": motivo, "consigliati": list(candidati), "installato": installato,
             "da_scaricare": installato is None}
+
+
+QUOTA_RAM_LIBERA = 0.90              # del libero di adesso: il resto lo prende Verice mentre il modello si carica
+AVVISO_RAM_LIBERA = "Chiudi qualche applicazione per liberare RAM prima di avviarlo."
+# GB letti dalla RAM per ogni token fino ai quali sul processore la risposta scorre: l'e4b ne legge
+# circa 3,3 e nella sonda del 5/12 scriveva 10,5 token/s, il 12b 8 e ne scriveva 5,4. Giudizio su due misure.
+GB_ATTIVI_CPU_VELOCE = 3.5
+
+
+def gb_attivi(dimensione_gb: float, parametri_b: float | None = None, parametri_attivi_b: float | None = None) -> float:
+    """GB letti dalla RAM per generare un token: tutto il file per un modello denso, la quota dei
+    parametri attivi per un MoE (o per gli E2B/E4B, che a ogni token ne usano una parte)."""
+    if not parametri_b or not parametri_attivi_b:
+        return dimensione_gb
+    return dimensione_gb * min(1.0, parametri_attivi_b / parametri_b)
+
+
+def _attivi(voce: dict) -> float:
+    return gb_attivi(voce["byte"] / 1e9, voce.get("parametri_b"), voce.get("parametri_attivi_b"))
+
+
+def _solo_cpu(hw: dict) -> bool:
+    return not hw.get("memoria_unificata") and fascia(hw)["codice"] in ("T0", "T1")
+
+
+def budget_ram_libera(hw: dict) -> float | None:
+    """Sulle macchine solo CPU, i GiB in cui un modello deve stare ADESSO, se sono meno di quelli
+    che la RAM montata farebbe sperare; None se la RAM libera non è il limite o non si conosce."""
+    libera, utile = hw.get("ram_libera_gib"), ram_utile(hw)
+    if not _solo_cpu(hw) or libera is None or utile is None or libera >= utile:
+        return None
+    return libera * QUOTA_RAM_LIBERA
+
+
+def _tag_dei_prefissi(cat: dict, prefissi: list[str]) -> list[str]:
+    """I tag del catalogo nell'ordine di un elenco di preferenze."""
+    tag = []
+    for p in prefissi:
+        tag += [m["tag"] for m in cat["modelli"] if _prefisso_corrisponde(m["tag"], p) and m["tag"] not in tag]
+    return tag
+
+
+def _capacita(voce: dict, compito: str = "chat") -> float:
+    """Per dire quale fra due modelli è «più capace»: il punteggio dei benchmark pubblici se il
+    catalogo lo porta, altrimenti il peso del file."""
+    punteggi = (voce.get("benchmark") or {}).get("punteggi") or {}
+    return punteggi[compito] if compito in punteggi else voce["byte"] / 1e12
+
+
+def _opzioni(scelta: str, adatti: list[str], cat: dict, memoria: dict[str, float]) -> list[dict]:
+    """Fino a 3 alternative, la proposta per prima. Le etichette dicono solo cose vere: «Più capace»
+    e «Più leggero» compaiono se un altro modello lo è davvero rispetto alla proposta."""
+    voci = cat["download"]
+    altri = [t for t in adatti if t != scelta]
+    capace = max(altri, key=lambda t: _capacita(voci[t]), default=None)
+    if capace and _capacita(voci[capace]) <= _capacita(voci[scelta]):
+        capace = None
+    leggero = min((t for t in altri if t != capace), key=memoria.get, default=None)
+    if leggero and memoria[leggero] >= memoria[scelta]:
+        leggero = None
+    mezzo = next((t for t in altri if t not in (capace, leggero)), None)
+    prima = "Consigliato rapido" if _attivi(voci[scelta]) <= GB_ATTIVI_CPU_VELOCE else "Consigliato"
+    scelte = [(scelta, prima), (mezzo, "Equilibrato"), (capace, "Più capace"), (leggero, "Più leggero")]
+    return [{"modello": t, "nome": voci[t]["nome"], "etichetta": e, "byte": voci[t]["byte"],
+             "memoria_gib": round(memoria[t], 1), "consigliato": t == scelta} for t, e in scelte if t][:3]
+
+
+def suggerisci_primo_modello(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None) -> dict:
+    """La proposta di primo avvio: modello_da_scaricare, corretta con la RAM libera di adesso.
+
+    Su una macchina solo CPU con meno RAM libera di quella teorica (un PC da 16 GB con il browser
+    aperto ne ha 6, non 12) vale il primo di preferenze_cpu che sta in QUOTA_RAM_LIBERA del libero;
+    se non ci sta nessuno, il più leggero, con «avviso». Con una GPU o la memoria unificata la
+    proposta resta quella della fascia. In più rispetto a modello_da_scaricare: «memoria_gib»,
+    «avviso» (vuoto se non serve) e «consigliati» = fino a 3 opzioni (vedi _opzioni)."""
+    cat = _cat(cat)
+    base = modello_da_scaricare(hw, installati, kv_type, cat)
+    voci = cat["download"]
+    finestra = CONTESTO_COMPITO["chat"]
+    memoria = {t: memoria_modello(t, v["byte"], v["info"], finestra, kv_type)[0] for t, v in voci.items()}
+    codice, avviso, scelta = base["fascia"], "", base["modello"]
+    if _solo_cpu(hw):
+        # Le due fasce senza GPU si guardano insieme: con poca RAM libera un T1 è, adesso, un T0.
+        candidati = [t for t in _tag_dei_prefissi(cat, cat["preferenze_cpu"]["chat"])
+                     if voci[t].get("fascia_minima") in (None, "T0", "T1")]
+        candidati += [t for f in (codice, "T0", "T1") for t in cat["consigliati"][f] if t not in candidati]
+        candidati = list(dict.fromkeys(candidati))
+        budget = budget_ram_libera(hw)
+        adatti = [t for t in candidati if memoria[t] <= (ram_utile(hw) or 0.0 if budget is None else budget)]
+        if budget is not None or not adatti:
+            scelta = adatti[0] if adatti else min(candidati, key=memoria.get)
+            avviso = "" if adatti or not hw.get("ram_gib") else AVVISO_RAM_LIBERA
+    else:
+        candidati = list(cat["consigliati"][codice])
+        adatti = [t for t in candidati if _ammesso({"nome": t, "dove": adattamento(memoria[t], hw)["dove"]},
+                                                   "gpu" if codice in ("T2", "T3") else "cpu", cat["moe"])]
+    dove = adattamento(memoria[scelta], hw)["dove"]
+    installato = next((n for n in installati for t in candidati if _variante_di(n, t)), None)
+    voce = voci[scelta]
+    return {**base, "modello": scelta, "nome": voce["nome"], "byte": voce["byte"], "dove": dove,
+            "motivo": (voce["motivo"] + " " + _MOTIVO_DOVE.get(dove, "")).strip(),
+            "memoria_gib": round(memoria[scelta], 1), "avviso": avviso,
+            "consigliati": _opzioni(scelta, adatti, cat, memoria),
+            "installato": installato, "da_scaricare": installato is None}
+
+
+COMPITI_VETRINA = {"chat": "chat", "codice": "codice", "sicurezza_analisi": "sicurezza", "sicurezza_report": "sicurezza",
+                   "rapporto": "documenti"}
+_ORDINE_COMPATIBILITA = {"gpu": 0, "cpu_veloce": 0, "mista": 1, "cpu": 1, "poca_ram": 2, "non_entra": 3}
+
+
+def _compatibilita(dove: str, memoria_gib: float, voce: dict, libera: float | None) -> str:
+    if dove != "cpu":
+        return dove
+    if libera is not None and memoria_gib > libera:
+        return "poca_ram"
+    return "cpu_veloce" if _attivi(voce) <= GB_ATTIVI_CPU_VELOCE else "cpu"
+
+
+def vetrina_catalogo(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None) -> list[dict]:
+    """Tutti i modelli del catalogo come li mostra «Catalogo dei modelli»: prima il consigliato,
+    poi quelli per questo PC, poi gli altri. La memoria è quella della finestra interattiva (8k):
+    a 32k un modello da 3 GB sembrerebbe non entrare in un portatile su cui la chat gira bene.
+
+    «compatibilita»: gpu, mista, cpu_veloce, cpu, poca_ram (entra nella RAM montata ma non in
+    quella libera adesso), non_entra. «per_questo_pc»: gira, e il catalogo non lo riserva a una
+    fascia superiore (un 27B denso sul processore entra in 32 GB, ma non è un consiglio)."""
+    cat = _cat(cat)
+    codice = fascia(hw)["codice"]
+    consigliato = suggerisci_primo_modello(hw, [], kv_type, cat)["modello"]
+    libera = budget_ram_libera(hw)
+    ordine = _tag_dei_prefissi(cat, cat["preferenze_cpu" if _solo_cpu(hw) else "preferenze"]["chat"])
+    per_compito = {c: set(_tag_dei_prefissi(cat, list(_prefissi_compito(cat, c)))) for c in COMPITI_CATALOGO}
+    righe = []
+    for tag, voce in cat["download"].items():
+        prefisso = next(m["prefisso"] for m in cat["modelli"] if m["tag"] == tag)
+        mem, provenienza = memoria_modello(tag, voce["byte"], voce["info"], CONTESTO_COMPITO["chat"], kv_type)
+        dove = adattamento(mem, hw)["dove"]
+        compiti = {COMPITI_VETRINA[c] for c in COMPITI_CATALOGO if tag in per_compito[c] or c in voce["ruoli"]}
+        minima = voce.get("fascia_minima")
+        righe.append({
+            "tag": tag, "nome": voce["nome"], "famiglia": voce["famiglia"], "descrizione": voce["descrizione"],
+            "compiti": [c for c in ("chat", "codice", "sicurezza", "documenti") if c in compiti] or ["chat"],
+            "byte": voce["byte"], "memoria_gib": round(mem, 1), "memoria_provenienza": provenienza, "dove": dove,
+            "compatibilita": _compatibilita(dove, mem, voce, libera), "fascia_minima": minima,
+            # I MoE ammessi «misti» vanno bene anche una fascia sotto: su T2 emulata il 26B è misurato.
+            "per_questo_pc": (dove in ("gpu", "mista", "cpu") and (minima is None or minima <= codice)
+                              or dove in ("gpu", "mista") and prefisso in cat["moe"]),
+            "consigliato": tag == consigliato, "benchmark": voce.get("benchmark"),
+            "installato": next((n for n in installati if _variante_di(n, tag) or _prefisso_corrisponde(n, prefisso)), None)})
+    return sorted(righe, key=lambda r: (not r["consigliato"], not r["per_questo_pc"],
+                                        _ORDINE_COMPATIBILITA.get(r["compatibilita"], 3),
+                                        ordine.index(r["tag"]) if r["tag"] in ordine else len(ordine), r["byte"]))
+
+
+# Ricerche pronte sotto il campo di Hugging Face: famiglie che su quella fascia hanno taglie adatte.
+RICERCHE_CPU = ("qwen3.5 2b", "lfm3", "nemotron 4b", "gemma 4")
+RICERCHE_GPU = ("qwen3.5", "gemma 4", "devstral")
+
+
+def ricerche_rapide(hw: dict) -> list[str]:
+    return list(RICERCHE_CPU if fascia(hw)["codice"] in ("T0", "T1") else RICERCHE_GPU)
 
 
 def catalogo_compatibile(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None) -> list[dict]:

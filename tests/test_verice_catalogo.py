@@ -219,3 +219,80 @@ def test_api_espone_categorie_e_gruppi(tmp_path):
               {"categoria": "Altro", "vestiti": ["vario"]}]
     assert v["gruppi"] == attesi
     assert c.get("/api/stato").json()["categorie"] == attesi
+
+
+# ── campi opzionali del catalogo generato (15/12) ─────────────────────────────
+
+def _con_campi(d):
+    d.update(aggiornato_il="2026-12-14", fonti_benchmark=[
+        {"id": "livecodebench", "nome": "LiveCodeBench", "url": "https://livecodebench.github.io/", "stato": "ok"}])
+    d["modelli"][0].update(fascia_minima="T1", parametri_b=8.0, parametri_attivi_b=4.0, benchmark={
+        "punteggi": {"chat": 61.2, "codice": 48}, "confidenza": 0.95,
+        "misure": {"livecodebench": {"valore": 52.0, "fonte": "scheda ufficiale", "url": "https://huggingface.co/x/y",
+                                     "letta_il": "2026-12-14"}}})
+
+
+def test_campi_opzionali_del_catalogo_accettati_e_facoltativi():
+    d = _rompi(_con_campi)
+    assert hardware.valida_catalogo_esteso(d) is d
+    voce = hardware.prepara_catalogo(d)["download"][d["modelli"][0]["tag"]]
+    assert (voce["fascia_minima"], voce["parametri_b"], voce["parametri_attivi_b"]) == ("T1", 8.0, 4.0)
+    assert voce["benchmark"]["punteggi"]["chat"] == 61.2
+
+    def vecchio(x):
+        for k in ("aggiornato_il", "fonti_benchmark"):
+            x.pop(k, None)
+        for m in x["modelli"]:
+            for k in ("fascia_minima", "parametri_b", "parametri_attivi_b", "benchmark"):
+                m.pop(k, None)
+    d = _rompi(vecchio)                                                    # catalogo com'era prima: resta valido
+    assert hardware.valida_catalogo_esteso(d) is d
+    voce = hardware.prepara_catalogo(d)["download"][d["modelli"][0]["tag"]]
+    assert voce["fascia_minima"] is None and voce["benchmark"] is None
+    # Anche la vetrina e il suggerimento reggono un catalogo senza i campi nuovi.
+    cat = hardware.prepara_catalogo(d)
+    assert hardware.vetrina_catalogo(_hw(16), [], cat=cat) and hardware.suggerisci_primo_modello(_hw(16), [], cat=cat)
+
+
+def _mod0(**campi):
+    return lambda d: (_con_campi(d), d["modelli"][0].update(campi))
+
+
+def _bench0(**campi):
+    return lambda d: (_con_campi(d), d["modelli"][0]["benchmark"].update(campi))
+
+
+@pytest.mark.parametrize("modifica,parola", [
+    (lambda d: d.update(versione=1.0), "versione"),
+    (lambda d: d.update(versione=True), "versione"),
+    (lambda d: d.update(versione="1"), "versione"),
+    (lambda d: d.update(aggiornato_il="ieri"), "aggiornato_il"),
+    (lambda d: d.update(aggiornato_il=20261214), "aggiornato_il"),
+    (lambda d: d.update(fonti_benchmark="LiveBench"), "fonti_benchmark"),
+    (lambda d: d.update(fonti_benchmark=[{"url": "https://x"}]), "fonti_benchmark"),
+    (lambda d: d.update(fonti_benchmark=[{"nome": "x", "url": "javascript:alert(1)"}]), "fonti_benchmark"),
+    (lambda d: d.update(fonti_benchmark=[{"nome": "x"}] * 41), "fonti_benchmark"),
+    (_mod0(fascia_minima="T9"), "fascia_minima"),
+    (_mod0(parametri_b=0), "parametri_b"),
+    (_mod0(parametri_b=True), "parametri_b"),
+    (_mod0(parametri_b=float("nan")), "parametri_b"),
+    (_mod0(parametri_attivi_b=9.0), "parametri_attivi_b"),
+    (_mod0(benchmark=[1]), "benchmark"),
+    (_bench0(punteggi={"chat": 101}), "benchmark"),
+    (_bench0(punteggi={"poesia": 10}), "benchmark"),
+    (_bench0(confidenza=1.2), "benchmark"),
+    (_bench0(misure={"x": {"valore": "alto", "fonte": "y"}}), "benchmark"),
+    (_bench0(misure={"x": {"valore": 1.0}}), "benchmark"),
+])
+def test_campi_opzionali_sbagliati_si_rifiutano(modifica, parola):
+    with pytest.raises(hardware.ErroreCatalogo) as e:
+        hardware.valida_catalogo_esteso(_rompi(modifica))
+    assert parola in str(e.value)
+
+
+def test_block_count_oltre_il_tetto_resta_rifiutato():
+    def strati(n):
+        return lambda d: d["modelli"][0]["info_kv"].update({"gemma4.block_count": n})
+    assert hardware.valida_catalogo_esteso(_rompi(strati(1024)))
+    with pytest.raises(hardware.ErroreCatalogo, match="block_count"):
+        hardware.valida_catalogo_esteso(_rompi(strati(1025)))

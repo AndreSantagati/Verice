@@ -138,6 +138,9 @@ INFO_FINTE: dict[str, dict] = {}
 # Modelli installati in più nell'Ollama finto (un test li aggiunge, la fixture li azzera) e download finto
 # di /api/modelli/scarica: senza, il download risponde con un errore e non tocca mai l'Ollama vero.
 MODELLI_IN_PIU: list[str] = []
+# Il computer della pagina: di default ha già un modello. Un test lo cambia PRIMA che la fixture
+# `verice` crei l'app, con una fixture sua (vedi `pc_nuovo`).
+PC_FINTO = {"modelli": ["gemma4:e4b"], "hardware": HW_INTEGRATA, "ollama": True}
 SCARICA_FINTA: dict = {}
 # Docker dell'app di prova: spento di default (come il resto della suite). Il test del Programmatore
 # lo accende PRIMA che la fixture `verice` crei l'app, con la fixture `docker_acceso`.
@@ -196,10 +199,12 @@ def verice(tmp_path, monkeypatch):
     SCARICA_FINTA.clear()
 
     def scopri():
-        return [motori.Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["gemma4:e4b", *MODELLI_IN_PIU],
+        if not PC_FINTO["ollama"]:
+            return []
+        return [motori.Motore("ollama", "Ollama", "http://127.0.0.1:11434", [*PC_FINTO["modelli"], *MODELLI_IN_PIU],
                               {"gemma4:e4b": int(8.9 * GIB)})]
     app = crea_app(tmp_path / "dati", scopri_motori=scopri, docker=DOCKER_PAGINA["ok"],
-                   rileva_hardware=lambda: HW_INTEGRATA,
+                   rileva_hardware=lambda: PC_FINTO["hardware"],
                    scarica=_scarica_finta, calibra=_calibra_finta,
                    info=lambda m, n: dict(INFO_FINTE.get(n, {})), rileva_kv=lambda: {"tipo": "f16"},
                    in_memoria=lambda m: {"gestibile": True, "raggiungibile": True, "modelli": []})
@@ -2801,4 +2806,254 @@ def test_riprova_con_automatico_solo_se_il_modello_era_forzato(docker_acceso, pa
     assert dopo["rimandata"] == "somma due numeri"
     # «Automatico» non tocca la modalità: resta la Rapida, con il suo rilancio sulla risposta nuova.
     assert dopo["etichetta"] == "Rapida" and dopo["pulsanti"] == 0
+    assert errori == [], errori
+
+
+# ── PC nuovo: catalogo scaricabile subito visibile, esito del controllo, ricerche pronte, riaggancio ──
+
+# Un PC Windows con 16 GB e poca RAM libera, senza modelli: il caso segnalato il 15/12.
+HW_POCA_RAM = {"sistema": "Windows", "cpu": "Intel Core i5", "thread": 12, "ram_gib": 15.69, "ram_libera_gib": 6.32,
+               "gpu": [], "memoria_unificata": False, "disco_libero_gib": 200.0}
+GERGO_STANDARD = GERGO + ("bfcl", "ifeval", "ifbench", "mmlu", "q4_k_m", "tok/s", "benchmark", "t0", "t1")
+APRI_COMPUTER_JS = """impostaAvanzata(true); $("#computer").style.display = "block"; await caricaComputer();
+      await aspetta(() => document.querySelector("#consenso-online"));"""
+ACCENDI_JS = """if (!$("#consenso-online").checked) $("#consenso-online").click();
+      await aspetta(() => document.querySelector("#catalogo-aggiorna"));"""
+
+
+@pytest.fixture
+def pc_nuovo(monkeypatch):
+    monkeypatch.setitem(PC_FINTO, "modelli", [])
+    monkeypatch.setitem(PC_FINTO, "hardware", HW_POCA_RAM)
+
+
+def _contiene_gergo(testo: str) -> list:
+    return [g for g in GERGO_STANDARD if re.search(r"(?<![a-z0-9])" + re.escape(g.strip()) + r"(?![a-z0-9])", testo.lower())]
+
+
+def test_pc_nuovo_vede_subito_i_modelli_da_scaricare_con_filtri(pc_nuovo, pagina):
+    errori = _ricarica_con_errori(pagina)
+    # Uno schermo da 1366×768 tolte le barre del browser: il caso peggiore fra i portatili comuni.
+    pagina.manda("Emulation.setDeviceMetricsOverride", width=1366, height=650, deviceScaleFactor=1, mobile=False)
+    esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      %s
+      const r = {}, visibili = () => [...document.querySelectorAll("#vetrina .vetrina-voce")].filter((n) => n.offsetParent);
+      r.primoTitolo = document.querySelector("#computer h3").textContent;
+      r.primaDelConsenso = visibili().length;             // niente rete: la lista è quella del catalogo locale
+      %s
+      const ordine = ["#catalogo-aggiorna", "#catalogo-esito", "#vetrina", "#cerca-hf", "#memoria-pc"].map((x) => document.querySelector(x));
+      r.ordine = ordine.every((n, i) => !i || !!(ordine[i - 1].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING));
+      // Visibile senza scorrere: la prima riga sta nel riquadro del pannello.
+      $("#computer").scrollTop = 0;
+      r.inVista = visibili()[0].getBoundingClientRect().top < $("#computer").getBoundingClientRect().bottom;
+      const riga = (n) => ({ tag: n.dataset.tag, testo: n.textContent.replace(/\\s+/g, " "), bottoni: [...n.querySelectorAll("button")].map((b) => b.textContent),
+        badge: n.querySelectorAll(".vetrina-badge").length, compat: n.querySelector(".vetrina-compat").textContent,
+        compiti: [...n.querySelectorAll(".vetrina-compito")].map((x) => x.textContent), fonti: !!n.querySelector(".vetrina-fonti") });
+      r.filtri = [...document.querySelectorAll(".vetrina-filtri .filtro")].map((b) => b.textContent);
+      r.viste = {};
+      for (const b of document.querySelectorAll(".vetrina-filtri .filtro")) {
+        if (b.dataset.filtro !== "pc") b.click();
+        r.viste[b.dataset.filtro] = { righe: visibili().map(riga), attivi: [...document.querySelectorAll(".filtro[aria-pressed=true]")].map((x) => x.dataset.filtro) };
+      }
+      r.suggerito = stato.avvio.suggerito.modello;
+      return JSON.stringify(r); })()""" % (APRI_COMPUTER_JS, ACCENDI_JS)))
+    from verice import hardware
+    assert esito["primoTitolo"] == "Catalogo dei modelli" and esito["ordine"] is True and esito["inVista"] is True
+    assert esito["filtri"] == ["Per questo PC", "Tutti", "Codice", "Chat", "Sicurezza"]
+    pc, tutti = esito["viste"]["pc"], esito["viste"]["tutti"]
+    assert pc["attivi"] == ["pc"] and tutti["attivi"] == ["tutti"]
+    assert len(pc["righe"]) == esito["primaDelConsenso"] >= 4
+    assert len(tutti["righe"]) == len(hardware.CATALOGO_DOWNLOAD) > len(pc["righe"])
+    prima = pc["righe"][0]
+    assert prima["tag"] == esito["suggerito"] != "gemma4:e4b" and prima["badge"] == 1 and "Consigliato" in prima["testo"]
+    assert sum(x["badge"] for x in tutti["righe"]) == 1
+    assert prima["bottoni"] == ["Scarica"] and prima["compat"] == "CPU veloce" and prima["fonti"] is True
+    assert "GB su disco" in prima["testo"] and "in memoria" in prima["testo"] and prima["compiti"]
+    per_tag = {x["tag"]: x for x in tutti["righe"]}
+    assert per_tag["gemma4:e4b"]["compat"] == "Poca RAM libera" and per_tag["gemma4:31b"]["compat"] == "Non entra"
+    for filtro, nome in (("codice", "Codice"), ("chat", "Chat"), ("sicurezza", "Sicurezza")):
+        righe = esito["viste"][filtro]["righe"]
+        assert righe and all(nome in x["compiti"] for x in righe), filtro
+    _senza_trabocchi_nei_due_temi(pagina, "#computer, #computer button, .vetrina-voce, .vetrina-voce > *, .vetrina-dati > *, "
+                                          "#catalogo-esito, #cerca-hf-q, #ricerche-rapide button")
+    assert errori == [], errori
+
+
+def test_controlla_aggiornamenti_dice_sempre_com_e_andata(pc_nuovo, pagina, monkeypatch):
+    """Quattro esiti diversi: novità, già allineato, rete o proxy, Ollama spento."""
+    from verice import catalogo_remoto as R
+    from verice import hardware
+    risposta = {}
+
+    def rete_finta(self, url, params=None):
+        if "errore" in risposta:
+            raise R.ErroreRemoto(risposta["errore"])
+        return risposta["catalogo"]
+    monkeypatch.setattr(R.Remoto, "scarica_json", rete_finta)
+    uguale = json.loads(hardware.PERCORSO_CATALOGO.read_text(encoding="utf-8"))
+    nuovo = json.loads(json.dumps(uguale))
+    nuovo["aggiornato_il"] = "2099-01-05"
+    nuovo["modelli"].append({**next(m for m in uguale["modelli"] if m["tag"] == "qwen3.5:2b"), "tag": "qwen9:2b",
+                             "prefisso": "qwen9:2b", "nome": "Qwen 9 2B"})
+    errori = _ricarica_con_errori(pagina)
+
+    def premi():
+        return json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+          const e = () => $("#catalogo-esito"), prima = $("#computer").scrollTop = 40;
+          $("#catalogo-aggiorna").click();
+          await aspetta(() => e() && e().dataset.caso !== "attesa" && !$("#catalogo-aggiorna").disabled);
+          return JSON.stringify({ caso: e().dataset.caso, testo: e().textContent, visibile: !!e().offsetParent,
+                                  scorrimento: $("#computer").scrollTop === prima }); })()"""))
+    iniziale = json.loads(pagina.valuta(ASPETTA_JS + """(async () => { %s %s
+      return JSON.stringify({ caso: $("#catalogo-esito").dataset.caso, testo: $("#catalogo-esito").textContent }); })()"""
+                                        % (APRI_COMPUTER_JS, ACCENDI_JS)))
+    conteggio = r"\d+ modelli adatti a questo PC"
+    assert iniziale["caso"] == "fermo" and re.search(conteggio, iniziale["testo"])
+    risposta["catalogo"] = uguale
+    e = premi()
+    data = "/".join("0?" + str(int(x)) for x in reversed(uguale["aggiornato_il"].split("-")))
+    assert e["caso"] == "allineato" and "Nessuna novità" in e["testo"] and re.search(data, e["testo"]), e
+    assert re.search(conteggio, e["testo"]) and e["visibile"] and e["scorrimento"], e
+    risposta["catalogo"] = nuovo
+    e = premi()
+    assert e["caso"] == "novita" and re.search("0?5/0?1/2099", e["testo"]) and "Qwen 9 2B" in e["testo"], e
+    assert re.search(conteggio, e["testo"])
+    assert pagina.valuta("!!document.querySelector('#vetrina .vetrina-voce[data-tag=\"qwen9:2b\"] button')")
+    risposta["errore"] = "connessione non riuscita (ConnectError)"
+    e = premi()
+    assert e["caso"] == "errore" and "proxy" in e["testo"] and "catalogo locale" in e["testo"], e
+    assert "ConnectError" in e["testo"] and re.search(conteggio, e["testo"])
+    del risposta["errore"]
+    monkeypatch.setitem(PC_FINTO, "ollama", False)
+    e = premi()
+    assert e["caso"] == "ollama" and "Ollama però non è attivo" in e["testo"] and re.search(conteggio, e["testo"]), e
+    assert pagina.valuta("[...document.querySelectorAll('#vetrina .dl-catalogo')].every((x) => x.textContent === 'serve Ollama')")
+    # Il 502 dell'errore di rete finisce nella console del browser: è la risposta vera, non un guasto della pagina.
+    assert [x for x in errori if "502" not in json.dumps(x)] == [], errori
+
+
+def test_ricerca_hf_vuota_propone_ricerche_pronte(pc_nuovo, pagina, monkeypatch):
+    from verice import catalogo_remoto as R
+    chieste = []
+
+    def rete_finta(self, url, params=None):
+        chieste.append(params["search"])
+        return [{"id": "unsloth/Qwen3.5-2B-GGUF", "downloads": 10, "siblings": [{"rfilename": "Qwen3.5-2B-Q4_K_M.gguf"}]}]
+    monkeypatch.setattr(R.Remoto, "scarica_json", rete_finta)
+    errori = _ricarica_con_errori(pagina)
+    esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => { %s %s
+      const r = {}, chip = () => [...document.querySelectorAll("#ricerche-rapide button")];
+      r.chip = chip().map((b) => b.textContent); r.visibili = chip().every((b) => b.offsetParent);
+      chip()[0].click();
+      await aspetta(() => document.querySelector("#cerca-hf-risultati td.dl-catalogo"));
+      r.campo = $("#cerca-hf-q").value; r.nascosti = $("#ricerche-rapide").hidden;
+      $("#cerca-hf-q").value = ""; $("#cerca-hf-q").dispatchEvent(new Event("input"));
+      r.tornati = !$("#ricerche-rapide").hidden;
+      return JSON.stringify(r); })()""" % (APRI_COMPUTER_JS, ACCENDI_JS)))
+    assert esito == {"chip": ["qwen3.5 2b", "lfm3", "nemotron 4b", "gemma 4"], "visibili": True, "campo": "qwen3.5 2b",
+                     "nascosti": True, "tornati": True}
+    assert chieste == ["qwen3.5 2b"] and errori == []
+
+
+class _DownloadGuidato:
+    """Un download che avanza da solo e finisce quando lo dice il test."""
+
+    def __init__(self):
+        self.finisci, self.avviati, self.annullato = threading.Event(), [], False
+
+    def __call__(self, motore, modello, controllo=None):
+        self.avviati.append(modello)
+        totale, i = 2_000_000_000, 0
+        while not self.finisci.is_set():
+            if controllo.annullato.is_set():
+                self.annullato = True
+                yield {"tipo": "annullato"}
+                return
+            i = min(i + 1, 90)
+            yield {"tipo": "progresso", "stato": "Scarico il modello…", "stato_ollama": "pulling x",
+                   "scaricati": totale * i // 100, "totale": totale, "percentuale": float(i)}
+            time.sleep(0.05)
+        MODELLI_IN_PIU.append(modello)
+        yield {"tipo": "fine", "modello": modello}
+
+
+OSSERVA_RIPRESA_JS = """const guarda = async (trova, ms = 700) => {
+      await aspetta(() => trova());
+      const barra = trova(), r = { stessa: true, percentuali: [], trabocco: 0 }, t0 = performance.now();
+      while (performance.now() - t0 < ms) {
+        if (trova() !== barra) r.stessa = false;
+        const w = barra.firstElementChild.style.width; if (!r.percentuali.includes(w)) r.percentuali.push(w);
+        r.trabocco = Math.max(r.trabocco, document.documentElement.scrollWidth - innerWidth);
+        await new Promise((ok) => setTimeout(ok, 16));
+      }
+      return r; };"""
+
+
+def test_ricaricare_durante_un_download_riaggancia_la_barra(pc_nuovo, pagina):
+    """Il reload non ferma il download e non lascia pulsanti che rispondono 409: la barra riprende da sola, in
+    Standard nella scheda di benvenuto e in Avanzata sulla riga del modello."""
+    finto = SCARICA_FINTA["fn"] = _DownloadGuidato()
+    errori = _ricarica_con_errori(pagina)
+    tag = pagina.valuta("impostaAvanzata(false); stato.avvio.suggerito.modello")
+    pagina.valuta(ASPETTA_JS + """(async () => {
+      [...document.querySelectorAll(".scheda .download button")].find((b) => b.textContent === "Scarica il modello consigliato").click();
+      await aspetta(() => stato.download && stato.download.percentuale > 2); return 1; })()""")
+    errori += _ricarica_con_errori(pagina)
+    esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => { %s
+      const r = { standard: await guarda(() => document.querySelector(".scheda .download .barra")) };
+      r.testo = document.querySelector(".scheda").innerText;
+      r.numeri = getComputedStyle(document.querySelector(".scheda .dl-quanto")).fontVariantNumeric;
+      r.bottoni = [...document.querySelectorAll(".scheda button")].map((b) => b.textContent);
+      r.modello = stato.download.modello;
+      %s
+      const riga = `#vetrina .vetrina-voce[data-tag="${r.modello}"] .dl-catalogo`;
+      r.avanzata = await guarda(() => document.querySelector(riga + " .barra"));
+      r.perc = getComputedStyle(document.querySelector(riga + " .dl-perc")).fontVariantNumeric;
+      r.scaricaAttivi = [...document.querySelectorAll(".dl-catalogo button")].filter((b) => b.textContent === "Scarica" && !b.disabled).length;
+      // Nascosta dal filtro, la barra ricompare sopra l'elenco.
+      stato.computer.vetrina.find((m) => m.tag === r.modello).compiti = ["chat"];
+      document.querySelector('.filtro[data-filtro="codice"]').click();
+      r.altrove = !!document.querySelector("#vetrina-download .barra");
+      document.querySelector('.filtro[data-filtro="pc"]').click();
+      r.altroveDopo = !!document.querySelector("#vetrina-download .barra");
+      return JSON.stringify(r); })()""" % (OSSERVA_RIPRESA_JS, APRI_COMPUTER_JS)))
+    assert finto.avviati == [tag] == [esito["modello"]] and finto.annullato is False     # mai ripartito né fermato
+    for vista in ("standard", "avanzata"):
+        assert esito[vista]["stessa"] is True and len(esito[vista]["percentuali"]) >= 3, esito
+        assert esito[vista]["trabocco"] <= 0, esito
+    assert esito["numeri"] == esito["perc"] == "tabular-nums"
+    assert esito["bottoni"] == ["Annulla"] and not _contiene_gergo(esito["testo"]), esito
+    assert esito["scaricaAttivi"] == 0 and esito["altrove"] is True and esito["altroveDopo"] is False
+    finto.finisci.set()
+    esito = json.loads(pagina.valuta(ASPETTA_JS + f"""(async () => {{
+      const sel = '#vetrina .vetrina-voce[data-tag="{tag}"]';
+      await aspetta(() => document.querySelector(sel + " .installato") && !stato.avvio.download_in_corso);
+      return JSON.stringify({{ bottoni: document.querySelectorAll(sel + " button").length, download: stato.download,
+                               caso: stato.avvio.caso }}); }})()"""))
+    assert esito == {"bottoni": 0, "download": None, "caso": "pronto"}
+    assert errori == [], errori
+
+
+def test_primo_avvio_standard_tre_opzioni_senza_gergo_ne_trabocchi(pc_nuovo, pagina, monkeypatch):
+    finto = SCARICA_FINTA["fn"] = _DownloadGuidato()
+    errori = _ricarica_con_errori(pagina)
+    pagina.valuta("impostaAvanzata(false)")
+    esito = json.loads(pagina.valuta("""JSON.stringify({ testo: document.body.innerText,
+      scheda: document.querySelector(".scheda").innerText, opzioni: stato.avvio.suggerito.consigliati,
+      righe: [...document.querySelectorAll(".alternativa")].map((n) => n.innerText), vetrina: !!document.querySelector("#vetrina") })"""))
+    assert not _contiene_gergo(esito["testo"]), (_contiene_gergo(esito["testo"]), esito["testo"])
+    assert not re.search(r"\d+([.,]\d+)? ?/ ?100|punteggi", esito["testo"].lower()) and esito["vetrina"] is False
+    assert 2 <= len(esito["opzioni"]) <= 3 and len(esito["righe"]) == len(esito["opzioni"]) - 1
+    for opzione, riga in zip(esito["opzioni"][1:], esito["righe"]):
+        assert opzione["etichetta"] in riga and opzione["nome"] in riga
+    _senza_trabocchi_nei_due_temi(pagina, ".scheda, .scheda button, .alternativa, .alternativa > *")
+    # L'alternativa si scarica davvero, e se fallisce «Riprova» ripete quella, non la proposta.
+    pagina.valuta(ASPETTA_JS + """(async () => { document.querySelector(".alternativa button").click();
+      await aspetta(() => stato.download && stato.download.percentuale > 1);
+      [...document.querySelectorAll(".scheda button")].find((b) => b.textContent === "Annulla").click();
+      await aspetta(() => stato.download && stato.download.annullato && !stato.avvio.download_in_corso);
+      [...document.querySelectorAll(".scheda button")].find((b) => b.textContent === "Riprova il download").click();
+      await aspetta(() => stato.download && stato.download.corre && stato.download.percentuale > 1); return 1; })()""")
+    assert finto.avviati == [esito["opzioni"][1]["modello"]] * 2
+    finto.finisci.set()
     assert errori == [], errori

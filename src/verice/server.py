@@ -33,8 +33,10 @@ serve da `GET /api/artefatti/{conversazione}/{artefatto}`. Si cancellano con la 
 Avvio senza preparazione: `/api/stato` dice se manca un server di modelli, se Ollama non
 ha modelli o se nessuno è fra quelli consigliati per la fascia, e quale scaricare.
 `POST /api/modelli/scarica` lo scarica con Ollama SOLO quando l'utente lo chiede con un
-clic: nulla parte da solo all'avvio. Un download alla volta; annullarlo o chiudere la
-pagina chiude subito la connessione con Ollama.
+clic: nulla parte da solo all'avvio. Un download alla volta; annullarlo chiude subito la
+connessione con Ollama. Ricaricare la pagina non lo interrompe: `/api/stato` dice quale modello e a
+che punto è, e la pagina si riaggancia con `GET /api/modelli/scarica/segui`. Se nessuna pagina lo
+segue per GRAZIA_DOWNLOAD_S secondi (finestra chiusa davvero) si ferma da solo.
 
 Memoria dei modelli (solo Ollama, 8/12): `keep_alive` di ogni richiesta = la scelta dell'utente
 (2, 5, 10 minuti o mai) o il default per la macchina (`hardware.keep_alive_predefinito`). Prima
@@ -165,6 +167,7 @@ AVVISO_CORPO_CHAT = ("Il messaggio è troppo grande per essere inviato (oltre 48
 SECONDI_CACHE_DOCKER = 60
 CODA_DOWNLOAD = 64                 # eventi di avanzamento in attesa che la pagina li legga
 ATTESA_AVVIO_DOWNLOAD_S = 15.0     # se la pagina non comincia a leggere entro questo tempo, niente download
+GRAZIA_DOWNLOAD_S = 30.0           # un reload torna in un paio di secondi; oltre, la pagina è chiusa davvero
 ATTESA_CHIUSURA_CHAT_S = 10.0      # dopo «Ferma», tempo massimo per chiudere il generatore della risposta
 # Dopo «Ferma», un vestito che dichiara «salvataggio_parziale» finisce da sé (senza altre chiamate al
 # modello) e consegna risultati e file parziali: lo scheletro lo aspetta al più questi secondi.
@@ -357,11 +360,13 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
              rileva_hardware=hardware.rileva, info=info_modello, cartella_vestiti: Path | None = V.CARTELLA_INTERNI,
              vestiti_esterni: bool | None = None, rileva_kv=hardware.kv_rilevata,
              scarica=scarica_ollama, in_memoria=None, scarica_memoria=None,
-             transport_remoto=None, calibra=calibrazione.calibra) -> FastAPI:
+             transport_remoto=None, calibra=calibrazione.calibra, rileva_ram_libera=None) -> FastAPI:
     """`opzioni_vestiti` = {id: dict} passato a `inizializza()` di ciascun vestito (i test
     ci mettono server di modelli finti). `vestiti_esterni` None = decide la variabile
     d'ambiente VERICE_VESTITI_ESTERNI. `transport_remoto`: il transport httpx di
-    catalogo_remoto (i test ne passano uno finto che conta le chiamate)."""
+    catalogo_remoto (i test ne passano uno finto che conta le chiamate). `rileva_ram_libera`: la
+    RAM libera di adesso, in GiB; None = la sonda vera, ma solo insieme al rilevamento vero
+    dell'hardware (a un computer finto non si mischia la RAM di quello che esegue i test)."""
     app = FastAPI(title="Verice", version=VERSIONE, docs_url=None, redoc_url=None, openapi_url=None)
     archivio = Archivio(cartella or cartella_dati())
     dati = archivio.cartella.parent
@@ -376,6 +381,8 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
     # globals(): dentro crea_app «scarica_modello» è anche il nome dell'endpoint di download.
     in_memoria = in_memoria or globals()["modelli_in_memoria"]
     scarica_memoria = scarica_memoria or globals()["scarica_modello"]
+    if rileva_ram_libera is None and rileva_hardware is hardware.rileva:
+        rileva_ram_libera = hardware.ram_libera
     if docker is None:
         # L'unico punto in cui si tocca il PATH del processo, e una volta sola: la sandbox del banco
         # B lancia «docker» per nome (vedi hardware.assicura_docker_nel_path). I vestiti no.
@@ -440,6 +447,13 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         # Il computer non cambia mentre l'app è aperta: si rileva una volta. I modelli sì.
         return una_volta("hardware", rileva_hardware)
 
+    def hw_adesso(in_uso_gib: float = 0.0) -> dict:
+        """hw() con la RAM libera di questo momento, l'unica cosa che cambia. `in_uso_gib`: quella
+        che tengono i modelli già caricati, che Verice libera prima di usarne un altro."""
+        libera = rileva_ram_libera() if rileva_ram_libera else None
+        libera = hw().get("ram_libera_gib") if libera is None else libera
+        return {**hw(), "ram_libera_gib": None if libera is None else libera + in_uso_gib}
+
     def catalogo_attivo() -> dict:
         """Il catalogo effettivo (incluso, aggiornato, personalizzato: hardware.catalogo_effettivo),
         riletto solo se uno dei file è cambiato. Solo file locali: niente rete."""
@@ -468,7 +482,7 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         c = catalogo_attivo()
         return {k: v for k, v in c.items() if k != "cat"} | {
             "online_attivo": impostazioni.catalogo_online(), "url_aggiornamento": catalogo_remoto.url_catalogo(),
-            "modelli": len(c["cat"]["modelli"])}
+            "modelli": len(c["cat"]["modelli"]), "catalogo_del": c["cat"].get("aggiornato_il")}
 
     def consiglio() -> tuple[list[Motore], dict]:
         motori = scopri_motori()
@@ -735,7 +749,7 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         pronto."""
         ollama = next((m for m in motori if m.tipo == "ollama"), None)
         installati = [n for m in motori for n in m.modelli]
-        suggerito = hardware.modello_da_scaricare(hw(), installati, kv()["tipo"], catalogo_attivo()["cat"])
+        suggerito = hardware.suggerisci_primo_modello(hw_adesso(), installati, kv()["tipo"], catalogo_attivo()["cat"])
         if not motori:
             caso = "nessun_motore"
         elif not installati:
@@ -749,19 +763,53 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         libero = hw().get("disco_libero_gib")
         spazio = None if libero is None else libero * hardware.GIB >= suggerito["byte"] * 1.05
         return {"caso": caso, "suggerito": suggerito, "scaricabile": ollama is not None, "spazio_sufficiente": spazio,
-                "ollama_url": ollama.url if ollama else None,
-                "download_in_corso": download["corrente"] is not None}
+                "ollama_url": ollama.url if ollama else None, **stato_download()}
 
     # ---------- download di un modello con Ollama: solo su richiesta, uno alla volta ----------
 
     # «lock» protegge solo le transizioni di stato: «corrente» (lo Scaricamento in corso, None =
     # libero) e «modello» cambiano sempre insieme e sotto il lock, mai tenuto durante il download.
-    download = {"lock": threading.Lock(), "corrente": None, "modello": None}
+    # «progresso» è l'ultimo evento di avanzamento, «esito» l'ultimo evento di tutti (fine, errore,
+    # annullato) del download «esito_di»; «pagine» le connessioni che lo stanno seguendo.
+    download = {"lock": threading.Lock(), "corrente": None, "modello": None, "progresso": None,
+                "esito": None, "esito_di": None, "pagine": set()}
 
     def libera_download(controllo: Scaricamento) -> None:
         with download["lock"]:
             if download["corrente"] is controllo:
-                download.update(corrente=None, modello=None)
+                download.update(corrente=None, modello=None, progresso=None, pagine=set())
+
+    def stato_download() -> dict:
+        with download["lock"]:
+            in_corso, modello, p = download["corrente"] is not None, download["modello"], download["progresso"]
+        return {"download_in_corso": in_corso, "download_modello": modello if in_corso else None,
+                "download_stato": None if not in_corso or not p else
+                {"fase": p.get("stato"), **{k: p.get(k) for k in ("percentuale", "scaricati", "totale")}}}
+
+    def arriva_pagina(controllo: Scaricamento) -> object:
+        gettone = object()
+        with download["lock"]:
+            if download["corrente"] is controllo:
+                download["pagine"].add(gettone)
+        return gettone
+
+    def lascia_pagina(controllo: Scaricamento, gettone: object) -> None:
+        """Una pagina ha smesso di seguire il download. Un reload torna entro pochi secondi; se entro
+        la grazia non lo segue più nessuno, la connessione con Ollama si chiude."""
+        def nessuno() -> bool:
+            with download["lock"]:
+                return download["corrente"] is controllo and not download["pagine"]
+
+        with download["lock"]:
+            download["pagine"].discard(gettone)
+        if not nessuno():
+            return
+        attesa = threading.Timer(GRAZIA_DOWNLOAD_S, lambda: controllo.annulla() if nessuno() else None)
+        attesa.daemon = True
+        try:
+            attesa.start()
+        except RuntimeError:
+            controllo.annulla()
 
     @app.post("/api/modelli/scarica")
     async def scarica_modello(r: RichiestaScarica):
@@ -784,7 +832,7 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         with download["lock"]:
             in_corso = download["modello"] if download["corrente"] is not None else None
             if in_corso is None:
-                download.update(corrente=controllo, modello=r.modello)
+                download.update(corrente=controllo, modello=r.modello, progresso=None, pagine=set())
         if in_corso is not None:
             raise HTTPException(409, f"C'è già un download in corso ({in_corso}): aspetta che finisca o annullalo.")
         coda: queue.Queue = queue.Queue(maxsize=CODA_DOWNLOAD)
@@ -804,11 +852,19 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
                         pass
 
         def lavora():
+            def annota(ev) -> None:              # per /api/stato e per chi si riaggancia
+                with download["lock"]:
+                    if ev.get("tipo") == "progresso":
+                        download["progresso"] = ev
+                    else:
+                        download.update(esito=ev, esito_di=controllo)
+                metti(ev)
+
             try:
                 for ev in scarica(motore, r.modello, controllo=controllo):
-                    metti(ev)
+                    annota(ev)
             except Exception as e:  # noqa: BLE001 — l'errore va mostrato, non perso nel log
-                metti({"tipo": "errore", "testo": f"{type(e).__name__}: {e}"})
+                annota({"tipo": "errore", "testo": f"{type(e).__name__}: {e}"})
             finally:
                 libera_download(controllo)
                 metti(None)
@@ -844,6 +900,7 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
             if not avviato:
                 yield _sse({"tipo": "errore", "testo": "Il download non è partito in tempo: riprova."})
                 return
+            gettone = arriva_pagina(controllo)
             try:
                 try:
                     threading.Thread(target=lavora, name="verice-scarica", daemon=True).start()
@@ -861,9 +918,37 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
                         return
                     yield _sse(ev)
             finally:
-                # Pagina chiusa o connessione persa: si chiude anche quella con Ollama.
-                # Finito il download non fa nulla (socket già chiuso).
-                controllo.annulla()
+                # Pagina chiusa, ricaricata o connessione persa. Finito il download non fa nulla.
+                lascia_pagina(controllo, gettone)
+
+        return StreamingResponse(eventi(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/modelli/scarica/segui")
+    async def segui_download():
+        """Gli eventi del download in corso, per la pagina che lo trova già partito (reload, seconda
+        finestra): subito l'ultimo avanzamento, poi i successivi e la fine. 409 se non ce n'è uno."""
+        with download["lock"]:
+            controllo, modello = download["corrente"], download["modello"]
+        if controllo is None:
+            raise HTTPException(409, "Nessun download in corso.")
+
+        async def eventi():
+            gettone, ultimo = arriva_pagina(controllo), None
+            try:
+                while True:
+                    with download["lock"]:
+                        in_corso, progresso = download["corrente"] is controllo, download["progresso"]
+                        esito = download["esito"] if download["esito_di"] is controllo else None
+                    if not in_corso:         # solo a stato liberato: la pagina rilegge subito /api/stato
+                        yield _sse(esito or {"tipo": "errore",
+                                             "testo": "Il download si è interrotto prima della fine: riprova."})
+                        return
+                    if progresso is not None and progresso is not ultimo:
+                        ultimo = progresso
+                        yield _sse({**progresso, "modello": modello})
+                    await asyncio.sleep(0.1)
+            finally:
+                lascia_pagina(controllo, gettone)
 
         return StreamingResponse(eventi(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
@@ -1023,15 +1108,25 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         except Exception as e:  # noqa: BLE001 — un vestito rotto si dichiara, non rompe la pagina
             return {"disponibile": False, "motivo": f"{type(e).__name__}: {e}"}
 
+    def _gib_in_uso(motori: list[Motore]) -> float:
+        """RAM tenuta dai modelli già caricati in Ollama. Solo dove la RAM libera conta (senza GPU)."""
+        if hardware.budget_ram_libera(hw_adesso()) is None:
+            return 0.0
+        return sum(max(0.0, (v.get("size_gib") or 0.0) - (v.get("size_vram_gib") or 0.0))
+                   for m in motori if m.tipo == "ollama" for v in in_memoria(m)["modelli"])
+
     @app.get("/api/hardware")
     def computer():
         motori, c = consiglio()
         installati = [n for m in motori for n in m.modelli]
         ollama = any(m.tipo == "ollama" for m in motori)
+        adesso = hw_adesso(_gib_in_uso(motori))
         # «soglie»: VRAM/RAM utili e budget calcolati qui (GPU integrate escluse, RAM mai negativa),
         # così la pagina non ripete le formule di hardware.py in JavaScript.
-        return {"hardware": hw(), "kv": kv(), **c,
+        return {"hardware": hw_adesso(), "kv": kv(), **c,
                 "catalogo": hardware.catalogo_compatibile(hw(), installati, kv()["tipo"], catalogo_attivo()["cat"]),
+                "vetrina": hardware.vetrina_catalogo(adesso, installati, kv()["tipo"], catalogo_attivo()["cat"]),
+                "ricerche_rapide": hardware.ricerche_rapide(hw()),
                 "catalogo_scaricabile": ollama, "soglie": hardware.soglie_memoria(hw()),
                 "catalogo_stato": stato_catalogo()}
 
@@ -1061,11 +1156,21 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
     @app.post("/api/catalogo/aggiorna")
     def aggiorna_catalogo():
         consenso_online()
+        # «novità» = cambia qualcosa di quello che si può scegliere o scaricare, non la sola data.
+        contenuto = lambda cat: {k: cat[k] for k in ("modelli", "preferenze", "preferenze_cpu", "consigliati")}
+        prima = contenuto(catalogo_attivo()["cat"])
         try:
             esito = catalogo_remoto.aggiorna_catalogo(dati, remoto)
         except catalogo_remoto.ErroreRemoto as e:
             raise HTTPException(502, f"Aggiornamento del catalogo non riuscito: {e}. Resta in uso il catalogo di prima.")
-        return {**esito, "stato": stato_catalogo()}
+        dopo = catalogo_attivo()["cat"]
+        motori = scopri_motori()
+        vetrina = hardware.vetrina_catalogo(hw_adesso(), [], kv()["tipo"], dopo)
+        noti = {m["tag"] for m in prima["modelli"]}
+        return {**esito, "stato": stato_catalogo(), "novita": contenuto(dopo) != prima,
+                "nuovi": [m["nome"] for m in dopo["modelli"] if m["tag"] not in noti],
+                "catalogo_del": dopo.get("aggiornato_il"), "adatti": sum(v["per_questo_pc"] for v in vetrina),
+                "ollama_attivo": any(m.tipo == "ollama" for m in motori)}
 
     @app.get("/api/catalogo/cerca")
     def cerca_modelli(q: str = ""):

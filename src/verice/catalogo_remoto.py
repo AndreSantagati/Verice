@@ -141,7 +141,11 @@ def _scrivi_atomico(percorso: Path, dati: dict) -> None:
 
 def aggiorna_catalogo(cartella: Path, remoto: Remoto, url: str | None = None) -> dict:
     """Scarica il catalogo pubblico, lo valida per intero e solo allora lo salva in
-    <cartella>/catalogo_cache.json. Un catalogo non valido non tocca la cache di prima."""
+    <cartella>/catalogo_cache.json. Un catalogo non valido non tocca la cache di prima.
+
+    Se quello pubblico è più vecchio di quello incluso in questa copia di Verice (una copia più
+    avanti del ramo pubblico) non si salva: premere «Controlla» non deve far perdere modelli. Vale
+    solo per l'indirizzo predefinito: chi ne imposta uno suo vuole proprio quel catalogo."""
     url = url or url_catalogo()
     dati = remoto.scarica_json(url)
     try:
@@ -149,6 +153,9 @@ def aggiorna_catalogo(cartella: Path, remoto: Remoto, url: str | None = None) ->
     except hardware.ErroreCatalogo as e:
         raise ErroreRemoto(f"catalogo scaricato non valido, ignorato: {e}") from e
     quando = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if url == URL_CATALOGO_PREDEFINITO and str(dati.get("aggiornato_il") or "")[:10] < \
+            str(hardware.CATALOGO.get("aggiornato_il") or "")[:10]:
+        return {"scaricato": quando, "url": url, "modelli": len(dati["modelli"])}
     _scrivi_atomico(Path(cartella) / hardware.NOME_CATALOGO_CACHE, {"scaricato": quando, "url": url, "catalogo": dati})
     return {"scaricato": quando, "url": url, "modelli": len(dati["modelli"])}
 

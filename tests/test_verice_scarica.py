@@ -1,7 +1,9 @@
 """Blocco 2 della spina dorsale: avvio senza preparazione e download guidato del modello
 consigliato con Ollama (/api/pull). Offline: Ollama simulato, nessun download vero."""
+import asyncio
 import json
 import threading
+import time
 
 import httpx
 import pytest
@@ -61,10 +63,12 @@ def test_t3_senza_memoria_per_il_26b_ripiega_sul_12b():
 
 
 def test_t0_dichiara_che_potrebbe_non_entrare():
-    # 8 GB: nemmeno e4b entra; si ripiega sul più leggero del catalogo, e lo si dice.
-    d = hardware.modello_da_scaricare(_hw(8), [])
-    assert d["fascia"] == "T0" and d["modello"] == "qwen3.5:4b" and d["dove"] == "non_entra"
+    # 5 GB (1 GiB utile): non entra niente; si ripiega sul più leggero del catalogo, e lo si dice.
+    d = hardware.modello_da_scaricare(_hw(5), [])
+    assert d["fascia"] == "T0" and d["modello"] == "lfm3:1.7b" and d["dove"] == "non_entra"
     assert "memoria sufficiente" in d["motivo"]
+    d = hardware.modello_da_scaricare(_hw(8), [])                # 4 GiB utili: dal 15/12 c'è chi ci sta
+    assert d["modello"] == "granite4.2:3b" and d["dove"] == "cpu"
     d = hardware.modello_da_scaricare(_hw(10), [])               # 6 GiB utili: e4b no, qwen3.5:4b sì
     assert d["modello"] == "qwen3.5:4b" and d["dove"] == "cpu"
 
@@ -242,7 +246,7 @@ def _app(tmp_path, motori_trovati=(), hw=None, scarica=None):
     ((motori.Motore("openai", "LM Studio", "http://127.0.0.1:1234", ["qwen"]),), "pronto", False),   # niente avviso senza Ollama
 ])
 def test_stato_di_avvio(tmp_path, trovati, caso, scaricabile):
-    c, _, chiamate = _app(tmp_path, trovati)
+    c, _, chiamate = _app(tmp_path, trovati, hw={**_hw(16), "ram_libera_gib": 12.0})
     a = c.get("/api/stato").json()["avvio"]
     assert (a["caso"], a["scaricabile"]) == (caso, scaricabile)
     assert a["suggerito"]["modello"] == "gemma4:e4b"            # T1
@@ -332,3 +336,152 @@ def test_annulla_ferma_il_download_e_libera_il_lock(tmp_path):
     assert esiti == [{"annullato": True}] and ev[-1] == {"tipo": "annullato"}
     assert not app.state.download["lock"].locked()
     assert c.post("/api/modelli/scarica/annulla").json() == {"annullato": False}
+
+
+# ── RAM libera adesso, opzioni di primo avvio (15/12) ─────────────────────────
+
+def test_stato_propone_un_modello_che_sta_nella_ram_libera_di_adesso(tmp_path):
+    """Il computer si rileva una volta sola; la RAM libera si rilegge a ogni richiesta."""
+    libera, rilevamenti = [6.32], []
+
+    def rileva():
+        rilevamenti.append(1)
+        return {**_hw(15.69), "ram_libera_gib": 12.0}              # com'era quando Verice è partito
+    app = crea_app(tmp_path / "dati", scopri_motori=lambda: [_ollama()], docker=False, rileva_hardware=rileva,
+                   info=lambda m, n: {}, rileva_kv=lambda: {"tipo": "f16"}, rileva_ram_libera=lambda: libera[0])
+    c = TestClient(app, base_url="http://127.0.0.1:7870", headers={"X-Verice": "1"})
+    s = c.get("/api/stato").json()["avvio"]["suggerito"]
+    assert s["modello"] != "gemma4:e4b" and s["memoria_gib"] <= 6.32 * 0.9 and s["avviso"] == ""
+    assert 1 <= len(s["consigliati"]) <= 3 and s["consigliati"][0]["modello"] == s["modello"]
+    libera[0] = 12.5
+    assert c.get("/api/stato").json()["avvio"]["suggerito"]["modello"] == "gemma4:e4b"
+    libera[0] = 0.5
+    s = c.get("/api/stato").json()["avvio"]["suggerito"]
+    assert "Chiudi qualche applicazione" in s["avviso"]
+    libera[0] = None                                                # sonda muta: vale l'ultima nota
+    assert c.get("/api/stato").json()["avvio"]["suggerito"]["modello"] == "gemma4:e4b"
+    assert len(rilevamenti) == 1
+
+
+def test_hardware_espone_vetrina_e_ricerche_rapide(tmp_path):
+    c, _, _ = _app(tmp_path, (_ollama(["lfm3:1.7b"]),), hw={**_hw(15.69), "ram_libera_gib": 6.32})
+    d = c.get("/api/hardware").json()
+    per_tag = {v["tag"]: v for v in d["vetrina"]}
+    assert per_tag["lfm3:1.7b"]["installato"] == "lfm3:1.7b" and d["vetrina"][0]["consigliato"] is True
+    assert per_tag["gemma4:e4b"]["compatibilita"] == "poca_ram"
+    assert d["ricerche_rapide"] == ["qwen3.5 2b", "lfm3", "nemotron 4b", "gemma 4"]
+    c, _, _ = _app(tmp_path / "b", (_ollama(),), hw=_hw(64, 16))
+    assert c.get("/api/hardware").json()["ricerche_rapide"] == ["qwen3.5", "gemma 4", "devstral"]
+
+
+# ── stato del download e riaggancio dopo un reload (15/12) ────────────────────
+
+class _Lento:
+    """Un download finto che avanza quando lo dice il test."""
+
+    def __init__(self):
+        self.partito, self.finisci, self.controllo = threading.Event(), threading.Event(), None
+
+    def __call__(self, motore, modello, *, controllo):
+        self.controllo = controllo
+        yield {"tipo": "progresso", "stato": "Scarico il modello…", "stato_ollama": "pulling x",
+               "scaricati": 42, "totale": 100, "percentuale": 42.0}
+        self.partito.set()
+        while not self.finisci.wait(0.01):
+            if controllo.annullato.is_set():
+                yield {"tipo": "annullato"}
+                return
+        yield {"tipo": "fine", "modello": modello}
+
+
+def _aspetta(condizione, secondi=5.0):
+    fine = time.monotonic() + secondi
+    while time.monotonic() < fine:
+        if condizione():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+async def _apri_e_lascia(app, percorso, corpo=None, metodo="POST", finche=lambda: False):
+    """Una richiesta ASGI in streaming che il «browser» chiude quando `finche()` diventa vero."""
+    inviato, pezzi = [False], []
+
+    async def ricevi():
+        if not inviato[0]:
+            inviato[0] = True
+            return {"type": "http.request", "body": json.dumps(corpo or {}).encode(), "more_body": False}
+        while not finche():
+            await asyncio.sleep(0.01)
+        return {"type": "http.disconnect"}
+
+    async def manda(m):
+        if m["type"] == "http.response.body":
+            pezzi.append(m.get("body", b""))
+    ambito = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": metodo, "path": percorso,
+              "raw_path": percorso.encode(), "query_string": b"", "scheme": "http", "root_path": "",
+              "headers": [(b"host", b"127.0.0.1:7870"), (b"x-verice", b"1"), (b"content-type", b"application/json")],
+              "client": ("127.0.0.1", 5), "server": ("127.0.0.1", 7870)}
+    await app(ambito, ricevi, manda)
+    return b"".join(pezzi).decode()
+
+
+def _scarica_e_ricarica(app, lento):
+    """La pagina avvia il download e si ricarica appena è partito."""
+    return asyncio.run(asyncio.wait_for(_apri_e_lascia(
+        app, "/api/modelli/scarica", {"modello": "gemma4:e4b"}, finche=lento.partito.is_set), 10))
+
+
+def test_stato_espone_modello_e_avanzamento_e_il_reload_non_interrompe(tmp_path):
+    lento = _Lento()
+    c, app, _ = _app(tmp_path, (_ollama(),), scarica=lento)
+    a = c.get("/api/stato").json()["avvio"]
+    assert (a["download_in_corso"], a["download_modello"], a["download_stato"]) == (False, None, None)
+    _scarica_e_ricarica(app, lento)
+    a = c.get("/api/stato").json()["avvio"]
+    assert a["download_in_corso"] is True and a["download_modello"] == "gemma4:e4b"
+    assert a["download_stato"] == {"fase": "Scarico il modello…", "percentuale": 42.0, "scaricati": 42, "totale": 100}
+    assert not lento.controllo.annullato.is_set()
+    # La pagina nuova si riaggancia: riceve subito lo stato corrente e poi la fine.
+    threading.Timer(0.2, lento.finisci.set).start()
+    ev = _eventi(c.get("/api/modelli/scarica/segui"))
+    assert ev[0]["tipo"] == "progresso" and ev[0]["percentuale"] == 42.0 and ev[0]["modello"] == "gemma4:e4b"
+    assert ev[-1] == {"tipo": "fine", "modello": "gemma4:e4b"}
+    a = c.get("/api/stato").json()["avvio"]
+    assert (a["download_in_corso"], a["download_modello"], a["download_stato"]) == (False, None, None)
+
+
+def test_pagina_chiusa_davvero_il_download_si_ferma_dopo_la_grazia(tmp_path, monkeypatch):
+    monkeypatch.setattr("verice.server.GRAZIA_DOWNLOAD_S", 0.15)
+    lento = _Lento()
+    c, app, _ = _app(tmp_path, (_ollama(),), scarica=lento)
+    _scarica_e_ricarica(app, lento)
+    assert not lento.controllo.annullato.is_set()                   # non subito: potrebbe essere un reload
+    assert _aspetta(lento.controllo.annullato.is_set)
+    assert _aspetta(lambda: app.state.download["corrente"] is None)
+
+
+def test_chi_segue_tiene_vivo_il_download_oltre_la_grazia(tmp_path, monkeypatch):
+    monkeypatch.setattr("verice.server.GRAZIA_DOWNLOAD_S", 0.15)
+    lento = _Lento()
+    c, app, _ = _app(tmp_path, (_ollama(),), scarica=lento)
+    _scarica_e_ricarica(app, lento)
+    inizio = time.monotonic()
+    asyncio.run(_apri_e_lascia(app, "/api/modelli/scarica/segui", metodo="GET",
+                               finche=lambda: time.monotonic() - inizio > 0.6))
+    assert not lento.controllo.annullato.is_set()
+    assert _aspetta(lento.controllo.annullato.is_set)               # e poi, andata via anche lei, si ferma
+
+
+def test_segui_senza_download(tmp_path):
+    c, _, _ = _app(tmp_path, (_ollama(),))
+    assert c.get("/api/modelli/scarica/segui").status_code == 409
+
+
+def test_segui_riceve_errore_e_annullamento(tmp_path):
+    lento = _Lento()
+    c, app, _ = _app(tmp_path, (_ollama(),), scarica=lento)
+    _scarica_e_ricarica(app, lento)
+    altro = TestClient(app, base_url="http://127.0.0.1:7870", headers={"X-Verice": "1"})
+    threading.Timer(0.2, lambda: altro.post("/api/modelli/scarica/annulla")).start()
+    assert _eventi(c.get("/api/modelli/scarica/segui"))[-1] == {"tipo": "annullato"}

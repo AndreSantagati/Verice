@@ -1,6 +1,16 @@
 {
   "versione": 1,
-  "nota": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato. Sessione del 12-14/12/2026 (M5 Pro, 24 GiB unificati, Ollama locale): i profili per scheda restano questi, confermati sia dai benchmark pubblici (Gemma 4 12B IFEval 97,2% e LiveCodeBench 72,0%; Qwen 3.5 9B SWE-bench 50-51,2% e BFCL 62,8%; Devstral Small 2 SWE-bench 56-68%; Gemma 4 26B-A4B GPQA Diamond 82,3%) sia dalle prove dal vivo sul compito «codice» (qwen3.5:9b 9/9 test in 47,8 s contro gemma4:12b 0/1 in 225,2 s). gpt-oss:20b non compare in nessun elenco di preferenze e devstral-small-2 solo nel codice: NON sono per questo irraggiungibili, consiglia() li instrada come ultimo ripiego per i compiti che non li nominano (_prefissi_compito, 12/12). info_kv di qwen3.5:4b e qwen3.5:9b: letti da /api/show su Apple Silicon, dove i tag sono MLX (architettura qwen3_5, 32 strati, embedding 2560/4096, contesto 262144, 3,97/7,64 GB di file) e non dichiarano le teste KV; senza quelle la cache non si stima e la memoria resta «stimata grossolanamente» (1,1 x file + 1 GiB). dimensione_gb resta quella dei tag GGUF della libreria, che è la fonte dichiarata qui sopra.",
+  "aggiornato_il": "2026-12-15",
+  "nota": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato. Sessione del 12-14/12/2026 (M5 Pro, 24 GiB unificati, Ollama locale): i profili per scheda restano questi, confermati sia dai benchmark pubblici (Gemma 4 12B IFEval 97,2% e LiveCodeBench 72,0%; Qwen 3.5 9B SWE-bench 50-51,2% e BFCL 62,8%; Devstral Small 2 SWE-bench 56-68%; Gemma 4 26B-A4B GPQA Diamond 82,3%) sia dalle prove dal vivo sul compito «codice» (qwen3.5:9b 9/9 test in 47,8 s contro gemma4:12b 0/1 in 225,2 s). Un modello che l'elenco di un compito non nomina NON è irraggiungibile: consiglia() lo instrada come ultimo ripiego (_prefissi_compito, 12/12). info_kv di qwen3.5:4b e qwen3.5:9b: letti da /api/show su Apple Silicon, dove i tag sono MLX (architettura qwen3_5, 32 strati, embedding 2560/4096, contesto 262144, 3,97/7,64 GB di file) e non dichiarano le teste KV; senza quelle la cache non si stima e la memoria resta «stimata grossolanamente» (1,1 x file + 1 GiB). dimensione_gb resta quella dei tag GGUF della libreria, che è la fonte dichiarata qui sopra. Dal 15/12/2026 questo file lo scrive scripts/genera_catalogo.py da scripts/sorgenti_catalogo.json: non modificarlo a mano. benchmark.punteggi = media pesata 0-100 di prove pubbliche, quasi tutte dichiarate dai produttori: serve a ordinare, non è una misura di Verice. parametri_attivi_b = parametri usati a ogni token.",
+  "fonti_benchmark": [
+    {"nome": "LiveBench", "url": "https://livebench.ai/"},
+    {"nome": "Hugging Face", "url": "https://huggingface.co/"},
+    {"nome": "ExtractBench"},
+    {"nome": "rapporto tecnico Gemma 4"},
+    {"nome": "scheda di Qwen 3.5"},
+    {"nome": "scheda di Qwen 3.8"},
+    {"nome": "scheda ufficiale"}
+  ],
   "modelli": [
     {
       "tag": "gemma4:e4b",
@@ -12,12 +22,32 @@
       "descrizione": "Leggero e veloce, scrive bene in italiano. Il riferimento per i portatili senza scheda video (misurato su T1 emulata).",
       "ruoli": ["chat", "rapporto", "T1"],
       "misto_ammesso_interattivo": false,
+      "fascia_minima": "T1",
+      "parametri_b": 8.0,
+      "parametri_attivi_b": 4.0,
       "info_kv": {
-        "general.architecture": "gemma4", "gemma4.block_count": 42, "gemma4.attention.head_count": 8,
-        "gemma4.attention.head_count_kv": 2, "gemma4.attention.key_length": 512, "gemma4.attention.value_length": 512,
-        "gemma4.attention.key_length_swa": 256, "gemma4.attention.value_length_swa": 256,
-        "gemma4.attention.sliding_window": 512, "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
+        "general.architecture": "gemma4",
+        "gemma4.block_count": 42,
+        "gemma4.attention.head_count": 8,
+        "gemma4.attention.head_count_kv": 2,
+        "gemma4.attention.key_length": 512,
+        "gemma4.attention.value_length": 512,
+        "gemma4.attention.key_length_swa": 256,
+        "gemma4.attention.value_length_swa": 256,
+        "gemma4.attention.sliding_window": 512,
+        "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
         "gemma4.embedding_length": 2560
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 58.2, "codice": 47.9, "chat": 50.2, "sicurezza_analisi": 52.5, "sicurezza_report": 55.6},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 52.0, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 44.0, "fonte": "rapporto tecnico Gemma 4"},
+          "mmlu_pro": {"valore": 69.4, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 58.6, "fonte": "scheda ufficiale"},
+          "extractbench": {"valore": 69.64, "fonte": "ExtractBench"}
+        }
       }
     },
     {
@@ -30,12 +60,32 @@
       "descrizione": "Un buon equilibrio fra qualità e velocità, buono in italiano. Sta tutto in una scheda video da 12 GB.",
       "ruoli": ["chat", "T2"],
       "misto_ammesso_interattivo": false,
+      "fascia_minima": "T2",
+      "parametri_b": 12.0,
+      "parametri_attivi_b": 12.0,
       "info_kv": {
-        "general.architecture": "gemma4", "gemma4.block_count": 48, "gemma4.attention.head_count": 16,
-        "gemma4.attention.head_count_kv": [8, 8, 8, 8, 8, 1], "gemma4.attention.key_length": 512,
-        "gemma4.attention.value_length": 512, "gemma4.attention.key_length_swa": 256, "gemma4.attention.value_length_swa": 256,
-        "gemma4.attention.sliding_window": 1024, "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
+        "general.architecture": "gemma4",
+        "gemma4.block_count": 48,
+        "gemma4.attention.head_count": 16,
+        "gemma4.attention.head_count_kv": [8, 8, 8, 8, 8, 1],
+        "gemma4.attention.key_length": 512,
+        "gemma4.attention.value_length": 512,
+        "gemma4.attention.key_length_swa": 256,
+        "gemma4.attention.value_length_swa": 256,
+        "gemma4.attention.sliding_window": 1024,
+        "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
         "gemma4.embedding_length": 3840
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 64.1, "codice": 62.1, "chat": 80.3, "sicurezza_analisi": 63.3, "sicurezza_report": 69.8},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 72.0, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 74.0, "fonte": "rapporto tecnico Gemma 4"},
+          "mmlu_pro": {"valore": 77.2, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 78.8, "fonte": "scheda ufficiale"},
+          "extractbench": {"valore": 45.39, "fonte": "ExtractBench"}
+        }
       }
     },
     {
@@ -48,17 +98,37 @@
       "descrizione": "Il più capace fra quelli provati con Verice (rapporto misurato su T3, T2 e T1 emulate). Mixture of experts: 4B parametri attivi su 25B.",
       "ruoli": ["rapporto", "codice", "chat", "T3"],
       "misto_ammesso_interattivo": true,
+      "fascia_minima": "T3",
+      "parametri_b": 25.8,
+      "parametri_attivi_b": 4.0,
       "info_kv": {
-        "general.architecture": "gemma4", "gemma4.block_count": 30, "gemma4.attention.head_count": 16,
-        "gemma4.attention.head_count_kv": [8, 8, 8, 8, 8, 2], "gemma4.attention.key_length": 512,
-        "gemma4.attention.value_length": 512, "gemma4.attention.key_length_swa": 256, "gemma4.attention.value_length_swa": 256,
-        "gemma4.attention.sliding_window": 1024, "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
+        "general.architecture": "gemma4",
+        "gemma4.block_count": 30,
+        "gemma4.attention.head_count": 16,
+        "gemma4.attention.head_count_kv": [8, 8, 8, 8, 8, 2],
+        "gemma4.attention.key_length": 512,
+        "gemma4.attention.value_length": 512,
+        "gemma4.attention.key_length_swa": 256,
+        "gemma4.attention.value_length_swa": 256,
+        "gemma4.attention.sliding_window": 1024,
+        "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
         "gemma4.embedding_length": 2816
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 79.1, "codice": 65.8, "chat": 81.8, "sicurezza_analisi": 70.5, "sicurezza_report": 81.1},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 77.1, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 72.0, "fonte": "rapporto tecnico Gemma 4"},
+          "mmlu_pro": {"valore": 82.6, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 82.3, "fonte": "scheda ufficiale"},
+          "extractbench": {"valore": 70.27, "fonte": "ExtractBench"}
+        }
       }
     },
     {
       "tag": "qwen3.5:4b",
-      "motivo": "Il più leggero del catalogo, per i computer con poca memoria. Non ancora provato con Verice.",
+      "motivo": "Leggero, per i computer con poca memoria. Non ancora provato con Verice.",
       "prefisso": "qwen3.5:4b",
       "famiglia": "Qwen 3.5",
       "nome": "Qwen 3.5 4B",
@@ -66,13 +136,31 @@
       "descrizione": "Molto leggero: per i computer con poca memoria. Non misurato con Verice.",
       "ruoli": ["chat", "T0"],
       "misto_ammesso_interattivo": false,
+      "fascia_minima": "T0",
+      "parametri_b": 4.66,
+      "parametri_attivi_b": 4.66,
       "info_kv": {
-        "general.architecture": "qwen3_5", "qwen3_5.block_count": 32,
-        "qwen3_5.embedding_length": 2560, "qwen3_5.context_length": 262144
+        "general.architecture": "qwen3_5",
+        "qwen3_5.block_count": 32,
+        "qwen3_5.embedding_length": 2560,
+        "qwen3_5.context_length": 262144
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 77.4, "codice": 51.1, "chat": 69.4, "sicurezza_analisi": 69.1, "sicurezza_report": 75.7},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 55.8, "fonte": "scheda ufficiale"},
+          "bfcl": {"valore": 50.3, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 59.2, "fonte": "scheda ufficiale"},
+          "mmlu_pro": {"valore": 79.1, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 76.2, "fonte": "scheda ufficiale"},
+          "extractbench": {"valore": 82.43, "fonte": "ExtractBench"}
+        }
       }
     },
     {
       "tag": "qwen3.5:9b",
+      "motivo": "Compatto, adatto anche al codice. Non ancora provato con Verice.",
       "prefisso": "qwen3.5:9b",
       "famiglia": "Qwen 3.5",
       "nome": "Qwen 3.5 9B",
@@ -80,13 +168,31 @@
       "descrizione": "Compatto, pensato anche per il codice; sta tutto in una scheda video da 8-12 GB. Non misurato con Verice.",
       "ruoli": ["codice", "chat", "T2"],
       "misto_ammesso_interattivo": false,
+      "fascia_minima": "T2",
+      "parametri_b": 9.65,
+      "parametri_attivi_b": 9.65,
       "info_kv": {
-        "general.architecture": "qwen3_5", "qwen3_5.block_count": 32,
-        "qwen3_5.embedding_length": 4096, "qwen3_5.context_length": 262144
+        "general.architecture": "qwen3_5",
+        "qwen3_5.block_count": 32,
+        "qwen3_5.embedding_length": 4096,
+        "qwen3_5.context_length": 262144
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 83.8, "codice": 61.0, "chat": 76.0, "sicurezza_analisi": 83.8, "sicurezza_report": 82.4},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 65.6, "fonte": "scheda ufficiale"},
+          "bfcl": {"valore": 66.1, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 64.5, "fonte": "scheda ufficiale"},
+          "mmlu_pro": {"valore": 82.5, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 81.7, "fonte": "scheda ufficiale"},
+          "extractbench": {"valore": 86.1, "fonte": "ExtractBench"}
+        }
       }
     },
     {
       "tag": "gpt-oss:20b",
+      "motivo": "Orientato al ragionamento, per i computer con molta memoria. Non ancora provato con Verice.",
       "prefisso": "gpt-oss",
       "famiglia": "gpt-oss",
       "nome": "gpt-oss 20B",
@@ -94,14 +200,33 @@
       "descrizione": "Modello aperto di OpenAI, mixture of experts (circa 3,6B parametri attivi), orientato al ragionamento. Non misurato con Verice.",
       "ruoli": ["chat", "T3"],
       "misto_ammesso_interattivo": false,
+      "fascia_minima": "T3",
+      "parametri_b": 20.9,
+      "parametri_attivi_b": 3.6,
       "info_kv": {
-        "general.architecture": "gptoss", "gptoss.block_count": 24, "gptoss.attention.head_count": 64,
-        "gptoss.attention.head_count_kv": 8, "gptoss.attention.key_length": 64, "gptoss.attention.value_length": 64,
+        "general.architecture": "gptoss",
+        "gptoss.block_count": 24,
+        "gptoss.attention.head_count": 64,
+        "gptoss.attention.head_count_kv": 8,
+        "gptoss.attention.key_length": 64,
+        "gptoss.attention.value_length": 64,
         "gptoss.embedding_length": 2880
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 64.9, "codice": 68.5, "chat": 71.0, "sicurezza_analisi": 60.9, "sicurezza_report": 67.5},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 74.6, "fonte": "scheda di Qwen 3.5"},
+          "ifbench": {"valore": 65.1, "fonte": "scheda di Qwen 3.5"},
+          "mmlu_pro": {"valore": 74.8, "fonte": "scheda di Qwen 3.5"},
+          "gpqa": {"valore": 71.5, "fonte": "scheda ufficiale"},
+          "swe_bench": {"valore": 60.7, "fonte": "scheda ufficiale"}
+        }
       }
     },
     {
       "tag": "devstral-small-2:24b",
+      "motivo": "Specializzato nel codice, per i computer con molta memoria. Non ancora provato con Verice.",
       "prefisso": "devstral-small-2",
       "famiglia": "Devstral (Mistral)",
       "nome": "Devstral Small 2 24B",
@@ -109,31 +234,502 @@
       "descrizione": "Specializzato nel codice. Denso da 24B: su una scheda video da 16 GB gira in parte sul processore. Non misurato con Verice.",
       "ruoli": ["codice", "T3"],
       "misto_ammesso_interattivo": false,
+      "fascia_minima": "T3",
+      "parametri_b": 24.0,
+      "parametri_attivi_b": 24.0,
       "info_kv": {
-        "general.architecture": "mistral3", "mistral3.block_count": 40, "mistral3.attention.head_count": 32,
-        "mistral3.attention.head_count_kv": 8, "mistral3.attention.key_length": 128, "mistral3.attention.value_length": 128,
+        "general.architecture": "mistral3",
+        "mistral3.block_count": 40,
+        "mistral3.attention.head_count": 32,
+        "mistral3.attention.head_count_kv": 8,
+        "mistral3.attention.key_length": 128,
+        "mistral3.attention.value_length": 128,
         "mistral3.embedding_length": 5120
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 47.5, "codice": 53.7, "chat": 47.5, "sicurezza_analisi": 47.5, "sicurezza_report": 47.5},
+        "confidenza": 0.95,
+        "misure": {"swe_bench": {"valore": 68.0, "fonte": "scheda ufficiale"}}
+      }
+    },
+    {
+      "tag": "qwen3.5:2b",
+      "motivo": "Molto leggero: parte anche con poca memoria libera. Non ancora provato con Verice.",
+      "prefisso": "qwen3.5:2b",
+      "famiglia": "Qwen 3.5",
+      "nome": "Qwen 3.5 2B",
+      "dimensione_gb": 2.68,
+      "descrizione": "Molto leggero: per i portatili con poca memoria libera. Le risposte sono più semplici di quelle di un modello grande. Non misurato con Verice.",
+      "ruoli": ["chat", "T0"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T0",
+      "parametri_b": 2.27,
+      "parametri_attivi_b": 2.27,
+      "info_kv": {
+        "general.architecture": "qwen35",
+        "qwen35.block_count": 24,
+        "qwen35.context_length": 262144,
+        "qwen35.embedding_length": 2048,
+        "qwen35.attention.head_count": 8,
+        "qwen35.attention.head_count_kv": 2,
+        "qwen35.attention.key_length": 256,
+        "qwen35.attention.value_length": 256,
+        "qwen35.full_attention_interval": 4,
+        "qwen35.ssm.conv_kernel": 4,
+        "qwen35.ssm.group_count": 16,
+        "qwen35.ssm.inner_size": 4096,
+        "qwen35.ssm.state_size": 128
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 52.0, "codice": 47.9, "chat": 45.2, "sicurezza_analisi": 45.0, "sicurezza_report": 49.8},
+        "confidenza": 1.0,
+        "misure": {
+          "bfcl": {"valore": 43.6, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 41.3, "fonte": "scheda ufficiale"},
+          "mmlu_pro": {"valore": 66.5, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 51.6, "fonte": "scheda ufficiale"},
+          "extractbench": {"valore": 63.4, "fonte": "ExtractBench"}
+        }
+      }
+    },
+    {
+      "tag": "lfm3:1.7b",
+      "motivo": "Il più leggero del catalogo: risponde in fretta anche sui computer modesti. Non ancora provato con Verice.",
+      "prefisso": "lfm3:1.7b",
+      "famiglia": "LFM 3",
+      "nome": "LFM3 1.7B",
+      "dimensione_gb": 1.1,
+      "descrizione": "Il più leggero del catalogo, pensato per girare sul processore. I risultati pubblici sono quelli dichiarati dal produttore. Non misurato con Verice.",
+      "ruoli": ["chat", "codice", "T0"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T0",
+      "parametri_b": 1.73,
+      "parametri_attivi_b": 1.73,
+      "info_kv": {
+        "general.architecture": "lfm3",
+        "lfm3.block_count": 24,
+        "lfm3.context_length": 262144,
+        "lfm3.embedding_length": 2048,
+        "lfm3.attention.head_count": 16,
+        "lfm3.attention.head_count_kv": [0, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0],
+        "lfm3.attention.key_length": 128,
+        "lfm3.attention.value_length": 128,
+        "lfm3.attention.sliding_window": 256,
+        "lfm3.attention.sliding_window_pattern": [
+          false,
+          false,
+          false,
+          false,
+          true,
+          false,
+          false,
+          false,
+          true,
+          false,
+          false,
+          false,
+          true,
+          false,
+          false,
+          false,
+          true,
+          false,
+          false,
+          false,
+          true,
+          false,
+          false,
+          false
+        ]
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 61.5, "codice": 67.1, "chat": 69.1, "sicurezza_analisi": 75.9, "sicurezza_report": 65.4},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 73.46, "fonte": "scheda ufficiale"},
+          "bfcl": {"valore": 71.39, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 73.03, "fonte": "Hugging Face", "letta_il": "2026-12-15"},
+          "gpqa": {"valore": 63.37, "fonte": "Hugging Face", "letta_il": "2026-12-15"},
+          "swe_bench": {"valore": 43.4, "fonte": "Hugging Face", "letta_il": "2026-12-15"}
+        }
+      }
+    },
+    {
+      "tag": "granite4.2:3b",
+      "motivo": "Leggero e attento alle istruzioni, per i computer con poca memoria. Non ancora provato con Verice.",
+      "prefisso": "granite4.2:3b",
+      "famiglia": "Granite 4.2",
+      "nome": "Granite 4.2 3B",
+      "dimensione_gb": 2.24,
+      "descrizione": "Modello aperto di IBM, leggero e attento alle istruzioni. Non misurato con Verice.",
+      "ruoli": ["chat", "codice", "T0"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T0",
+      "parametri_b": 3.66,
+      "parametri_attivi_b": 3.66,
+      "info_kv": {
+        "general.architecture": "granite",
+        "granite.block_count": 40,
+        "granite.context_length": 131072,
+        "granite.embedding_length": 2560,
+        "granite.attention.head_count": 40,
+        "granite.attention.head_count_kv": 8
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 66.1, "codice": 61.4, "chat": 71.5, "sicurezza_analisi": 61.2, "sicurezza_report": 70.1},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 69.71, "fonte": "scheda ufficiale"},
+          "bfcl": {"valore": 52.41, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 74.33, "fonte": "scheda ufficiale"},
+          "mmlu_pro": {"valore": 67.84, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 54.8, "fonte": "scheda ufficiale"}
+        }
+      }
+    },
+    {
+      "tag": "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q4_K_M",
+      "motivo": "Veloce sul processore, per i portatili con memoria libera a sufficienza. Non ancora provato con Verice.",
+      "prefisso": "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
+      "famiglia": "Nemotron 3.5",
+      "nome": "Nemotron 3.5 Bolt E4B",
+      "dimensione_gb": 6.18,
+      "descrizione": "Modello NVIDIA derivato da Gemma 4 E4B. Nonostante il «4GB» nel nome il file pesa 6,2 GB, e Ollama scarica anche il modulo per le immagini (circa 1 GB in più). Non misurato con Verice.",
+      "ruoli": ["chat", "T1"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T1",
+      "parametri_b": 7.52,
+      "parametri_attivi_b": 4.0,
+      "info_kv": {
+        "general.architecture": "gemma4",
+        "gemma4.block_count": 42,
+        "gemma4.attention.head_count": 8,
+        "gemma4.attention.head_count_kv": 2,
+        "gemma4.attention.key_length": 512,
+        "gemma4.attention.value_length": 512,
+        "gemma4.attention.key_length_swa": 256,
+        "gemma4.attention.value_length_swa": 256,
+        "gemma4.attention.sliding_window": 512,
+        "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
+        "gemma4.embedding_length": 2560,
+        "gemma4.context_length": 65536
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 54.1, "codice": 47.5, "chat": 57.5, "sicurezza_analisi": 51.9, "sicurezza_report": 56.4},
+        "confidenza": 0.95,
+        "misure": {"ifbench": {"valore": 64.0, "fonte": "scheda ufficiale"}}
+      }
+    },
+    {
+      "tag": "granite4.2:8b",
+      "motivo": "Attento alle istruzioni, più capace ma più lento dei modelli piccoli. Non ancora provato con Verice.",
+      "prefisso": "granite4.2:8b",
+      "famiglia": "Granite 4.2",
+      "nome": "Granite 4.2 8B",
+      "dimensione_gb": 5.35,
+      "descrizione": "Modello aperto di IBM, attento alle istruzioni. Denso: sul processore è più lento di Gemma 4 E4B. Non misurato con Verice.",
+      "ruoli": ["chat", "codice", "T1"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T1",
+      "parametri_b": 8.79,
+      "parametri_attivi_b": 8.79,
+      "info_kv": {
+        "general.architecture": "granite",
+        "granite.block_count": 40,
+        "granite.context_length": 131072,
+        "granite.embedding_length": 4096,
+        "granite.attention.head_count": 32,
+        "granite.attention.head_count_kv": 8
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 71.7, "codice": 64.7, "chat": 79.8, "sicurezza_analisi": 66.2, "sicurezza_report": 76.6},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 73.24, "fonte": "scheda ufficiale"},
+          "bfcl": {"valore": 52.39, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 79.33, "fonte": "scheda ufficiale"},
+          "mmlu_pro": {"valore": 74.04, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 64.14, "fonte": "scheda ufficiale"},
+          "swe_bench": {"valore": 47.67, "fonte": "scheda ufficiale"}
+        }
+      }
+    },
+    {
+      "tag": "qwen3.6:27b",
+      "motivo": "Molto capace, per i computer con molta memoria. Non ancora provato con Verice.",
+      "prefisso": "qwen3.6:27b",
+      "famiglia": "Qwen 3.6",
+      "nome": "Qwen 3.6 27B",
+      "dimensione_gb": 17.77,
+      "descrizione": "Denso da 27B, forte nel codice: serve una scheda video da 24 GB, altrimenti gira in parte sul processore. Non misurato con Verice.",
+      "ruoli": ["codice", "T3"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T3",
+      "parametri_b": 27.8,
+      "parametri_attivi_b": 27.8,
+      "info_kv": {
+        "general.architecture": "qwen35",
+        "qwen35.block_count": 65,
+        "qwen35.context_length": 262144,
+        "qwen35.embedding_length": 5120,
+        "qwen35.attention.head_count": 24,
+        "qwen35.attention.head_count_kv": 4,
+        "qwen35.attention.key_length": 256,
+        "qwen35.attention.value_length": 256,
+        "qwen35.full_attention_interval": 4,
+        "qwen35.ssm.conv_kernel": 4,
+        "qwen35.ssm.group_count": 16,
+        "qwen35.ssm.inner_size": 6144,
+        "qwen35.ssm.state_size": 128
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 72.7, "codice": 82.2, "chat": 81.9, "sicurezza_analisi": 68.1, "sicurezza_report": 75.8},
+        "confidenza": 1.0,
+        "misure": {
+          "livebench_if": {"valore": 53.23, "fonte": "LiveBench", "letta_il": "2026-12-15"},
+          "livebench_code": {"valore": 71.78, "fonte": "LiveBench", "letta_il": "2026-12-15"},
+          "livecodebench": {"valore": 83.9, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 69.1, "fonte": "scheda di Qwen 3.8"},
+          "mmlu_pro": {"valore": 86.2, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 87.8, "fonte": "scheda ufficiale"},
+          "swe_bench": {"valore": 77.2, "fonte": "scheda ufficiale"}
+        }
+      }
+    },
+    {
+      "tag": "qwen3.8:27b",
+      "motivo": "Fra i più capaci del catalogo, per i computer con molta memoria. Non ancora provato con Verice.",
+      "prefisso": "qwen3.8:27b",
+      "famiglia": "Qwen 3.8",
+      "nome": "Qwen 3.8 27B",
+      "dimensione_gb": 17.74,
+      "descrizione": "Denso da 27B, fra i migliori nei risultati pubblici: serve una scheda video da 24 GB, altrimenti gira in parte sul processore. Non misurato con Verice.",
+      "ruoli": ["codice", "chat", "T3"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T3",
+      "parametri_b": 27.8,
+      "parametri_attivi_b": 27.8,
+      "info_kv": {
+        "general.architecture": "qwen35",
+        "qwen35.block_count": 65,
+        "qwen35.context_length": 262144,
+        "qwen35.embedding_length": 5120,
+        "qwen35.attention.head_count": 24,
+        "qwen35.attention.head_count_kv": 4,
+        "qwen35.attention.key_length": 256,
+        "qwen35.attention.value_length": 256,
+        "qwen35.full_attention_interval": 4,
+        "qwen35.ssm.conv_kernel": 4,
+        "qwen35.ssm.group_count": 16,
+        "qwen35.ssm.inner_size": 6144,
+        "qwen35.ssm.state_size": 128
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 82.0, "codice": 78.0, "chat": 83.2, "sicurezza_analisi": 80.6, "sicurezza_report": 82.6},
+        "confidenza": 1.0,
+        "misure": {
+          "livebench_if": {"valore": 72.66, "fonte": "LiveBench", "letta_il": "2026-12-15"},
+          "livebench_code": {"valore": 75.69, "fonte": "LiveBench", "letta_il": "2026-12-15"},
+          "livecodebench": {"valore": 90.3, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 79.5, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 89.2, "fonte": "scheda ufficiale"},
+          "extractbench": {"valore": 89.75, "fonte": "ExtractBench"}
+        }
+      }
+    },
+    {
+      "tag": "gemma4:31b",
+      "motivo": "Il più grande della famiglia Gemma 4, per i computer con molta memoria. Non ancora provato con Verice.",
+      "prefisso": "gemma4:31b",
+      "famiglia": "Gemma 4",
+      "nome": "Gemma 4 31B",
+      "dimensione_gb": 20.39,
+      "descrizione": "Denso da 31B: serve una scheda video da 24 GB, altrimenti gira in parte sul processore e con calma. Non misurato con Verice.",
+      "ruoli": ["chat", "rapporto", "T3"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T3",
+      "parametri_b": 31.3,
+      "parametri_attivi_b": 31.3,
+      "info_kv": {
+        "general.architecture": "gemma4",
+        "gemma4.block_count": 60,
+        "gemma4.attention.head_count": 32,
+        "gemma4.attention.head_count_kv": [16, 16, 16, 16, 16, 4],
+        "gemma4.attention.key_length": 512,
+        "gemma4.attention.value_length": 512,
+        "gemma4.attention.key_length_swa": 256,
+        "gemma4.attention.value_length_swa": 256,
+        "gemma4.attention.sliding_window": 1024,
+        "gemma4.attention.sliding_window_pattern": [true, true, true, true, true, false],
+        "gemma4.embedding_length": 5376
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 75.6, "codice": 67.9, "chat": 86.3, "sicurezza_analisi": 69.1, "sicurezza_report": 79.9},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 80.0, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 76.0, "fonte": "rapporto tecnico Gemma 4"},
+          "mmlu_pro": {"valore": 85.2, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 84.3, "fonte": "scheda ufficiale"}
+        }
+      }
+    },
+    {
+      "tag": "qwen3.6:35b",
+      "motivo": "Grande ma scattante, per i computer con molta memoria. Non ancora provato con Verice.",
+      "prefisso": "qwen3.6:35b",
+      "famiglia": "Qwen 3.6",
+      "nome": "Qwen 3.6 35B-A3B",
+      "dimensione_gb": 22.62,
+      "descrizione": "Mixture of experts: 3B parametri attivi su 36B. Occupa molta memoria ma risponde in fretta. Non misurato con Verice.",
+      "ruoli": ["codice", "rapporto", "T3"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T3",
+      "parametri_b": 36.0,
+      "parametri_attivi_b": 3.0,
+      "info_kv": {
+        "general.architecture": "qwen35moe",
+        "qwen35moe.block_count": 41,
+        "qwen35moe.context_length": 262144,
+        "qwen35moe.embedding_length": 2048,
+        "qwen35moe.attention.head_count": 16,
+        "qwen35moe.attention.head_count_kv": 2,
+        "qwen35moe.attention.key_length": 256,
+        "qwen35moe.attention.value_length": 256,
+        "qwen35moe.full_attention_interval": 4,
+        "qwen35moe.ssm.conv_kernel": 4,
+        "qwen35moe.ssm.group_count": 16,
+        "qwen35moe.ssm.inner_size": 4096,
+        "qwen35moe.ssm.state_size": 128
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 79.1, "codice": 76.3, "chat": 67.1, "sicurezza_analisi": 69.3, "sicurezza_report": 75.0},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 80.4, "fonte": "scheda ufficiale"},
+          "mmlu_pro": {"valore": 85.2, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 86.0, "fonte": "scheda ufficiale"},
+          "extractbench": {"valore": 88.5, "fonte": "ExtractBench"},
+          "swe_bench": {"valore": 73.4, "fonte": "scheda ufficiale"}
+        }
       }
     }
   ],
   "preferenze": {
-    "rapporto": ["gemma4:26b-a4b", "gemma4:12b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
-    "codice": ["devstral-small-2", "qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"],
-    "chat": ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
-    "sicurezza_analisi": ["qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"],
-    "sicurezza_report": ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"]
+    "rapporto": [
+      "gemma4:26b-a4b",
+      "qwen3.8:27b",
+      "qwen3.6:35b",
+      "gemma4:12b",
+      "qwen3.5:9b",
+      "granite4.2:8b",
+      "gemma4:e4b",
+      "qwen3.5:4b",
+      "granite4.2:3b",
+      "lfm3:1.7b",
+      "qwen3.5:2b"
+    ],
+    "codice": [
+      "devstral-small-2",
+      "qwen3.6:27b",
+      "qwen3.8:27b",
+      "qwen3.6:35b",
+      "gpt-oss",
+      "qwen3.5:9b",
+      "gemma4:26b-a4b",
+      "gemma4:12b",
+      "granite4.2:8b",
+      "lfm3:1.7b",
+      "granite4.2:3b",
+      "qwen3.5:4b",
+      "qwen3.5:2b"
+    ],
+    "chat": [
+      "gemma4:12b",
+      "gemma4:31b",
+      "qwen3.8:27b",
+      "qwen3.6:27b",
+      "gemma4:26b-a4b",
+      "qwen3.5:9b",
+      "granite4.2:8b",
+      "gemma4:e4b",
+      "granite4.2:3b",
+      "qwen3.5:4b",
+      "lfm3:1.7b",
+      "qwen3.5:2b"
+    ],
+    "sicurezza_analisi": [
+      "qwen3.5:9b",
+      "qwen3.8:27b",
+      "gemma4:26b-a4b",
+      "gemma4:12b",
+      "granite4.2:8b",
+      "lfm3:1.7b",
+      "qwen3.5:4b",
+      "granite4.2:3b",
+      "qwen3.5:2b"
+    ],
+    "sicurezza_report": [
+      "gemma4:12b",
+      "qwen3.8:27b",
+      "gemma4:26b-a4b",
+      "qwen3.5:9b",
+      "gemma4:31b",
+      "granite4.2:8b",
+      "gemma4:e4b",
+      "qwen3.5:4b",
+      "granite4.2:3b",
+      "lfm3:1.7b",
+      "qwen3.5:2b"
+    ]
   },
   "preferenze_cpu": {
-    "rapporto": ["gemma4:e4b"],
-    "codice": ["gemma4:e4b", "qwen3.5:9b", "gemma4:12b", "qwen3.5:4b"],
-    "chat": ["gemma4:e4b", "qwen3.5:9b", "gemma4:12b", "qwen3.5:4b"],
-    "sicurezza_analisi": ["qwen3.5:4b", "qwen3.5:9b", "gemma4:e4b", "gemma4:12b"],
-    "sicurezza_report": ["gemma4:e4b", "qwen3.5:9b", "gemma4:12b"]
+    "rapporto": ["gemma4:e4b", "qwen3.5:4b", "granite4.2:3b", "lfm3:1.7b", "granite4.2:8b", "qwen3.5:2b"],
+    "codice": [
+      "lfm3:1.7b",
+      "granite4.2:3b",
+      "granite4.2:8b",
+      "qwen3.5:4b",
+      "qwen3.5:2b",
+      "gemma4:e4b",
+      "qwen3.5:9b",
+      "gemma4:12b"
+    ],
+    "chat": [
+      "granite4.2:3b",
+      "lfm3:1.7b",
+      "granite4.2:8b",
+      "qwen3.5:4b",
+      "gemma4:e4b",
+      "qwen3.5:2b",
+      "qwen3.5:9b",
+      "gemma4:12b"
+    ],
+    "sicurezza_analisi": [
+      "lfm3:1.7b",
+      "qwen3.5:4b",
+      "granite4.2:3b",
+      "granite4.2:8b",
+      "gemma4:e4b",
+      "qwen3.5:2b",
+      "qwen3.5:9b",
+      "gemma4:12b"
+    ],
+    "sicurezza_report": [
+      "qwen3.5:4b",
+      "granite4.2:3b",
+      "lfm3:1.7b",
+      "granite4.2:8b",
+      "gemma4:e4b",
+      "qwen3.5:2b",
+      "qwen3.5:9b",
+      "gemma4:12b"
+    ]
   },
   "download_per_fascia": {
-    "T3": ["gemma4:26b-a4b-it-qat", "gemma4:12b"],
-    "T2": ["gemma4:12b", "gemma4:e4b"],
-    "T1": ["gemma4:e4b"],
-    "T0": ["gemma4:e4b", "qwen3.5:4b"]
+    "T0": ["gemma4:e4b", "qwen3.5:4b", "granite4.2:3b", "lfm3:1.7b"],
+    "T1": ["gemma4:e4b", "granite4.2:3b", "lfm3:1.7b", "granite4.2:8b"],
+    "T2": ["gemma4:12b", "gemma4:e4b", "granite4.2:8b", "qwen3.5:9b"],
+    "T3": ["gemma4:26b-a4b-it-qat", "gemma4:12b", "gemma4:31b", "qwen3.8:27b"]
   }
 }

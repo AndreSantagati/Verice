@@ -1,0 +1,417 @@
+"""scripts/genera_catalogo.py: il catalogo rigenerato ogni settimana dai benchmark pubblici. Offline:
+le risposte delle sorgenti sono campioni ridotti, la rete è una funzione finta."""
+import copy
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+from verice import hardware
+
+RADICE = Path(__file__).resolve().parents[1]
+GIB = 2 ** 30
+
+
+def _carica():
+    spec = importlib.util.spec_from_file_location("genera_catalogo", RADICE / "scripts" / "genera_catalogo.py")
+    modulo = importlib.util.module_from_spec(spec)
+    sys.modules["genera_catalogo"] = modulo
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+G = _carica()
+SORGENTI = G.carica_sorgenti()
+OGGI = "2026-12-21"
+
+
+@pytest.fixture
+def precedente():
+    return json.loads(hardware.PERCORSO_CATALOGO.read_text(encoding="utf-8"))
+
+
+# ── campioni delle sorgenti, nella forma vera letta il 15/12/2026 ─────────────
+
+LIVEBENCH_CSV = """model,code_completion,code_generation,javascript,paraphrase,simplify,story_generation,summarize,tablejoin
+qwen3.6-27b,71.739,71.831,54.545,49.433,50.733,60.133,52.617,42.846
+modello-cloud,90,90,90,90,90,90,90,90
+qwen3.8-27b,73.913,77.465,,74.9,66.7,73.1,75.933,n/d
+"""
+LIVEBENCH_CATEGORIE = {"Coding": ["code_generation", "code_completion"], "Agentic Coding": ["javascript"],
+                       "Data Analysis": ["tablejoin"], "IF": ["paraphrase", "simplify", "story_generation", "summarize"]}
+EVALPLUS = {"Qwen3.5-9B": {"link": "x", "pass@1": {"humaneval": 90.0, "humaneval+": 84.0, "mbpp": 82.0, "mbpp+": 74.0}},
+            "Vuoto": {"pass@1": {"humaneval": None, "humaneval+": None, "mbpp+": None}}, "Rotto": None}
+LIVECODEBENCH = {"models": [], "date_marks": [], "performances": [
+    {"question_id": "a", "model": "Qwen3.5-9B", "date": 1735689600000, "pass@1": 100.0},
+    {"question_id": "b", "model": "Qwen3.5-9B", "date": 1735689600000, "pass@1": 40.0},
+    {"question_id": "vecchia", "model": "Qwen3.5-9B", "date": 1682899200000, "pass@1": 0.0},
+    {"question_id": "c", "model": "Altro", "date": 1735689600000, "pass@1": None}]}
+BFCL_CSV = """Rank,Overall Acc,Model,Model Link,Organization
+1,77.47%,Claude-Opus-4-5-20251101 (FC),https://x,Anthropic
+2,61.20%,Qwen3.5-9B (FC),https://x,Qwen
+3,55.00%,Qwen3.5-9B (Prompt),https://x,Qwen
+4,N/A,Senza voto,https://x,y
+"""
+
+
+def _hf(*voci):
+    """evalResults come li restituisce Hugging Face: (dataset, task, valore, numero della pull request o None)."""
+    return {"id": "x/y", "evalResults": [
+        {"filename": "a.yaml", "verified": False}, *[
+            {"filename": "a.yaml", "verified": False, **({"pullRequest": pr} if pr else {}),
+             "data": {"dataset": {"id": d, "task_id": t}, "value": v, "date": "2026-11-01"}} for d, t, v, pr in voci]]}
+
+
+def _manifest(*strati):
+    return {"schemaVersion": 2, "layers": [{"mediaType": f"application/vnd.ollama.image.{t}", "size": s} for t, s in strati]}
+
+
+def _rete(risposte: dict, giu=(), assenti=()):
+    """`leggi` finta: url → byte. Ogni altro url risulta irraggiungibile."""
+    chiesti = []
+
+    def leggi(url):
+        chiesti.append(url)
+        if any(x in url for x in assenti):
+            raise G.NonTrovato(url)
+        for pezzo, corpo in risposte.items():
+            if pezzo in url and not any(x in url for x in giu):
+                return corpo.encode() if isinstance(corpo, str) else json.dumps(corpo).encode()
+        raise G.SorgenteGiu(f"{url}: irraggiungibile")
+    leggi.chiesti = chiesti
+    return leggi
+
+
+RISPOSTE = {"livebench.ai/v1/table_": LIVEBENCH_CSV, "livebench.ai/v1/categories_": LIVEBENCH_CATEGORIE,
+            "evalplus.github.io/results.json": EVALPLUS, "performances_generation.json": LIVECODEBENCH,
+            "data_overall.csv": BFCL_CSV}
+
+
+# ── manifesto ─────────────────────────────────────────────────────────────────
+
+def test_manifesto_copre_i_modelli_richiesti_e_ha_metadati_coerenti(precedente):
+    tag = {m["tag"]: m for m in SORGENTI["modelli"]}
+    assert {"qwen3.5:4b", "qwen3.5:9b", "gemma4:e4b", "gemma4:12b", "gemma4:26b-a4b-it-qat", "gpt-oss:20b",
+            "devstral-small-2:24b", "qwen3.5:2b", "lfm3:1.7b", "granite4.2:3b",
+            "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q4_K_M"} <= set(tag)
+    for m in SORGENTI["modelli"]:
+        arch = m["info_kv"]["general.architecture"]
+        assert 1 <= m["info_kv"][f"{arch}.block_count"] <= hardware.MAX_STRATI_KV
+        assert m["fascia_minima"] in hardware.FASCE_CATALOGO
+        assert 0 < m["parametri_attivi_b"] <= m["parametri_b"]
+        assert m["motivo"] and m["id"]["hf"]
+        for metrica, seme in m["semi"].items():                      # nessun numero senza la sua fonte
+            assert metrica in SORGENTI["metriche"] and seme["url"].startswith("https://")
+            assert isinstance(seme["valore"], (int, float))
+    assert SORGENTI["esclusi"] and all(e["tag"] and e["motivo"] for e in SORGENTI["esclusi"])
+    assert not {e["tag"] for e in SORGENTI["esclusi"]} & set(tag)
+    for compito, pesi in SORGENTI["pesi"].items():
+        assert compito in hardware.COMPITI_CATALOGO and abs(sum(pesi.values()) - 1) < 1e-9
+        assert set(pesi) <= set(SORGENTI["metriche"])
+
+
+# ── lettura dei dati pubblici ─────────────────────────────────────────────────
+
+def test_livebench_media_le_prove_di_ogni_categoria():
+    d = G.leggi_livebench(LIVEBENCH_CSV, LIVEBENCH_CATEGORIE)
+    assert d["qwen3.6-27b"]["livebench_code"] == pytest.approx((71.739 + 71.831) / 2)
+    assert d["qwen3.6-27b"]["livebench_if"] == pytest.approx((49.433 + 50.733 + 60.133 + 52.617) / 4)
+    assert set(d["qwen3.8-27b"]) == {"livebench_code", "livebench_if"}    # celle vuote o n/d: nessun numero inventato
+
+
+def test_evalplus_livecodebench_e_bfcl():
+    assert G.leggi_evalplus(EVALPLUS) == {"Qwen3.5-9B": {"evalplus": 79.0}}
+    d = G.leggi_livecodebench(LIVECODEBENCH, dal="2025-01-01")
+    assert d == {"Qwen3.5-9B": {"livecodebench": 70.0}}                  # la domanda del 2023 è fuori finestra
+    d = G.leggi_bfcl(BFCL_CSV)
+    assert d["Qwen3.5-9B (FC)"] == {"bfcl": 61.2} and "Senza voto" not in d
+
+
+def test_hugging_face_conta_solo_i_risultati_pubblicati_da_chi_possiede_il_modello():
+    """Chiunque può aprire una pull request con un numero sul repo di un altro: non deve spostare il catalogo."""
+    metriche = {m: v["hf"] for m, v in SORGENTI["metriche"].items() if v.get("hf")}
+    gpqa, ifb = ("Idavidrein/gpqa", "diamond"), ("allenai/IFBench_test", "prompt_level_loose")
+    assert G.leggi_hf(_hf((*gpqa, 99.9, 12), (*ifb, 60.0, None)), metriche) == {"ifbench": 60.0}
+    # Due valori diversi per la stessa prova (sforzo basso, alto): ambigui, non si sceglie a caso.
+    assert G.leggi_hf(_hf((*gpqa, 56.8, None), (*gpqa, 71.5, None)), metriche) == {}
+    assert G.leggi_hf({"id": "x"}, metriche) == {} and G.leggi_hf({"evalResults": None}, metriche) == {}
+
+
+def test_peso_dal_registry_di_ollama():
+    m = _manifest(("model", 5_493_439_296), ("projector", 991_552_256), ("draft", 98_653_280), ("template", 13))
+    assert G.peso_ollama(m) == pytest.approx(6.583, abs=0.001)            # ollama pull scarica tutti i layer
+    assert G.peso_ollama(_manifest()) is None                             # tag «cloud»: nessun file locale
+    assert G.peso_ollama({"errors": []}) is None
+
+
+def test_file_hugging_face_scarta_mmproj_imatrix_e_mtp():
+    file = [{"path": "README.md", "size": 1}, {"path": "mmproj-Modello-Q4_K_M.gguf", "size": 10},
+            {"path": "Modello.imatrix-Q4_K_M.gguf", "size": 20}, {"path": "Modello-mtp-Q4_K_M.gguf", "size": 30},
+            {"path": "Modello-Q8_0.gguf", "size": 900}, {"path": "Modello-Q4_K_M.gguf", "size": 500}]
+    assert G.scegli_file_hf(file, "Q4_K_M") == [file[-1]]
+    parti = [{"path": f"M-Q4_K_M-0000{i}-of-00002.gguf", "size": 7} for i in (1, 2)]
+    assert G.scegli_file_hf(parti, "Q4_K_M") == parti
+    assert G.scegli_file_hf(file[:4], "Q4_K_M") == []
+
+
+# ── punteggi ──────────────────────────────────────────────────────────────────
+
+def test_score_cpu_penalizza_i_gb_letti_per_token():
+    assert G.score_cpu(60.0, 2.2) == 60.0 and G.score_cpu(60.0, 1.1) == 60.0
+    assert G.score_cpu(60.0, 3.2) == pytest.approx(60.0 - 4.5)
+    assert G.score_cpu(60.0, 8.02) == pytest.approx(60.0 - 4.5 * 5.82)
+    # Densi: tutto il file. MoE ed E4B: la quota dei parametri attivi.
+    assert hardware.gb_attivi(8.02, 12.0, 12.0) == 8.02
+    assert hardware.gb_attivi(6.58, 8.0, 4.0) == pytest.approx(3.29)
+    assert hardware.gb_attivi(15.63, 25.8, 4.0) == pytest.approx(15.63 * 4 / 25.8)
+
+
+def test_punteggi_fra_0_e_100_e_confidenza_secondo_le_fonti():
+    estremi = {m: {"valore": v["scala"][1] + 50, "fonte": "x"} for m, v in SORGENTI["metriche"].items()}
+    alti, conf = G.punteggi(estremi, SORGENTI)
+    assert set(alti) == set(hardware.COMPITI_CATALOGO) and all(v == 100 for v in alti.values()) and conf == 1.0
+    bassi, _ = G.punteggi({m: {"valore": -10, "fonte": "x"} for m in SORGENTI["metriche"]}, SORGENTI)
+    assert all(v == 0 for v in bassi.values())
+    una, conf = G.punteggi({"ifbench": {"valore": 50.0, "fonte": "x"}}, SORGENTI)
+    assert conf == 0.95
+    due, conf = G.punteggi({"ifbench": {"valore": 50.0, "fonte": "x"}, "mmlu_pro": {"valore": 60.0, "fonte": "x"},
+                            "gpqa": {"valore": 55.0, "fonte": "x"}}, SORGENTI)
+    assert due["sicurezza_report"] > una["sicurezza_report"] > 0
+
+
+def test_una_prova_mancante_non_premia():
+    """Pubblicare solo il numero migliore non deve valere più che pubblicarli tutti."""
+    ottimo = {"valore": 80.0, "fonte": "x"}
+    solo_uno, _ = G.punteggi({"ifbench": ottimo}, SORGENTI)
+    completo, _ = G.punteggi({"ifbench": ottimo, "mmlu_pro": {"valore": 75.0, "fonte": "x"},
+                              "extractbench": {"valore": 70.0, "fonte": "x"}}, SORGENTI)
+    assert completo["sicurezza_report"] > solo_uno["sicurezza_report"]
+
+
+# ── generazione ───────────────────────────────────────────────────────────────
+
+def _genera(precedente, leggi=None, oggi=OGGI, sorgenti=SORGENTI):
+    raccolta = G.raccogli(sorgenti, leggi, precedente, oggi)
+    return G.genera(sorgenti, raccolta, precedente, oggi), raccolta
+
+
+def test_catalogo_generato_valido_compatto_e_completo(precedente):
+    nuovo, _ = _genera(precedente)
+    assert hardware.valida_catalogo_esteso(json.loads(json.dumps(nuovo))) and type(nuovo["versione"]) is int
+    testo = G.formatta(nuovo)
+    assert json.loads(testo) == nuovo and len(testo.encode()) < 40 * 1024
+    assert 12 <= len(nuovo["modelli"]) <= 25
+    assert len({m["tag"] for m in nuovo["modelli"]}) == len(nuovo["modelli"])
+    for f, elenco in nuovo["download_per_fascia"].items():
+        assert len(elenco) >= 2, f
+    for m in nuovo["modelli"]:
+        assert {"fascia_minima", "parametri_b", "parametri_attivi_b", "benchmark"} <= set(m)
+        assert G.hardware.memoria_modello(m["tag"], int(m["dimensione_gb"] * 1e9), m["info_kv"], 8192)[0] * GIB \
+            >= m["dimensione_gb"] * 1e9
+
+
+def test_preferenze_cpu_solo_modelli_per_cpu_in_ordine_di_score_cpu(precedente):
+    nuovo, _ = _genera(precedente)
+    per_pref = {m["prefisso"]: m for m in nuovo["modelli"]}
+    for compito, elenco in nuovo["preferenze_cpu"].items():
+        assert "gemma4:e4b" in elenco                                     # l'unico misurato senza scheda video
+        coda = SORGENTI["coda_cpu"].get(compito, [])                      # ripiego: pensati per la scheda video
+        assert elenco[len(elenco) - len(coda):] == coda
+        elenco = elenco[:len(elenco) - len(coda)]
+        assert all(per_pref[p]["fascia_minima"] in ("T0", "T1") for p in elenco)
+        testa = SORGENTI["testa_misurata_cpu"].get(compito)
+        resto = elenco[1:] if testa else elenco
+        assert not testa or elenco[0] == testa
+        voti = [G.score_cpu(per_pref[p]["benchmark"]["punteggi"][compito],
+                            hardware.gb_attivi(per_pref[p]["dimensione_gb"], per_pref[p]["parametri_b"],
+                                               per_pref[p]["parametri_attivi_b"])) for p in resto]
+        assert voti == sorted(voti, reverse=True), compito
+
+
+def test_le_preferenze_per_gpu_conservano_l_ordine_provato_dall_autore(precedente):
+    nuovo, _ = _genera(precedente)
+    fascia = {m["prefisso"]: m["fascia_minima"] for m in nuovo["modelli"]}
+    for compito, ancore in SORGENTI["ancore"]["preferenze"].items():
+        elenco = nuovo["preferenze"][compito]
+        assert [p for p in elenco if p in ancore] == ancore and elenco[0] == ancore[0]
+        # Un modello da portatile non scavalca quelli per scheda video per i soli numeri dichiarati.
+        piccoli = [p for p in elenco if fascia[p] in ("T0", "T1")]
+        assert elenco[-len(piccoli):] == piccoli
+    for f, ancore in SORGENTI["ancore"]["download_per_fascia"].items():
+        assert nuovo["download_per_fascia"][f][:len(ancore)] == ancore
+
+
+def test_una_misura_nuova_aggiorna_punteggi_e_peso(precedente):
+    leggi = _rete({**RISPOSTE, "library/qwen3.5/manifests/9b": _manifest(("model", 6_000_000_000), ("projector", 10**9))})
+    nuovo, raccolta = _genera(precedente, leggi)
+    m = next(x for x in nuovo["modelli"] if x["tag"] == "qwen3.5:9b")
+    assert m["dimensione_gb"] == 7.0
+    assert m["benchmark"]["misure"]["livecodebench"] == {"valore": 70.0, "fonte": "LiveCodeBench", "letta_il": OGGI}
+    assert m["benchmark"]["misure"]["bfcl"]["valore"] == 61.2
+    assert raccolta["stato"]["livebench"] == "ok"
+    assert all(u.startswith("https://") for u in leggi.chiesti)
+
+
+def test_sorgente_giu_conserva_gli_ultimi_valori_validi(precedente):
+    primo, _ = _genera(precedente, _rete(RISPOSTE))
+    dopo, raccolta = _genera(primo, _rete(RISPOSTE, giu=("performances_generation", "data_overall")), oggi="2026-12-28")
+    prima9 = next(x for x in primo["modelli"] if x["tag"] == "qwen3.5:9b")
+    dopo9 = next(x for x in dopo["modelli"] if x["tag"] == "qwen3.5:9b")
+    assert dopo9["benchmark"] == prima9["benchmark"]                      # non torna al seme, non si azzera
+    assert raccolta["stato"]["livecodebench"] != "ok" and raccolta["stato"]["evalplus"] == "ok"
+    # Tutto giù: il catalogo resta quello.
+    fermo, raccolta = _genera(primo, _rete({}), oggi="2027-01-04")
+    assert not G.cambi_sostanziali(primo, fermo) and all(s != "ok" for s in raccolta["stato"].values())
+
+
+def test_risposta_rotta_vale_come_sorgente_giu(precedente):
+    atteso, _ = _genera(precedente)
+    rotte = {k: "<html>manutenzione</html>" for k in RISPOSTE}
+    nuovo, raccolta = _genera(precedente, _rete(rotte))
+    assert not G.cambi_sostanziali(atteso, nuovo)
+    for fonte in ("livebench", "evalplus", "livecodebench", "bfcl"):
+        assert raccolta["stato"][fonte] != "ok"
+
+
+def test_tag_sparito_dalla_libreria_esce_dal_catalogo(precedente):
+    nuovo, raccolta = _genera(precedente, _rete(RISPOSTE, assenti=("library/qwen3.5/manifests/2b",)))
+    assert "qwen3.5:2b" in raccolta["assenti"]
+    assert "qwen3.5:2b" not in {m["tag"] for m in nuovo["modelli"]}
+    assert hardware.valida_catalogo_esteso(nuovo)
+
+
+def test_rigenerare_senza_novita_non_cambia_nulla(precedente):
+    uno, _ = _genera(precedente, _rete(RISPOSTE), oggi="2026-12-21")
+    due, _ = _genera(uno, _rete(RISPOSTE), oggi="2026-12-28")
+    assert uno["aggiornato_il"] == "2026-12-21" and due["aggiornato_il"] == "2026-12-28"
+    assert not G.cambi_sostanziali(uno, due)
+    assert {k: v for k, v in uno.items() if k != "aggiornato_il"} == {k: v for k, v in due.items() if k != "aggiornato_il"}
+    due["modelli"][0]["dimensione_gb"] += 1
+    assert G.cambi_sostanziali(uno, due)
+
+
+def test_il_catalogo_del_repo_e_quello_del_generatore(precedente):
+    """Il file versionato non si ritocca a mano: si cambia il manifesto e si rigenera."""
+    nuovo, _ = _genera(precedente)
+    assert not G.cambi_sostanziali(precedente, nuovo)
+
+
+# ── gate anti-degrado ─────────────────────────────────────────────────────────
+
+def test_gate_lascia_passare_un_aggiornamento_normale(precedente):
+    nuovo = copy.deepcopy(precedente)
+    nuovo["modelli"][0]["dimensione_gb"] += 0.01
+    nuovo["preferenze"]["chat"][0], nuovo["preferenze"]["chat"][1] = nuovo["preferenze"]["chat"][1], nuovo["preferenze"]["chat"][0]
+    assert G.verifica_anti_degrado(precedente, nuovo) == {"auto_merge_sicuro": True, "motivi_blocco": []}
+
+
+def _una_per_fascia(d):
+    d["download_per_fascia"]["T0"] = d["download_per_fascia"]["T0"][:1]
+
+
+def _pochi_modelli(d):
+    tieni = {t for f in d["download_per_fascia"].values() for t in f[:2]}
+    d["modelli"] = [m for m in d["modelli"] if m["tag"] in tieni]
+    for f in d["download_per_fascia"]:
+        d["download_per_fascia"][f] = d["download_per_fascia"][f][:2]
+
+
+def _primi_ribaltati(d):
+    for chiave in ("preferenze", "preferenze_cpu"):
+        for elenco in d[chiave].values():
+            elenco.reverse()
+
+
+def _non_valido(d):
+    d["versione"] = 2
+
+
+@pytest.mark.parametrize("guasta,parola", [(_una_per_fascia, "T0"), (_pochi_modelli, "modelli totali"),
+                                           (_primi_ribaltati, "primi posti"), (_non_valido, "versione")])
+def test_gate_blocca_e_dice_perche(precedente, guasta, parola):
+    nuovo = copy.deepcopy(precedente)
+    guasta(nuovo)
+    esito = G.verifica_anti_degrado(precedente, nuovo)
+    assert esito["auto_merge_sicuro"] is False and any(parola in m for m in esito["motivi_blocco"]), esito
+
+
+def test_gate_controlla_l_invariante_fisico(precedente, monkeypatch):
+    monkeypatch.setattr(G.hardware, "memoria_modello", lambda *a, **k: (1.0, "stimata"))
+    esito = G.verifica_anti_degrado(precedente, copy.deepcopy(precedente))
+    assert esito["auto_merge_sicuro"] is False and any("memoria" in m for m in esito["motivi_blocco"])
+
+
+# ── riga di comando ───────────────────────────────────────────────────────────
+
+def test_cli_offline_dry_run_non_scrive(tmp_path, precedente, capsys):
+    uscita = tmp_path / "catalogo.json"
+    vecchio = copy.deepcopy(precedente)
+    vecchio["modelli"][0]["dimensione_gb"] = 9.99
+    uscita.write_text(json.dumps(vecchio), encoding="utf-8")
+    prima = uscita.read_bytes()
+    report, esito = tmp_path / "r.md", tmp_path / "esito.json"
+    assert G.main(["--offline", "--dry-run", "--catalogo", str(uscita), "--report-md", str(report),
+                   "--esito-json", str(esito)]) == 0
+    assert uscita.read_bytes() == prima
+    d = json.loads(esito.read_text())
+    assert d["cambiato"] is True and isinstance(d["auto_merge_sicuro"], bool) and isinstance(d["motivi_blocco"], list)
+    testo = report.read_text(encoding="utf-8")
+    assert "| " in testo and "9.99" in testo and precedente["modelli"][0]["tag"] in testo
+    # Senza --dry-run scrive; rifarlo non cambia nemmeno un byte (neanche la data).
+    assert G.main(["--offline", "--catalogo", str(uscita), "--oggi", "2026-12-21"]) == 0
+    scritto = uscita.read_bytes()
+    assert scritto != prima and hardware.valida_catalogo_esteso(json.loads(scritto))
+    assert G.main(["--offline", "--catalogo", str(uscita), "--oggi", "2026-12-28", "--esito-json", str(esito)]) == 0
+    assert uscita.read_bytes() == scritto and json.loads(esito.read_text())["cambiato"] is False
+
+
+def test_offline_non_apre_connessioni(monkeypatch, tmp_path, precedente):
+    monkeypatch.setattr(G.urllib.request, "OpenerDirector", None)
+    monkeypatch.setattr(G, "leggi_rete", lambda url: pytest.fail(f"rete in --offline: {url}"))
+    assert G.main(["--offline", "--dry-run"]) == 0
+
+
+def test_campioni_da_cartella(tmp_path, precedente):
+    for pezzo, corpo in RISPOSTE.items():
+        url = next(u for u in G.url_classifiche(SORGENTI) if pezzo in u)
+        (tmp_path / G.nome_campione(url)).write_text(corpo if isinstance(corpo, str) else json.dumps(corpo))
+    uscita = tmp_path / "c.json"
+    uscita.write_text(json.dumps(precedente))
+    assert G.main(["--offline", "--campioni", str(tmp_path), "--catalogo", str(uscita)]) == 0
+    m = next(x for x in json.loads(uscita.read_text())["modelli"] if x["tag"] == "qwen3.5:9b")
+    assert m["benchmark"]["misure"]["bfcl"]["fonte"] == "BFCL"
+
+
+@pytest.mark.parametrize("url", ["http://livebench.ai/x", "https://example.com/x", "https://livebench.ai.evil.example/x",
+                                 "file:///etc/passwd"])
+def test_rete_solo_https_e_host_previsti(url):
+    with pytest.raises(G.SorgenteGiu):
+        G.leggi_rete(url)
+
+
+def test_il_codice_di_raccolta_non_entra_nel_runtime():
+    for p in (RADICE / "src").rglob("*.py"):
+        testo = p.read_text(encoding="utf-8")
+        assert "genera_catalogo" not in re.sub(r'""".*?"""|#.*', "", testo, flags=re.S), p
+        assert "livebench.ai" not in testo and "registry.ollama.ai/v2" not in testo, p
+
+
+# ── workflow ──────────────────────────────────────────────────────────────────
+
+def test_workflow_settimanale_con_permessi_minimi_e_guardrail():
+    y = (RADICE / ".github" / "workflows" / "aggiorna-catalogo.yml").read_text(encoding="utf-8")
+    assert 'cron: "0 6 * * 1"' in y and "workflow_dispatch:" in y and "dry_run:" in y and "type: boolean" in y
+    blocco = re.search(r"^permissions:\n((?:  .+\n)+)", y, re.M).group(1)
+    assert sorted(x.split("#")[0].strip() for x in blocco.strip().splitlines()) == ["contents: write", "pull-requests: write"]
+    assert "scripts/genera_catalogo.py --report-md /tmp/report_catalogo.md" in y
+    for pezzo in ("bot/aggiorna-catalogo", "gh pr merge", "--auto --squash", "revisione-manuale", "auto_merge_sicuro",
+                  "src/verice/catalogo_modelli.json", "tests/test_verice_anti_leak.py", "tests/test_genera_catalogo.py",
+                  "tests/test_verice_hardware.py", "tests/test_verice_catalogo.py"):
+        assert pezzo in y, pezzo
+    # Le azioni sono fissate a un commit, e nessun dato esterno entra negli script con ${{ }}.
+    assert all(re.search(r"@[0-9a-f]{40}\b", r) for r in y.splitlines() if "uses:" in r)
+    for passo in re.findall(r"run: \|\n((?: {10,}.*\n|\n)+)", y):
+        assert "${{" not in passo

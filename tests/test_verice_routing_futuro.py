@@ -377,6 +377,36 @@ def test_aggiornamento_valido_salva_la_cache_e_cambia_il_routing(tmp_path):
     assert "qwen4:14b" in [v["tag"] for v in d["catalogo"]]                  # ora è nel catalogo scaricabile
 
 
+def test_aggiornamento_dice_se_ci_sono_novita_data_e_modelli_adatti(tmp_path):
+    rete = Rete({R.URL_CATALOGO_PREDEFINITO: httpx.Response(200, json=_catalogo_remoto())})
+    c, _ = _acceso(tmp_path, rete)
+    adatti = sum(v["per_questo_pc"] for v in c.get("/api/hardware").json()["vetrina"])
+    d = c.post("/api/catalogo/aggiorna").json()
+    assert d["novita"] is True and d["nuovi"] == ["Qwen 4 14B"]
+    assert d["catalogo_del"] == _catalogo_remoto()["aggiornato_il"] and d["ollama_attivo"] is True
+    assert d["adatti"] == adatti + 1
+    # Rifatto subito: stesso contenuto, nessuna novità (cambia solo l'ora del controllo).
+    d = c.post("/api/catalogo/aggiorna").json()
+    assert d["novita"] is False and d["nuovi"] == [] and d["adatti"] == adatti + 1
+    # Cambia solo la data del catalogo: non è una novità per chi lo usa.
+    rete.risposte[R.URL_CATALOGO_PREDEFINITO] = httpx.Response(200, json={**_catalogo_remoto(), "aggiornato_il": "2099-01-04"})
+    d = c.post("/api/catalogo/aggiorna").json()
+    assert d["novita"] is False and d["catalogo_del"] == "2099-01-04"
+
+
+def test_catalogo_pubblico_piu_vecchio_di_quello_incluso_non_lo_sostituisce(tmp_path):
+    """Una copia di Verice più avanti del ramo pubblico non deve perdere modelli premendo il pulsante."""
+    vecchio = _catalogo_remoto()
+    vecchio["aggiornato_il"] = "2020-01-01"
+    senza_data = {k: v for k, v in vecchio.items() if k != "aggiornato_il"}
+    for remoto in (vecchio, senza_data):
+        c, _ = _acceso(tmp_path, Rete({R.URL_CATALOGO_PREDEFINITO: httpx.Response(200, json=remoto)}))
+        r = c.post("/api/catalogo/aggiorna")
+        assert r.status_code == 200 and r.json()["novita"] is False and r.json()["stato"]["origine"] == "incluso"
+        assert r.json()["catalogo_del"] == hardware.CATALOGO["aggiornato_il"]
+        assert not (tmp_path / "dati" / "catalogo_cache.json").exists()
+
+
 def _cache_iniziale(tmp_path):
     p = tmp_path / "dati" / "catalogo_cache.json"
     _scrivi(p, {"scaricato": "2026-12-01T00:00:00+00:00", "url": "x",

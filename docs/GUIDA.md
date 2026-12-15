@@ -10,6 +10,7 @@ src/
   verice/          l'app: server, pagina, motori, vestiti
   regia/           la regia del Rapporto di rischio (frasi numerate, pagine, matrici)
   lexical.py       recupero lessicale BM25 e fusione dei ranghi
+scripts/           il generatore del catalogo dei modelli (gira in CI, mai dentro l'app)
 tests/             pytest: unità, lanciatori, interfaccia su Chromium headless, anti-leak
 ```
 
@@ -43,6 +44,16 @@ calcola il codice dalle matrici della metodologia.
 **`src/lexical.py`.** BM25 e fusione dei ranghi (Reciprocal Rank Fusion), solo libreria
 standard. Lo usa la regia; i Progetti hanno una selezione BM25 propria in
 `indice_progetto.py`, con il grafo documentale a un passo.
+
+**`scripts/`, il catalogo dei modelli.** `src/verice/catalogo_modelli.json` non si modifica a
+mano: lo scrive `genera_catalogo.py` partendo da `sorgenti_catalogo.json`, il manifesto con i
+modelli ammessi, i punteggi di partenza con la loro fonte, i pesi dei compiti e le esclusioni.
+- Per aggiungere un modello si modifica il manifesto e si rilancia il generatore. Con
+  `--offline` non esce in rete, con `--dry-run` non scrive, `--report-md` salva il confronto.
+- Se una fonte non risponde restano gli ultimi punteggi validi.
+- Ogni lunedì `.github/workflows/aggiorna-catalogo.yml` lo esegue, lancia i test e apre una
+  pull request. Se il controllo anti-degrado o i test non passano, la pull request prende
+  l'etichetta `revisione-manuale` e non entra da sola.
 
 ## Modello di sicurezza
 

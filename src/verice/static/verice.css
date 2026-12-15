@@ -181,6 +181,7 @@ button.chip:hover, button.chip.on { color: var(--text); border-color: var(--line
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .guida-esempi .esempio:hover { border-color: var(--accent); color: var(--accent-testo); }
 #computer { display: none; }
+#computer.senza-modelli { max-height: 70vh; }      /* PC nuovo: serve spazio per scegliere che cosa scaricare */
 #computer h3 { font-size: 11px; margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
 #computer table { border-collapse: collapse; width: 100%; max-width: 900px; }
 #computer th, #computer td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -203,6 +204,39 @@ button.chip:hover, button.chip.on { color: var(--text); border-color: var(--line
 #computer .cal-tabella td:first-child { overflow-wrap: anywhere; }
 #computer .cal-tabella .scarica { margin-top: 0; }
 .cal-lento { color: var(--warn); white-space: nowrap; }
+/* Vetrina del catalogo: una riga per modello, i dati a sinistra e il pulsante a destra; sotto i 560 px
+   il pulsante va a capo. I filtri nascondono le righe ([hidden]), non le ridisegnano. */
+#computer .vetrina-filtri { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; max-width: 900px; }
+.filtro { font-size: 12.5px; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 999px; padding: 3px 11px; cursor: pointer; }
+.filtro:hover { border-color: var(--accent); }
+.filtro[aria-pressed="true"] { background: var(--accent-2); color: var(--accent-testo); border-color: var(--accent); }
+.filtro:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#ricerche-rapide[hidden] { display: none; }
+#ricerche-rapide .nota-pc { margin-top: 0; }
+#vetrina { max-width: 900px; border-top: 1px solid var(--line); }
+.vetrina-voce { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 9px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.vetrina-voce[hidden] { display: none; }
+.vetrina-testo { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.vetrina-titolo, .vetrina-dati { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; }
+.vetrina-dati { font-size: 12.5px; font-variant-numeric: tabular-nums; gap: 3px 14px; }
+.vetrina-desc, .vetrina-fonti { font-size: 12px; color: var(--muted); line-height: 1.45; }
+.vetrina-badge { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--su-accent); white-space: nowrap; }
+.vetrina-compito { font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--sotto); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+.vetrina-compat { white-space: nowrap; color: var(--muted); }
+.vetrina-compat.gpu, .vetrina-compat.cpu_veloce { color: var(--accent-testo); }
+.vetrina-compat.poca_ram { color: var(--warn); }
+.vetrina-compat.non_entra { color: var(--err); }
+.vetrina-voce .dl-catalogo { flex: 0 0 130px; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+#vetrina-download { max-width: 900px; }
+#vetrina-download .dl-riga { width: 100%; max-width: 420px; margin-bottom: 8px; }
+#catalogo-esito[data-caso="novita"], #catalogo-esito[data-caso="allineato"] { color: var(--accent-testo); }
+#catalogo-esito[data-caso="errore"], #catalogo-esito[data-caso="ollama"] { color: var(--warn); }
+#catalogo-esito { overflow-wrap: anywhere; }
+/* Altre opzioni nella scheda di primo avvio (Modalità standard). */
+.alternative { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.alternativa { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; min-width: 0; }
+.alternativa-testo { flex: 1 1 180px; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 8px; overflow-wrap: anywhere; }
+.alternativa .bottone { padding: 5px 11px; font-size: 13px; }
 #cerca-hf-q { flex: 1 1 220px; min-width: 0; max-width: 420px; padding: 4px 8px; font-size: 13px; border: 1px solid var(--line);
   border-radius: var(--r-s); background: var(--bg); color: var(--text); }
 #cerca-hf-risultati td:first-child, #cerca-hf-risultati code { overflow-wrap: anywhere; }

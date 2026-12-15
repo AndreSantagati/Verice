@@ -77,13 +77,17 @@ def test_26b_a4b_sulla_gpu_del_mac_24_gib_a_8k(kv):
 # ---------- profili per compito ----------
 
 def test_profili_del_catalogo():
-    assert H.PREFERENZE == {
+    # L'ordine provato dall'autore resta, testa compresa; dal 15/12 il generatore del catalogo può
+    # inserirci in mezzo altri modelli (scripts/genera_catalogo.py), mai ribaltarlo.
+    provati = {
         "chat": ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
         "codice": ["devstral-small-2", "qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"],
         "sicurezza_analisi": ["qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"],
         "sicurezza_report": ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
         "rapporto": ["gemma4:26b-a4b", "gemma4:12b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
     }
+    for compito, ordine in provati.items():
+        assert [p for p in H.PREFERENZE[compito] if p in ordine] == ordine and H.PREFERENZE[compito][0] == ordine[0]
     # Ogni profilo arriva ai modelli T0/T1 e contiene il 26B (unico modello installato: vedi sotto).
     for compito, elenco in H.PREFERENZE.items():
         assert "qwen3.5:4b" in elenco and "gemma4:26b-a4b" in elenco, compito

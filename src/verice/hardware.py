@@ -1200,6 +1200,7 @@ def _spiegazione(scelta: dict | None, voce: tuple | None, ignoti: dict[str, dict
               "senza_strumenti": "non in catalogo e senza supporto agli strumenti",
               "specialista_codice_altrove": "specializzato per il codice, unico ripiego per questo compito",
               "ripiego_catalogo": "in catalogo ma non fra i preferiti di questo compito: unico ripiego installato",
+              "calibrato": "il migliore sulle micro-prove fatte su questo computer, a pari memoria",
               "fuori_catalogo": "non in catalogo: il più capace fra gli altri installati"}
     testo = motivi.get(voce[2], voce[2])
     if voce[0] == "nome":
@@ -1214,7 +1215,8 @@ def _spiegazione(scelta: dict | None, voce: tuple | None, ignoti: dict[str, dict
     return f"Scelto `{scelta['nome']}` ({testo}; {_DOVE_BREVE.get(scelta['dove'], scelta['dove'])})"
 
 
-def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | None = None) -> dict:
+def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | None = None,
+              calibrazione: dict | None = None) -> dict:
     """modelli: [{"nome", "dimensione", "info"}] dai server locali (info = model_info di Ollama).
 
     Ogni compito si valuta alla sua finestra tipica (CONTESTO_COMPITO) e con la cache KV
@@ -1229,7 +1231,12 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
 
     Anche un modello DEL catalogo che le preferenze di un compito non nominano (gpt-oss, che non
     compare in nessun elenco; devstral fuori dal codice) entra nell'ordine di quel compito con la
-    stessa euristica, come ultimo ripiego: senza, installato da solo dava «modello: None» (12/12)."""
+    stessa euristica, come ultimo ripiego: senza, installato da solo dava «modello: None» (12/12).
+
+    `calibrazione` (facoltativo, retrocompatibile): le voci di calibrazione.leggi()["modelli"].
+    Riordina solo dentro lo stesso livello di memoria e solo fra modelli davvero provati su questa
+    macchina; senza, o per i modelli non calibrati, il consiglio è identico a prima (vedi
+    _scelta_calibrata)."""
     cat = _cat(cat)
     tua = fascia(hw)
     valutati, esatte_32k = _valuta_con_esatta(modelli, hw, FINESTRA_STIMA, kv_type)
@@ -1241,6 +1248,7 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
     ignoti = {n: a for n, a in generativi.items()
               if not any(_prefisso_corrisponde(n, p) for p in prefissi)}
     budget_comodo = budget_unificata_interattivo(hw) if hw.get("memoria_unificata") else None
+    calibrati = _calibrati(modelli, calibrazione)
     compiti = []
     for compito in COMPITI_CATALOGO:
         finestra = CONTESTO_COMPITO[compito]
@@ -1264,22 +1272,41 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
                 passi.insert(0, ("comodo", ordine))
         scelta = voce_scelta = None
         for soglia, elenco in passi:
-            for voce in elenco:
+            # Tutti i candidati ammessi a questo passo, non solo il primo: la calibrazione locale
+            # riordina DENTRO il passo (stesso livello di memoria), e per farlo deve vederli tutti.
+            candidati = []
+            for i, voce in enumerate(elenco):
                 adatti = [v for v in qui if _corrisponde(v["nome"], voce)
                           and _ammesso(v, soglia, cat["moe"], mem_esatta=esatte_qui.get(v["nome"]),
                                        budget_comodo=budget_comodo)]
                 # Fra le varianti dello stesso modello: prima chi gira meglio, poi il nome più corto.
                 # Il tag base batte i derivati come «…-t2» (Modelfile con num_gpu limitato per
                 # emulare una fascia, 5/12): con l'ordine di Ollama la scelta cadeva su quello.
-                if adatti and not scelta:
-                    scelta = min(adatti, key=lambda v: (_ORDINE_DOVE[v["dove"]], len(v["nome"])))
-                    voce_scelta = voce
+                if adatti:
+                    migliore = min(adatti, key=lambda v: (_ORDINE_DOVE[v["dove"]], len(v["nome"])))
+                    candidati.append((i, voce, migliore))
+                    if not scelta:
+                        scelta, voce_scelta = migliore, voce
             if scelta:
+                if calibrati:
+                    scelta, voce_scelta = _scelta_calibrata(candidati, scelta, voce_scelta, compito,
+                                                            calibrati, ignoti, cat["personalizzati"])
                 break
         prove = [e for e in EVIDENZE if e["compito"] == compito and scelta
                  and scelta["nome"].startswith(e["modello"].split("-it-")[0])]
         # Un ripiego è scelto per «nome» come gli ignoti, ma in catalogo c'è: non va dichiarato fuori.
         fuori = bool(voce_scelta and voce_scelta[0] == "nome" and voce_scelta[1] in ignoti)
+        tarato = calibrati.get(scelta["nome"]) if scelta else None
+        dettaglio_cal = None
+        if tarato is not None:
+            dettaglio_cal = {"punteggio": round(tarato[0][compito], 1) if tarato[0].get(compito) is not None else None,
+                             "tok_s": tarato[1], "json": tarato[2].get("json"), "codice": tarato[2].get("codice"),
+                             "fedelta": tarato[2].get("fedelta"),
+                             "testo": _testo_calibrazione(compito, tarato[2], tarato[1]),
+                             "decisiva": bool(voce_scelta and voce_scelta[2] == "calibrato")}
+        spiegazione = _spiegazione(scelta, voce_scelta, {**ripieghi, **ignoti})
+        if dettaglio_cal:
+            spiegazione += f" — {dettaglio_cal['testo']}"
         compiti.append({"compito": compito, "nome": NOMI_COMPITI[compito],
                         "modello": scelta["nome"] if scelta else None,
                         "dove": scelta["dove"] if scelta else None,
@@ -1288,11 +1315,112 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
                         "evidenze": prove,
                         "misurato": bool(prove),
                         "fuori_catalogo": fuori,
-                        "spiegazione": _spiegazione(scelta, voce_scelta, {**ripieghi, **ignoti}),
+                        "calibrato": dettaglio_cal is not None,
+                        "calibrazione": dettaglio_cal,
+                        "spiegazione": spiegazione,
                         "nota": _nota(scelta, prove, tua["codice"], fuori)})
     valutati.sort(key=lambda v: (_ORDINE_DOVE[v["dove"]], -(v["memoria_gib"] or 0)))
     return {"fascia": tua, "compiti": compiti, "modelli": valutati, "finestra_modelli": FINESTRA_STIMA,
             "kv_tipo": kv_type, "suggerimento_kv": suggerimento_kv(modelli, valutati, hw, kv_type)}
+
+
+# ---------- calibrazione locale: il consiglio misurato sulla macchina dell'utente ----------
+# Le micro-prove di calibrazione.py danno, per ogni modello provato, un punteggio per compito.
+# Qui entrano nel routing SENZA toccare la gerarchia: catalogo_utente.json resta Priorità 1,
+# i modelli non calibrati si comportano esattamente come prima, e il riordino avviene solo
+# ALL'INTERNO dello stesso livello di adattamento alla memoria (un calibrato ottimo che gira
+# sulla CPU non passa mai davanti a uno che sta tutto in VRAM: lì decide la macchina, non la prova).
+ETICHETTE_PROVE = {"json": "JSON", "codice": "codice", "fedelta": "fedeltà"}
+
+
+def digest_installato(m: dict) -> str:
+    """Il digest Ollama del modello installato, che lo scheletro mette in `info` come
+    «verice.digest» (da /api/tags). Vuoto sui motori compatibili OpenAI, che non lo espongono."""
+    info = m.get("info") or {}
+    d = info.get("verice.digest")
+    return d if isinstance(d, str) else ""
+
+
+def _calibrati(modelli: list[dict], calibrazione: dict | None) -> dict:
+    """{nome installato: (punteggi per compito, tok/s)} per i soli modelli con una calibrazione
+    valida: una voce stantia (digest cambiato, cioè pesi diversi da quelli provati) non conta."""
+    if not calibrazione:
+        return {}
+    from . import calibrazione as cal           # import qui: hardware non dipende da calibrazione
+    fuori = {}
+    for m in modelli:
+        v = calibrazione.get(cal.normalizza(m["nome"]))
+        if not cal.ha_prove(v) or cal.e_stantia(v, digest_installato(m)):
+            continue
+        tok = v.get("tok_s")
+        fuori[m["nome"]] = (cal.punteggi_per_compito(v),
+                            tok if isinstance(tok, (int, float)) and not isinstance(tok, bool) else None, v)
+    return fuori
+
+
+def _testo_calibrazione(compito: str, voce: dict, tok_s: float | None) -> str:
+    """La riga leggibile della Modalità avanzata: «calibrato: codice 100%, JSON 100%, 44 tok/s».
+    Nomina le prove che pesano davvero su QUESTO compito, dalla più importante."""
+    from . import calibrazione as cal
+    pesi = cal.PESI.get(compito) or cal.PESI["chat"]
+    parti = []
+    for nome, _peso in sorted(pesi.items(), key=lambda x: -x[1]):
+        if nome == "velocita":
+            continue
+        valore = voce.get(nome)
+        if isinstance(valore, (int, float)) and not isinstance(valore, bool):
+            parti.append(f"{ETICHETTE_PROVE.get(nome, nome)} {valore:.0f}%")
+    if tok_s:
+        parti.append(f"{tok_s:.0f} tok/s")
+    return "calibrato: " + ", ".join(parti) if parti else "calibrato"
+
+
+def _scelta_calibrata(candidati: list[tuple], scelta: dict, voce_scelta: tuple, compito: str,
+                      calibrati: dict, ignoti: dict, personalizzati) -> tuple[dict, tuple]:
+    """(scelta, voce) dopo la calibrazione locale. `candidati` = [(indice nell'ordine, voce,
+    valutazione)] ammessi allo stesso passo di memoria.
+
+    Gerarchia, nell'ordine:
+    1. un compito con l'ordine scelto a mano in catalogo_utente.json non si tocca mai;
+    2. si confrontano solo i candidati allo STESSO livello di memoria della scelta standard;
+    3. fra modelli fuori catalogo (il caso che l'euristica dei nomi non sa decidere: due modelli
+       sconosciuti di pari taglia) il punteggio misurato decide da solo;
+    4. fra modelli del catalogo serve un vantaggio oggettivo (MARGINE_SCAVALCO);
+    5. un calibrato non scavalca mai uno mai provato, a meno che siano entrambi fuori catalogo e
+       il calibrato abbia davvero superato le prove (SOGLIA_PROMOZIONE)."""
+    from . import calibrazione as cal
+    if compito in personalizzati:
+        return scelta, voce_scelta
+    livello = _ORDINE_DOVE[scelta["dove"]]
+    migliori = []
+    for i, voce, v in candidati:
+        dati = calibrati.get(v["nome"])
+        if dati is None or _ORDINE_DOVE[v["dove"]] != livello:
+            continue
+        punteggio = dati[0].get(compito)
+        if punteggio is None:
+            continue
+        migliori.append((-punteggio, -(dati[1] or 0.0), i, voce, v))
+    if not migliori:
+        return scelta, voce_scelta
+    migliori.sort(key=lambda x: x[:3])
+    _, _, _, voce_c, candidato = migliori[0]
+    if candidato["nome"] == scelta["nome"]:
+        return scelta, voce_scelta
+    punteggio = calibrati[candidato["nome"]][0][compito]
+    base = calibrati.get(scelta["nome"])
+    punteggio_base = base[0].get(compito) if base else None
+    entrambi_fuori = scelta["nome"] in ignoti and candidato["nome"] in ignoti
+    if punteggio_base is None:
+        promosso = entrambi_fuori and punteggio >= cal.SOGLIA_PROMOZIONE
+    elif entrambi_fuori:
+        # Stesso criterio con cui i candidati sono ordinati: prima il punteggio, poi i tok/s reali.
+        promosso = (punteggio, calibrati[candidato["nome"]][1] or 0.0) > (punteggio_base, base[1] or 0.0)
+    else:
+        promosso = punteggio >= punteggio_base + cal.MARGINE_SCAVALCO
+    if not promosso:
+        return scelta, voce_scelta
+    return candidato, (voce_c[0], voce_c[1], "calibrato")
 
 
 def _ammesso(v: dict, soglia: str, moe: tuple | None = None, *, mem_esatta: float | None = None,

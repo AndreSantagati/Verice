@@ -30,6 +30,7 @@ const CHAT = { id: "chat", nome: "Chat", descrizione: "Conversazione libera con 
   nota: "Chat libera con il modello locale.", stato: "pronto", motivo: "", modello_auto: null, contesto_progetto: true };
 const stato = { motori: [], vestiti: [CHAT], gruppi: null, alias: {}, scartati: [], fascia: null, caricati: false,
   conv: null, modo: "chat", inCorso: null, titoloInCorso: null, opzioni: {}, lavoro: null, avvio: null, download: null, memoria: null,
+  calibrazione: null, cal: null,
   allegati: [], immagini: [], caricaAllegati: false,
   progetti: [], voci: [], progettoAttivo: null, guidaAperta: false,
   avanzata: localStorage.getItem("verice.avanzata") === "1" };
@@ -2434,6 +2435,7 @@ async function caricaComputer() {
     <div class="nota-pc">Cache KV di Ollama: <b>${t(d.kv.tipo)}</b> (${t(d.kv.spiegazione)}; letta da: ${t(d.kv.fonte || "variabili d'ambiente")})</div>
     ${hw.memoria_unificata && hw.memoria_gpu_gib ? `<div class="nota-pc">Memoria concessa alla GPU (Metal): ${gib(hw.memoria_gpu_gib)} — ${t(hw.memoria_gpu_fonte)}</div>` : ""}`;
   h += `<h3>Memoria dei modelli</h3><div id="memoria-pc"></div>`;
+  h += `<h3>Calibrazione locale dei modelli</h3><div id="calibrazione-pc"></div>`;
   const s = d.suggerimento_kv;
   if (s) {
     const dove = hw.memoria_unificata ? "nella memoria concessa alla GPU" : "in VRAM";
@@ -2497,6 +2499,138 @@ async function caricaComputer() {
   disegnaCatalogoOnline(d.catalogo_stato, d.catalogo_scaricabile);
   disegnaDownloadCatalogo();
   disegnaMemoria();
+  await aggiornaCalibrazione();
+}
+
+// ── Calibrazione locale: tre micro-prove deterministiche sul computer dell'utente ──
+// Vive solo qui dentro (#computer ha la classe «avanzato»): la Modalità standard non vede né i
+// punteggi né i tok/s né i pulsanti. La barra si aggiorna SUL POSTO, come quella del download:
+// ridisegnare la tabella a ogni evento faceva ripartire l'animazione e ballare i numeri.
+const STATI_CAL = { calibrato: "calibrato", stantio: "da rifare: modello riscaricato",
+  non_calibrato: "non calibrato" };
+const PASSO_CALIBRAZIONE_MS = 100;
+const puntoBreve = (x) => (x == null ? "—" : String(Math.round(x)));
+const puntiBrevi = (v) => `${puntoBreve(v.json)} · ${puntoBreve(v.codice)} · ${puntoBreve(v.fedelta)}`;
+const testoStatoCalibrazione = (c) => (c && c.testo) || "Preparo la calibrazione…";
+const percentualeCalibrazione = (c) => (c && c.totale ? Math.min(100, Math.round((100 * (c.fatte || 0)) / c.totale)) : 0);
+
+function programmaCalibrazione() {
+  if (programmaCalibrazione.timer) return;
+  programmaCalibrazione.timer = setTimeout(() => { programmaCalibrazione.timer = null; aggiornaAvanzamentoCalibrazione(); },
+    PASSO_CALIBRAZIONE_MS);
+}
+function fermaAvanzamentoCalibrazione() { clearTimeout(programmaCalibrazione.timer); programmaCalibrazione.timer = null; }
+function aggiornaAvanzamentoCalibrazione() {
+  const c = stato.cal;
+  if (!c || !c.corre) return;
+  for (const box of document.querySelectorAll("[data-calibrazione]")) {
+    const riempi = box.querySelector(".barra > div");
+    if (riempi) riempi.style.width = percentualeCalibrazione(c) + "%";
+    const s = box.querySelector(".cal-stato");
+    if (s && s.textContent !== testoStatoCalibrazione(c)) { s.textContent = testoStatoCalibrazione(c); s.title = s.textContent; }
+    const p = box.querySelector(".cal-perc");
+    if (p) p.textContent = percentualeCalibrazione(c) + "%";
+  }
+}
+
+async function aggiornaCalibrazione() {
+  if (!$("#calibrazione-pc")) return;
+  try { stato.calibrazione = await api("/api/modelli/calibrazione"); } catch (e) { stato.calibrazione = null; }
+  disegnaCalibrazione();
+}
+
+function disegnaCalibrazione() {
+  const el = $("#calibrazione-pc");
+  if (!el) return;
+  const d = stato.calibrazione, c = stato.cal, t = (x) => esc(String(x ?? ""));
+  if (!d) { el.innerHTML = `<div class="nota-pc">Stato della calibrazione non disponibile.</div>`; return; }
+  const corre = !!(c && c.corre), voci = d.modelli || [];
+  const daFare = voci.filter((v) => v.stato !== "calibrato").length;
+  let h = `<div class="cal-azioni"><button class="scarica" data-calibra-nuovi="1"${corre || !daFare ? " disabled" : ""}
+      title="Prova i modelli non ancora calibrati con tre micro-prove brevi, tutte sul tuo computer: nessun dato esce dalla macchina.">Calibra nuovi</button>
+    <span class="nota-pc">${daFare ? t(daFare + (daFare > 1 ? " da calibrare" : " da calibrare")) : "tutti calibrati"}</span></div>`;
+  if (corre) {
+    h += `<div class="cal-corsa" data-calibrazione="${t(c.modello || "nuovi")}">
+      <div class="barra"><div style="width:${percentualeCalibrazione(c)}%"></div></div>
+      <span class="cal-stato" title="${t(testoStatoCalibrazione(c))}">${t(testoStatoCalibrazione(c))}</span>
+      <span class="cal-perc">${percentualeCalibrazione(c)}%</span>
+      <button class="bottone secondario" data-cal-ferma="1">Ferma</button></div>`;
+  } else if (c && (c.errore || c.annullato)) {
+    h += `<div class="nota-pc">${t(c.errore || "Calibrazione fermata: la prova in corso non è stata salvata.")}</div>`;
+  }
+  if (!voci.length) {
+    el.innerHTML = h + `<div class="nota-pc">Nessun modello installato da calibrare.</div>`;
+    return;
+  }
+  h += `<table class="cal-tabella"><tr><th>Modello</th><th>tok/s</th><th>JSON · Codice · Fedeltà</th><th>Stato</th><th></th></tr>`;
+  for (const v of voci) {
+    const lento = v.lento ? ` <span class="cal-lento" title="Meno di ${t(d.soglia_lento)} token al secondo: il modello potrebbe non entrare in memoria e finire in parte sul disco (swap). Provane uno più piccolo.">⚠ lento</span>` : "";
+    const quando = v.aggiornato ? ` title="Calibrato il ${t(dataBreve(v.aggiornato))}"` : "";
+    h += `<tr${quando}><td>${t(etichettaModello(v.nome, modelliInstallati()))}</td>
+      <td class="cal-num">${v.tok_s == null ? "—" : t(v.tok_s.toFixed(1))}${lento}</td>
+      <td class="cal-num">${t(puntiBrevi(v))}</td>
+      <td>${t(STATI_CAL[v.stato] || v.stato)}</td>
+      <td><button class="scarica" data-calibra="${t(v.nome)}"${corre ? " disabled" : ""}>Calibra</button></td></tr>`;
+  }
+  h += `</table><div class="nota-pc">Tre micro-prove brevi e sempre uguali — un JSON a schema fisso, una piccola funzione Python
+    e la fedeltà a un testo con una domanda trappola — valutate qui sul tuo computer, in modo deterministico e senza nessun
+    giudice esterno. I tok/s sono misurati sulle risposte vere, non stimati. Un modello riscaricato con lo stesso nome ha pesi
+    diversi: le sue misure risultano «da rifare». I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
+  el.innerHTML = h;
+  el.querySelectorAll("button[data-calibra]").forEach((b) => { b.onclick = () => calibraModelli(b.dataset.calibra); });
+  const nuovi = el.querySelector("button[data-calibra-nuovi]");
+  if (nuovi) nuovi.onclick = () => calibraModelli(null);
+  const ferma = el.querySelector("button[data-cal-ferma]");
+  if (ferma) ferma.onclick = fermaCalibrazione;
+}
+
+function fermaCalibrazione() {
+  if (stato.cal && stato.cal.controller) stato.cal.controller.abort();
+}
+
+// Una calibrazione alla volta (il server rifiuta la seconda con un 409): due insieme si
+// contenderebbero la memoria del computer e darebbero misure di velocità false.
+async function calibraModelli(modello) {
+  if (stato.cal && stato.cal.corre) return;
+  const controller = new AbortController();
+  stato.cal = { modello, corre: true, controller, testo: "Preparo la calibrazione…", fatte: 0, totale: 0 };
+  disegnaCalibrazione();
+  let esito = null;
+  try {
+    const r = await fetch("/api/modelli/calibra", { method: "POST", signal: controller.signal,
+      headers: { "Content-Type": "application/json", "X-Verice": "1" }, body: JSON.stringify({ modello }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
+    const lettore = r.body.getReader(), dec = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await lettore.read();
+      buffer += done ? dec.decode() : dec.decode(value, { stream: true });
+      const parti = buffer.split(/\r?\n\r?\n/);
+      buffer = done ? "" : parti.pop();
+      for (const p of parti) {
+        if (!p.trim().startsWith("data:")) continue;
+        const ev = JSON.parse(p.trim().slice(5));
+        if (ev.tipo === "progresso") {
+          Object.assign(stato.cal, { corrente: ev.modello, testo: ev.testo, fatte: ev.fatte, totale: ev.totale });
+          programmaCalibrazione();                 // sul posto, al più ogni 100 ms
+        } else if (ev.tipo === "risultato") {
+          Object.assign(stato.cal, { fatte: ev.totale || stato.cal.totale, testo: `${ev.modello}: fatto.` });
+          programmaCalibrazione();
+        } else if (["fine", "errore"].includes(ev.tipo)) esito = ev;
+      }
+      if (done) break;
+    }
+    if (!esito) esito = { tipo: "errore", testo: "La calibrazione si è interrotta prima della fine: riprova." };
+  } catch (e) {
+    esito = e.name === "AbortError" ? { tipo: "fine", annullato: true } : { tipo: "errore", testo: e.message };
+  }
+  fermaAvanzamentoCalibrazione();                  // l'esito finale passa subito, senza attese
+  stato.cal = { modello, corre: false, errore: esito.tipo === "errore" ? esito.testo : null,
+    annullato: !!esito.annullato };
+  // Si ricarica solo questa sezione: rifare tutto «Il tuo computer» farebbe sparire e ricomparire
+  // il pannello sotto gli occhi dell'utente, ed è proprio lo sfarfallio che si vuole evitare.
+  await aggiornaCalibrazione();
+  if (esito.tipo === "errore") $("#nota").textContent = "Calibrazione non riuscita: " + esito.testo;
 }
 
 // ── Catalogo dei modelli: quale è in uso, consenso online (spento di default), aggiornamento e ricerca ──

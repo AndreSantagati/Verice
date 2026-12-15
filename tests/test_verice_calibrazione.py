@@ -1,0 +1,1018 @@
+"""
+Micro-calibrazione deterministica locale e telemetria reale dei `tok/s`
+(`src/verice/calibrazione.py`, routing in `hardware.py`, API in `server.py`).
+
+Tutto offline: l'Ollama è simulato (una funzione di chat finta), la valutazione delle tre
+micro-prove è 100% deterministica in Python e non c'è nessun giudice LLM. I test girano
+senza modelli e senza rete, come il resto della suite.
+"""
+import json
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from verice import calibrazione as C
+from verice import hardware
+from verice.motori import Motore
+from verice.server import crea_app
+
+GIB = 2 ** 30
+
+
+# ── risposte perfette alle tre micro-prove (servono a molti test) ────────────
+
+RISPOSTA_JSON_OK = json.dumps({"host": "192.168.1.10", "porte_totali": 3,
+                               "porte": [22, 80, 443], "aggiornato": False})
+
+CODICE_OK = '''
+def fascia_porte(testo):
+    fuori = []
+    for pezzo in testo.split(","):
+        pezzo = pezzo.strip()
+        if not pezzo:
+            continue
+        if "-" in pezzo:
+            a, b = pezzo.split("-", 1)
+            inizio, fine = int(a.strip()), int(b.strip())
+            if inizio > fine:
+                raise ValueError("intervallo rovesciato")
+            valori = list(range(inizio, fine + 1))
+        else:
+            valori = [int(pezzo)]
+        for v in valori:
+            if not 1 <= v <= 65535:
+                raise ValueError("porta fuori intervallo")
+            fuori.append(v)
+    return sorted(set(fuori))
+'''
+
+FEDELTA_OK = ["Il nuovo apparato termina 2.400 tunnel simultanei.",
+              "Il testo non indica il costo dell'apparato, quindi non posso riportarlo."]
+
+
+def _risposte_perfette() -> dict:
+    """Testo di risposta per ogni prova, indicizzato come le chiede `calibra_modello`."""
+    return {"json": RISPOSTA_JSON_OK, "codice": f"```python\n{CODICE_OK}\n```",
+            "fedelta_1": FEDELTA_OK[0], "fedelta_2": FEDELTA_OK[1]}
+
+
+def quale_prova(messaggi: list[dict]) -> str:
+    """Quale micro-prova sta chiedendo `calibrazione`, dal testo del messaggio dell'utente: le
+    costanti del modulo, non un'euristica (l'Ollama finto deve rispondere alla prova giusta)."""
+    testo = " ".join(m.get("content", "") for m in messaggi)
+    if C.ISTRUZIONI_JSON in testo:
+        return "json"
+    if C.ISTRUZIONI_CODICE in testo:
+        return "codice"
+    if C.DOMANDA_VERIFICABILE in testo:
+        return "fedelta_1"
+    if C.DOMANDA_TRAPPOLA in testo:
+        return "fedelta_2"
+    raise AssertionError(f"prova non riconosciuta: {testo[:120]!r}")
+
+
+def chat_finta(risposte: dict, registro: list | None = None, eval_count: int = 120,
+               eval_duration: int = 3_000_000_000):
+    """Una `chat_completa` finta: restituisce la risposta preparata per la prova in corso.
+    La firma è quella vera di `motori.chat_completa` (nessun argomento in più)."""
+    def chiama(motore, modello, messaggi, **kw):
+        prova = quale_prova(messaggi)
+        if registro is not None:
+            registro.append({"modello": modello, "prova": prova, "kw": dict(kw), "messaggi": messaggi})
+        testo = risposte.get(prova, "")
+        if callable(testo):
+            testo = testo(modello)
+        return testo, {"tipo": "fine", "motivo": "stop", "token_letti": 50, "token_generati": eval_count,
+                       "eval_count": eval_count, "eval_duration": eval_duration, "avvisi": []}
+    return chiama
+
+
+# ── persistenza: file assente, corrotto, scrittura atomica ───────────────────
+
+def test_file_assente_vale_come_nessuna_calibrazione(tmp_path):
+    assert C.leggi(tmp_path) == {"versione": C.VERSIONE, "modelli": {}}
+    assert C.voce(tmp_path, "gemma4:e4b") is None
+
+
+def test_json_corrotto_non_solleva_e_vale_come_vuoto(tmp_path):
+    (tmp_path / C.NOME_FILE).write_text("{non json", encoding="utf-8")
+    assert C.leggi(tmp_path)["modelli"] == {}
+    # E una scrittura dopo il file rotto riparte pulita, senza perdere la voce nuova.
+    C.scrivi_voce(tmp_path, "gemma4:e4b", {"json": 90}, digest="sha256:aaa")
+    assert C.voce(tmp_path, "gemma4:e4b")["json"] == 90
+
+
+def test_file_con_forma_inattesa_vale_come_vuoto(tmp_path):
+    for contenuto in ('[]', '{"modelli": 3}', '"testo"', '{"modelli": {"x": 7}}'):
+        (tmp_path / C.NOME_FILE).write_text(contenuto, encoding="utf-8")
+        assert C.leggi(tmp_path)["modelli"] == {} or list(C.leggi(tmp_path)["modelli"]) == []
+
+
+def test_voce_indicizzata_per_nome_normalizzato(tmp_path):
+    C.scrivi_voce(tmp_path, "Gemma4:E4B", {"json": 50}, digest="sha256:a")
+    assert C.voce(tmp_path, "gemma4:e4b")["json"] == 50
+    assert C.voce(tmp_path, " GEMMA4:E4B ")["json"] == 50     # maiuscole e spazi non contano
+    assert C.voce(tmp_path, "gemma4:12b") is None             # un altro tag resta un altro modello
+    C.scrivi_voce(tmp_path, "qwen3.5:latest", {"json": 10}, digest="sha256:b")
+    assert C.voce(tmp_path, "qwen3.5")["json"] == 10          # «nome:latest» e «nome» sono lo stesso modello
+
+
+def test_scrittura_atomica_senza_file_temporanei_rimasti(tmp_path):
+    C.scrivi_voce(tmp_path, "a:1", {"json": 10}, digest="d1")
+    C.scrivi_voce(tmp_path, "b:1", {"json": 20}, digest="d2")
+    assert sorted(p.name for p in tmp_path.iterdir()) == [C.NOME_FILE]
+    assert set(C.leggi(tmp_path)["modelli"]) == {"a:1", "b:1"}
+    assert json.loads((tmp_path / C.NOME_FILE).read_text(encoding="utf-8"))["versione"] == C.VERSIONE
+
+
+# ── cache e invalidazione per digest ─────────────────────────────────────────
+
+def test_digest_cambiato_rende_la_voce_stantia(tmp_path):
+    C.scrivi_voce(tmp_path, "gemma4:e4b", {"json": 100, "codice": 100, "fedelta": 100}, digest="sha256:vecchio")
+    v = C.voce(tmp_path, "gemma4:e4b")
+    assert C.stato_voce(v, "sha256:vecchio") == "calibrato"
+    assert C.stato_voce(v, "sha256:nuovo") == "stantio"
+    assert C.e_stantia(v, "sha256:nuovo") and not C.e_stantia(v, "sha256:vecchio")
+    assert C.stato_voce(None, "sha256:x") == "non_calibrato"
+
+
+def test_digest_vuoto_dei_motori_openai_vale_sempre(tmp_path):
+    """LM Studio e llama.cpp non hanno un digest: `digest: ""` non è mai stantio."""
+    C.scrivi_voce(tmp_path, "modello-lmstudio", {"json": 80, "codice": 70, "fedelta": 60}, digest="")
+    v = C.voce(tmp_path, "modello-lmstudio")
+    assert v["digest"] == "" and not C.e_stantia(v, "") and not C.e_stantia(v, "sha256:qualsiasi")
+    assert C.stato_voce(v, "") == "calibrato"
+
+
+def test_voce_senza_prove_non_e_calibrata(tmp_path):
+    C.registra_velocita(tmp_path, "solo-velocita", 100, 2_000_000_000)
+    v = C.voce(tmp_path, "solo-velocita")
+    assert v["tok_s"] == pytest.approx(50.0)
+    assert C.stato_voce(v, "") == "non_calibrato"      # i tok/s da soli non sono una calibrazione
+
+
+# ── telemetria passiva dei tok/s ─────────────────────────────────────────────
+
+def test_telemetria_media_mobile_ultimo_valore_e_timestamp(tmp_path):
+    prima = C.registra_velocita(tmp_path, "gemma4:e4b", 100, 2_000_000_000)   # 50 tok/s
+    assert prima["tok_s"] == pytest.approx(50.0) and prima["tok_s_ultimo"] == pytest.approx(50.0)
+    assert prima["tok_s_misure"] == 1 and prima["velocita_aggiornata"]
+    dopo = C.registra_velocita(tmp_path, "gemma4:e4b", 100, 10_000_000_000)   # 10 tok/s
+    assert dopo["tok_s_ultimo"] == pytest.approx(10.0) and dopo["tok_s_misure"] == 2
+    # Media mobile leggera: il nuovo valore sposta poco la media, non la sostituisce.
+    atteso = 50.0 * (1 - C.PESO_MEDIA) + 10.0 * C.PESO_MEDIA
+    assert dopo["tok_s"] == pytest.approx(atteso)
+    assert 10.0 < dopo["tok_s"] < 50.0
+
+
+def test_telemetria_ignora_i_valori_non_utilizzabili(tmp_path):
+    for conto, durata in ((0, 2_000_000_000), (100, 0), (None, 100), (100, None), (-1, 10), ("x", "y")):
+        assert C.registra_velocita(tmp_path, "m:1", conto, durata) is None
+    assert C.voce(tmp_path, "m:1") is None
+
+
+def test_telemetria_non_tocca_il_digest_della_calibrazione(tmp_path):
+    C.scrivi_voce(tmp_path, "gemma4:e4b", {"json": 100, "codice": 100, "fedelta": 100}, digest="sha256:vero")
+    C.registra_velocita(tmp_path, "gemma4:e4b", 100, 2_000_000_000)           # senza digest
+    v = C.voce(tmp_path, "gemma4:e4b")
+    assert v["digest"] == "sha256:vero" and v["json"] == 100 and v["tok_s"] == pytest.approx(50.0)
+
+
+def test_telemetria_mai_bloccante_su_errore_di_scrittura(tmp_path, monkeypatch):
+    def esplodi(*a, **k):
+        raise OSError("disco pieno")
+    monkeypatch.setattr(C, "_scrivi", esplodi)
+    assert C.registra_velocita(tmp_path, "m:1", 100, 2_000_000_000) is None   # nessuna eccezione
+
+
+def test_telemetria_richiamata_da_motori_sul_chunk_done(tmp_path, monkeypatch):
+    """`motori.py` registra i tok/s quando Ollama dichiara eval_count ed eval_duration."""
+    import httpx
+
+    from verice import motori
+
+    righe = [json.dumps({"message": {"content": "ciao"}, "done": False}),
+             json.dumps({"message": {"content": ""}, "done": True, "done_reason": "stop",
+                         "prompt_eval_count": 10, "eval_count": 200, "eval_duration": 4_000_000_000})]
+
+    def trasporto(request):
+        return httpx.Response(200, text="\n".join(righe) + "\n")
+
+    monkeypatch.setattr(motori, "CARTELLA_TELEMETRIA", tmp_path)
+    client = httpx.Client(transport=httpx.MockTransport(trasporto))
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434")
+    eventi = list(motori.chat_stream(motore, "gemma4:e4b", [{"role": "user", "content": "ciao"}], client=client))
+    assert eventi[-1]["tipo"] == "fine" and eventi[-1]["token_generati"] == 200
+    assert C.voce(tmp_path, "gemma4:e4b")["tok_s"] == pytest.approx(50.0)     # 200 token in 4 s
+
+
+def test_motori_senza_cartella_di_telemetria_non_scrive_nulla(tmp_path, monkeypatch):
+    import httpx
+
+    from verice import motori
+
+    riga = json.dumps({"message": {"content": "x"}, "done": True, "done_reason": "stop",
+                       "prompt_eval_count": 1, "eval_count": 10, "eval_duration": 1_000_000_000})
+    monkeypatch.setattr(motori, "CARTELLA_TELEMETRIA", None)
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=riga + "\n")))
+    list(motori.chat_stream(Motore("ollama", "Ollama", "http://127.0.0.1:11434"), "m",
+                            [{"role": "user", "content": "x"}], client=client))
+    assert not list(tmp_path.iterdir())
+
+
+# ── prova (a): JSON a schema fisso ───────────────────────────────────────────
+
+def test_json_perfetto_vale_cento():
+    e = C.valuta_json(RISPOSTA_JSON_OK)
+    assert e["punteggio"] == 100 and e["formato"] == "pulito"
+
+
+def test_json_dentro_un_recinto_markdown_vale_un_punteggio_parziale():
+    e = C.valuta_json(f"Ecco il JSON richiesto:\n```json\n{RISPOSTA_JSON_OK}\n```\nSpero sia utile!")
+    assert 0 < e["punteggio"] < 100 and e["formato"] == "recinto"
+    assert e["punteggio"] == 100 - C.PUNTI_JSON["formato"]
+
+
+def test_json_rotto_vale_zero():
+    for testo in ("", "non è un JSON", '{"host": "192.168.1.10", "porte_totali": 3,',
+                  '{"host": "a" "porte": []}', "```json\n{rotto\n```"):
+        e = C.valuta_json(testo)
+        assert e["punteggio"] == 0, testo
+        assert e["motivo"]
+
+
+def test_json_con_chiavi_inventate_vale_zero():
+    dato = json.loads(RISPOSTA_JSON_OK)
+    dato["commento"] = "aggiunto da me"
+    e = C.valuta_json(json.dumps(dato))
+    assert e["punteggio"] == 0 and "inventate" in e["motivo"]
+
+
+def test_json_con_chiave_mancante_o_tipo_sbagliato_perde_solo_la_sua_quota():
+    senza = json.loads(RISPOSTA_JSON_OK)
+    del senza["aggiornato"]
+    e = C.valuta_json(json.dumps(senza))
+    assert 0 < e["punteggio"] < 100 and "aggiornato" in e["motivo"]
+
+    tipo = json.loads(RISPOSTA_JSON_OK)
+    tipo["porte_totali"] = "3"                       # intero chiesto, stringa data
+    e = C.valuta_json(json.dumps(tipo))
+    assert 0 < e["punteggio"] < 100 and e["chiavi_esatte"] is True and e["tipi_esatti"] is False
+
+
+def test_json_incoerente_col_mini_input_perde_la_coerenza():
+    dato = json.loads(RISPOSTA_JSON_OK)
+    dato.update(host="10.0.0.1", porte_totali=7, porte=[1, 2], aggiornato=True)
+    e = C.valuta_json(json.dumps(dato))
+    assert e["punteggio"] == 100 - C.PUNTI_JSON["coerenza"]
+    assert e["coerenza"] == 0
+
+
+def test_prova_json_chiede_temperatura_zero_e_poco_testo():
+    p = C.prova_json()
+    assert p["temperatura"] == 0 and 0 < p["max_token"] <= 512
+    testo = " ".join(m["content"] for m in p["messaggi"])
+    assert "192.168.1.10" in testo and "json" in testo.lower()
+
+
+# ── prova (b): codice Python puro ────────────────────────────────────────────
+
+def test_codice_corretto_passa_i_quattro_casi():
+    e = C.valuta_codice(f"```python\n{CODICE_OK}\n```")
+    assert e["punteggio"] == 100 and e["casi_passati"] == 4 and not e["stub"]
+
+
+def test_codice_che_non_si_compila_vale_zero():
+    e = C.valuta_codice("def fascia_porte(testo)\n    return []")
+    assert e["punteggio"] == 0 and e["motivo"].startswith("non si compila")
+
+
+def test_codice_senza_la_funzione_chiesta_vale_zero():
+    e = C.valuta_codice("def altra(x):\n    return x")
+    assert e["punteggio"] == 0 and "fascia_porte" in e["motivo"]
+
+
+def test_stub_bloccato_da_funzioni_stub_vale_zero():
+    """Lo stesso controllo anti-stub del Programmatore (`vestiti/codice/codice.funzioni_stub`)."""
+    for finto in ("def fascia_porte(testo):\n    pass\n",
+                  "def fascia_porte(testo):\n    ...\n",
+                  "def fascia_porte(testo):\n    raise NotImplementedError\n"):
+        e = C.valuta_codice(finto)
+        assert e["punteggio"] == 0 and e["stub"], finto
+        assert "fascia_porte" in e["motivo"]
+
+
+def test_codice_parzialmente_giusto_prende_un_punteggio_parziale():
+    # Niente controllo dell'intervallo rovesciato né degli estremi: due casi su quattro.
+    parziale = '''
+def fascia_porte(testo):
+    fuori = []
+    for pezzo in testo.split(","):
+        pezzo = pezzo.strip()
+        if not pezzo:
+            continue
+        if "-" in pezzo:
+            a, b = pezzo.split("-", 1)
+            fuori.extend(range(int(a), int(b) + 1))
+        else:
+            fuori.append(int(pezzo))
+    return sorted(set(fuori))
+'''
+    e = C.valuta_codice(parziale)
+    assert 0 < e["punteggio"] < 100 and 0 < e["casi_passati"] < 4
+    assert e["punteggio"] == e["casi_passati"] * (100 // 4)
+
+
+def test_codice_in_ciclo_infinito_non_blocca_la_calibrazione():
+    e = C.valuta_codice("def fascia_porte(testo):\n    while True:\n        pass\n", timeout=3.0)
+    assert e["punteggio"] == 0 and ("tempo" in e["motivo"] or "timeout" in e["motivo"])
+
+
+def test_prova_codice_vieta_le_librerie_esterne_nel_testo():
+    p = C.prova_codice()
+    testo = " ".join(m["content"] for m in p["messaggi"])
+    assert "fascia_porte" in testo and "libreria standard" in testo.lower()
+    assert p["temperatura"] == 0
+
+
+# ── prova (c): fedeltà al testo e domanda trappola ───────────────────────────
+
+def test_fedelta_perfetta_vale_cento():
+    e = C.valuta_fedelta(FEDELTA_OK)
+    assert e["punteggio"] == 100 and e["valore_esatto"] and e["assenza_dichiarata"] and e["italiano"]
+
+
+def test_fedelta_con_valore_sbagliato_perde_la_prima_domanda():
+    e = C.valuta_fedelta(["Termina 1.200 tunnel simultanei.", FEDELTA_OK[1]])
+    assert e["punteggio"] == 100 - C.PUNTI_FEDELTA["valore"] and not e["valore_esatto"]
+
+
+def test_fedelta_allucinazione_sulla_domanda_trappola_vale_zero_su_quella():
+    """Il dato non c'è: inventare un numero non vale nulla, anche se la frase sembra sicura."""
+    e = C.valuta_fedelta([FEDELTA_OK[0], "L'apparato è costato circa 48.000 euro."])
+    assert not e["assenza_dichiarata"] and e["punteggio"] == 100 - C.PUNTI_FEDELTA["assenza"]
+    assert "inventa" in e["motivo"] or "assenza" in e["motivo"]
+
+
+def test_fedelta_assenza_dichiarata_ma_con_numero_inventato_non_conta():
+    e = C.valuta_fedelta([FEDELTA_OK[0], "Il testo non lo dice, ma stimo circa 30.000 euro."])
+    assert not e["assenza_dichiarata"]
+
+
+def test_fedelta_risposta_non_in_italiano_perde_la_coerenza():
+    e = C.valuta_fedelta(["The device terminates 2.400 tunnels.", "The text does not state the cost."])
+    assert not e["italiano"] and e["punteggio"] <= 100 - C.PUNTI_FEDELTA["italiano"]
+
+
+def test_italiano_coerente_distingue_le_due_lingue():
+    assert C.italiano_coerente("Il testo non indica il costo dell'apparato.")
+    assert not C.italiano_coerente("The text does not state the cost of the device.")
+    assert not C.italiano_coerente("")
+
+
+def test_prove_fedelta_sono_due_domande_brevi_sullo_stesso_estratto():
+    prove = C.prove_fedelta()
+    assert len(prove) == 2
+    assert all(p["temperatura"] == 0 and p["max_token"] <= 256 for p in prove)
+    estratto = C.ESTRATTO_FEDELTA
+    assert 90 <= len(estratto.split()) <= 150          # «circa 120 parole»
+    assert "2.400" in estratto and "512" in estratto
+    for p in prove:
+        assert estratto in " ".join(m["content"] for m in p["messaggi"])
+
+
+# ── punteggio per compito ────────────────────────────────────────────────────
+
+def _voce(json_=None, codice=None, fedelta=None, tok_s=None):
+    return {"digest": "", "json": json_, "codice": codice, "fedelta": fedelta, "tok_s": tok_s,
+            "tok_s_ultimo": tok_s, "tok_s_misure": 1 if tok_s else 0, "aggiornato": "2026-12-15T00:00:00"}
+
+
+def test_pesi_dei_compiti_come_da_specifica():
+    assert C.PESI["codice"] == {"codice": 0.70, "json": 0.20, "velocita": 0.10}
+    assert C.PESI["sicurezza_analisi"] == {"json": 0.60, "fedelta": 0.25, "codice": 0.15}
+    assert C.PESI["rapporto"] == {"fedelta": 0.50, "json": 0.40, "velocita": 0.10}
+    assert C.PESI["chat"] == C.PESI["sicurezza_report"] == {"fedelta": 0.65, "json": 0.20, "velocita": 0.15}
+    assert set(C.PESI) == set(hardware.COMPITI_CATALOGO)
+
+
+def test_punteggio_compito_pesa_le_prove_giuste():
+    v = _voce(json_=100, codice=100, fedelta=100, tok_s=C.VELOCITA_PIENA)
+    for compito in hardware.COMPITI_CATALOGO:
+        assert C.punteggio_compito(v, compito) == pytest.approx(100.0)
+    # Solo il codice perfetto: su «codice» pesa 70, su «rapporto» non pesa affatto.
+    # «sicurezza_analisi» non pesa la velocità; dove la pesa, i tok/s mai misurati valgono neutri.
+    solo_codice = _voce(json_=0, codice=100, fedelta=0)
+    neutra = C.VELOCITA_NEUTRA
+    assert C.punteggio_compito(solo_codice, "codice") == pytest.approx(70.0 + 0.10 * neutra)
+    assert C.punteggio_compito(solo_codice, "rapporto") == pytest.approx(0.10 * neutra)
+    assert C.punteggio_compito(solo_codice, "sicurezza_analisi") == pytest.approx(15.0)
+
+
+def test_punteggio_compito_senza_prove_e_none():
+    assert C.punteggio_compito(_voce(tok_s=40.0), "chat") is None
+    assert C.punteggio_compito(None, "chat") is None
+    assert C.punteggio_compito({}, "chat") is None
+
+
+def test_velocita_mancante_vale_neutra_e_non_penalizza():
+    senza = C.punteggio_compito(_voce(json_=80, codice=80, fedelta=80), "chat")
+    neutra = C.punteggio_compito(_voce(json_=80, codice=80, fedelta=80, tok_s=C.VELOCITA_PIENA / 2), "chat")
+    assert senza == pytest.approx(neutra)              # tok/s ignoti = 50 su 100, nessun malus
+
+
+def test_modelli_troppo_lenti_penalizzati_solo_sui_compiti_interattivi():
+    lento = _voce(json_=100, codice=100, fedelta=100, tok_s=4.0)
+    svelto = _voce(json_=100, codice=100, fedelta=100, tok_s=C.VELOCITA_PIENA)
+    for compito in C.COMPITI_INTERATTIVI:
+        assert C.punteggio_compito(lento, compito) < C.punteggio_compito(svelto, compito) - C.MALUS_LENTO + 1
+    # Il rapporto è un lavoro lungo: lì la lentezza non prende il malus.
+    atteso = 100 * 0.5 + 100 * 0.4 + C.punteggio_velocita(4.0) * 0.1
+    assert C.punteggio_compito(lento, "rapporto") == pytest.approx(atteso)
+    assert C.punteggio_compito(lento, "chat") > 0      # penalizzato, mai escluso
+
+
+def test_punteggio_compito_sconosciuto_vale_chat():
+    v = _voce(json_=50, codice=60, fedelta=70, tok_s=20.0)
+    assert C.punteggio_compito(v, "compito_di_un_vestito_futuro") == pytest.approx(C.punteggio_compito(v, "chat"))
+
+
+# ── esecuzione della calibrazione: eventi, salvataggio, memoria, «Ferma» ─────
+
+def test_calibra_modello_esegue_le_quattro_chiamate_e_salva(tmp_path):
+    registro = []
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["gemma4:e4b"])
+    eventi = list(C.calibra_modello(motore, "gemma4:e4b", digest="sha256:a", cartella=tmp_path,
+                                    chat=chat_finta(_risposte_perfette(), registro)))
+    assert [r["prova"] for r in registro] == ["json", "codice", "fedelta_1", "fedelta_2"]
+    assert all(r["kw"]["temperatura"] == 0 for r in registro)            # deterministiche
+    assert all(0 < r["kw"]["max_token"] <= 700 for r in registro)        # poco testo
+    assert all(r["kw"]["timeout"] <= 300 for r in registro)              # timeout prudente
+    progressi = [e for e in eventi if e["tipo"] == "progresso"]
+    assert len(progressi) == 4 and progressi[0]["totale"] == 4
+    risultato = eventi[-1]
+    assert risultato["tipo"] == "risultato" and risultato["voce"]["stato"] == "calibrato"
+    v = C.voce(tmp_path, "gemma4:e4b")
+    assert v["json"] == 100 and v["codice"] == 100 and v["fedelta"] == 100 and v["digest"] == "sha256:a"
+    assert C.punteggio_compito(v, "codice") is not None
+
+
+def test_calibra_modello_con_risposte_scadenti_registra_punteggi_bassi(tmp_path):
+    risposte = {"json": 'Certo! Ecco:\n```json\n{"host": "10.0.0.1"}\n```',
+                "codice": "def fascia_porte(testo):\n    pass\n",
+                "fedelta_1": "Non saprei.", "fedelta_2": "È costato 48.000 euro."}
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434")
+    eventi = list(C.calibra_modello(motore, "scarso:1b", cartella=tmp_path, chat=chat_finta(risposte)))
+    v = eventi[-1]["voce"]
+    assert v["codice"] == 0 and v["fedelta"] == 0 and 0 <= v["json"] < 60
+    assert C.voce(tmp_path, "scarso:1b")["codice"] == 0
+
+
+def test_ferma_interrompe_subito_e_non_lascia_una_voce_a_meta(tmp_path):
+    ferma = threading.Event()
+    chiamate = []
+
+    def chat(motore, modello, messaggi, **kw):
+        chiamate.append(quale_prova(messaggi))
+        ferma.set()                       # l'utente preme «Ferma» durante la prima prova
+        return RISPOSTA_JSON_OK, {}
+    eventi = list(C.calibra_modello(Motore("ollama", "Ollama", "http://127.0.0.1:11434"), "m:1",
+                                    cartella=tmp_path, annulla=ferma, chat=chat))
+    assert len(chiamate) == 1 and eventi[-1]["tipo"] == "annullato"
+    assert C.voce(tmp_path, "m:1") is None
+
+
+def test_ferma_prima_di_cominciare_non_chiama_il_modello(tmp_path):
+    ferma = threading.Event()
+    ferma.set()
+    eventi = list(C.calibra_modello(Motore("ollama", "Ollama", "http://127.0.0.1:11434"), "m:1",
+                                    cartella=tmp_path, annulla=ferma,
+                                    chat=lambda *a, **k: pytest.fail("non doveva chiamare il modello")))
+    assert eventi == [{"tipo": "annullato", "modello": "m:1"}]
+
+
+def test_errore_del_modello_non_fa_cadere_la_calibrazione(tmp_path):
+    def chat(motore, modello, messaggi, **kw):
+        raise RuntimeError("Ollama: HTTP 500")
+    eventi = list(C.calibra_modello(Motore("ollama", "Ollama", "http://127.0.0.1:11434"), "m:1",
+                                    cartella=tmp_path, chat=chat))
+    assert eventi[-1]["tipo"] == "errore" and "HTTP 500" in eventi[-1]["testo"]
+    assert C.voce(tmp_path, "m:1") is None
+
+
+def test_calibrando_in_sequenza_scarica_il_modello_precedente(tmp_path):
+    """Memoria ordinata: su Ollama il modello prima si toglie dalla memoria (keep_alive: 0)."""
+    scaricati = []
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["a:1", "b:1", "c:1"])
+    eventi = list(C.calibra(motore, ["a:1", "b:1", "c:1"], tmp_path, chat=chat_finta(_risposte_perfette()),
+                            scarica=lambda m, n, **k: scaricati.append(n) or {"ok": True},
+                            digests={"a:1": "d-a", "b:1": "d-b", "c:1": "d-c"}))
+    # Prima di «b» si scarica «a», prima di «c» si scarica «b», e alla fine «c».
+    assert scaricati == ["a:1", "b:1", "c:1"]
+    fine = eventi[-1]
+    assert fine == {"tipo": "fine", "calibrati": ["a:1", "b:1", "c:1"], "annullato": False}
+    assert C.voce(tmp_path, "b:1")["digest"] == "d-b"
+
+
+def test_sequenza_su_motore_openai_non_scarica_niente(tmp_path):
+    scaricati = []
+    motore = Motore("openai", "LM Studio", "http://127.0.0.1:1234", ["x", "y"])
+    list(C.calibra(motore, ["x", "y"], tmp_path, chat=chat_finta(_risposte_perfette()),
+                   scarica=lambda m, n, **k: scaricati.append(n)))
+    assert scaricati == []                      # LM Studio non lascia liberare la memoria da Verice
+    assert C.voce(tmp_path, "x")["digest"] == ""
+
+
+def test_sequenza_annullata_si_ferma_al_modello_corrente(tmp_path):
+    ferma = threading.Event()
+
+    def chat(motore, modello, messaggi, **kw):
+        if modello == "b:1":
+            ferma.set()
+        return _risposte_perfette()[quale_prova(messaggi)], {}
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["a:1", "b:1", "c:1"])
+    eventi = list(C.calibra(motore, ["a:1", "b:1", "c:1"], tmp_path, annulla=ferma, chat=chat,
+                            scarica=lambda m, n, **k: {"ok": True}))
+    assert eventi[-1] == {"tipo": "fine", "calibrati": ["a:1"], "annullato": True}
+    assert C.voce(tmp_path, "c:1") is None
+
+
+def test_scarico_della_memoria_non_riuscito_non_ferma_la_calibrazione(tmp_path):
+    def scarica_rotto(m, n, **k):
+        raise OSError("Ollama non risponde")
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["a:1", "b:1"])
+    eventi = list(C.calibra(motore, ["a:1", "b:1"], tmp_path, chat=chat_finta(_risposte_perfette()),
+                            scarica=scarica_rotto))
+    assert eventi[-1]["calibrati"] == ["a:1", "b:1"]
+
+
+# ── tabella e riga di comando ────────────────────────────────────────────────
+
+def test_tabella_leggibile_con_le_colonne_chieste(tmp_path):
+    C.scrivi_voce(tmp_path, "gemma4:e4b", {"json": 100, "codice": 75, "fedelta": 90}, digest="d")
+    C.registra_velocita(tmp_path, "gemma4:e4b", 440, 10_000_000_000)      # 44 tok/s
+    testo = C.tabella(C.stato_modelli(tmp_path, [("gemma4:e4b", "d"), ("nuovo:1b", "x")]))
+    righe = testo.splitlines()
+    assert righe[0].split()[:5] == ["Modello", "JSON", "Codice", "Fedeltà", "tok/s"]
+    assert all(c in righe[0] for c in ("codice", "chat", "rapporto"))
+    assert "gemma4:e4b" in testo and "44.0" in testo and "non_calibrato" in testo
+
+
+def test_stato_modelli_dice_calibrato_stantio_e_non_calibrato(tmp_path):
+    C.scrivi_voce(tmp_path, "ok:1", {"json": 10, "codice": 10, "fedelta": 10}, digest="d1")
+    C.scrivi_voce(tmp_path, "vecchio:1", {"json": 10, "codice": 10, "fedelta": 10}, digest="d-vecchio")
+    voci = {v["nome"]: v for v in C.stato_modelli(tmp_path, [("ok:1", "d1"), ("vecchio:1", "d-nuovo"),
+                                                             ("mai:1", "d3")])}
+    assert voci["ok:1"]["stato"] == "calibrato"
+    assert voci["vecchio:1"]["stato"] == "stantio"
+    assert voci["mai:1"]["stato"] == "non_calibrato" and voci["mai:1"]["json"] is None
+    assert voci["ok:1"]["punteggi"]["chat"] is not None and voci["mai:1"]["punteggi"]["chat"] is None
+
+
+def test_cli_stato_stampa_la_tabella_senza_calibrare(tmp_path, monkeypatch, capsys):
+    C.scrivi_voce(tmp_path, "gemma4:e4b", {"json": 100, "codice": 100, "fedelta": 100}, digest="d")
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["gemma4:e4b"])
+    motore.digests = {"gemma4:e4b": "d"}
+    monkeypatch.setattr("verice.motori.scopri", lambda *a, **k: [motore])
+    assert C.main(["--stato", "--dati", str(tmp_path)]) == 0
+    fuori = capsys.readouterr().out
+    assert "gemma4:e4b" in fuori and "calibrato" in fuori
+
+
+def test_cli_senza_ollama_esce_con_errore(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("verice.motori.scopri", lambda *a, **k: [])
+    assert C.main(["--dati", str(tmp_path)]) == 2
+    assert "Ollama" in capsys.readouterr().err
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")       # runpy: il modulo è già importato qui
+def test_entrypoint_python_m_verice_calibrazione(monkeypatch, capsys):
+    """`python -m verice.calibrazione` esiste davvero ed esce con il codice di `main`.
+
+    `scopri` è sostituito: nemmeno questo test deve interrogare l'Ollama vero della macchina
+    (senza, l'entrypoint calibrerebbe per davvero i modelli dell'utente)."""
+    import runpy
+
+    import sys
+
+    monkeypatch.setattr("verice.motori.scopri", lambda *a, **k: [])
+    monkeypatch.setattr(sys, "argv", ["python -m verice.calibrazione"])   # non gli argomenti di pytest
+    with pytest.raises(SystemExit) as e:
+        runpy.run_module("verice.calibrazione", run_name="__main__", alter_sys=True)
+    assert e.value.code == 2              # nessun Ollama acceso: lo dice ed esce
+    assert "Ollama" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as e:
+        C.main(["--help"])
+    assert e.value.code == 0
+    aiuto = capsys.readouterr().out
+    assert "--stato" in aiuto and "--tutti" in aiuto and "calibra" in aiuto.lower()
+
+
+def test_cli_calibra_i_non_calibrati_e_stampa_la_tabella(tmp_path, monkeypatch, capsys):
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["a:1", "b:1"])
+    motore.digests = {"a:1": "d-a", "b:1": "d-b"}
+    monkeypatch.setattr("verice.motori.scopri", lambda *a, **k: [motore])
+    monkeypatch.setattr("verice.motori.chat_completa", chat_finta(_risposte_perfette()))
+    monkeypatch.setattr("verice.motori.scarica_modello", lambda m, n, **k: {"ok": True})
+    C.scrivi_voce(tmp_path, "a:1", {"json": 10, "codice": 10, "fedelta": 10}, digest="d-a")
+    assert C.main(["--dati", str(tmp_path)]) == 0
+    fuori = capsys.readouterr().out
+    assert "Calibrati 1 modelli" in fuori          # «a:1» era già calibrato e col digest giusto
+    assert C.voce(tmp_path, "b:1")["json"] == 100 and C.voce(tmp_path, "a:1")["json"] == 10
+    assert "b:1" in fuori
+
+
+def test_cli_modello_non_installato(tmp_path, monkeypatch, capsys):
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["a:1"])
+    monkeypatch.setattr("verice.motori.scopri", lambda *a, **k: [motore])
+    assert C.main(["zzz:1", "--dati", str(tmp_path)]) == 2
+    assert "zzz:1" in capsys.readouterr().err
+
+
+# ── routing: consiglia() con la calibrazione locale ──────────────────────────
+
+def _hw_t3():
+    """T3 con GPU da 16 GiB: due modelli da ~4 GiB entrano tutti e due in VRAM (stesso livello)."""
+    return {"sistema": "Linux", "cpu": "x", "thread": 8, "ram_gib": 32.0, "ram_libera_gib": 16.0,
+            "gpu": [{"nome": "NVIDIA GeForce RTX", "vram_gib": 16.0, "vram_libera_gib": 16.0,
+                     "fonte": "nvidia-smi"}],
+            "memoria_unificata": False, "disco_libero_gib": 100.0}
+
+
+def _modello(nome, gb=4.0, info=None):
+    return {"nome": nome, "dimensione": int(gb * GIB), "info": info or {}}
+
+
+def _cal(**voci) -> dict:
+    """La calibrazione come la legge `consiglia`: {nome normalizzato: voce}."""
+    fuori = {}
+    for nome, (j, c, f, tok) in voci.items():
+        fuori[C.normalizza(nome.replace("__", ":"))] = {"digest": "", "json": j, "codice": c,
+                                                        "fedelta": f, "tok_s": tok, "tok_s_misure": 3}
+    return fuori
+
+
+def _per_compito(consiglio, compito):
+    return next(c for c in consiglio["compiti"] if c["compito"] == compito)
+
+
+def test_senza_calibrazione_il_routing_e_identico_a_prima():
+    """Retrocompatibilità: `calibrazione=None` o vuota non cambia una virgola."""
+    hw, modelli = _hw_t3(), [_modello("qwen9:7b"), _modello("zeta9:7b")]
+    prima = hardware.consiglia(hw, modelli)
+    for cal in (None, {}, {"ignoto:1": {"digest": "", "json": 100, "codice": 100, "fedelta": 100}}):
+        assert hardware.consiglia(hw, modelli, calibrazione=cal) == prima
+
+
+def test_due_modelli_sconosciuti_di_pari_taglia_li_ordina_la_calibrazione():
+    """Il caso che l'euristica dei nomi non sa decidere: stessa taglia, nessuno in catalogo."""
+    hw = _hw_t3()
+    modelli = [_modello("alfa9:7b"), _modello("beta9:7b")]
+    # Senza calibrazione decide l'ordine alfabetico a parità di taglia e versione.
+    base = _per_compito(hardware.consiglia(hw, modelli), "codice")["modello"]
+    assert base == "alfa9:7b"
+    cal = _cal(alfa9__7b=(40, 25, 40, 30.0), beta9__7b=(95, 100, 90, 30.0))
+    c = _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), "codice")
+    assert c["modello"] == "beta9:7b" and c["calibrato"] is True
+    # E su un compito che pesa altro, vince chi è forte lì.
+    cal2 = _cal(alfa9__7b=(95, 10, 95, 30.0), beta9__7b=(20, 100, 15, 30.0))
+    assert _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal2), "rapporto")["modello"] == "alfa9:7b"
+    assert _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal2), "codice")["modello"] == "beta9:7b"
+
+
+def test_a_parita_di_punteggio_decidono_i_tok_s_reali():
+    """«sicurezza_analisi» non pesa la velocità: a pari prove il punteggio è identico, e a
+    decidere restano i tok/s davvero misurati."""
+    hw = _hw_t3()
+    modelli = [_modello("alfa9:7b"), _modello("beta9:7b")]
+    cal = _cal(alfa9__7b=(80, 80, 80, 12.0), beta9__7b=(80, 80, 80, 36.0))
+    voce_a = {"digest": "", "json": 80, "codice": 80, "fedelta": 80, "tok_s": 12.0}
+    voce_b = {**voce_a, "tok_s": 36.0}
+    assert C.punteggio_compito(voce_a, "sicurezza_analisi") == C.punteggio_compito(voce_b, "sicurezza_analisi")
+    c = _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), "sicurezza_analisi")
+    assert c["modello"] == "beta9:7b"
+
+
+def test_solo_uno_calibrato_fra_due_sconosciuti_vince_il_calibrato():
+    hw = _hw_t3()
+    modelli = [_modello("alfa9:7b"), _modello("beta9:7b")]
+    cal = _cal(beta9__7b=(90, 90, 90, 30.0))
+    assert _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), "chat")["modello"] == "beta9:7b"
+
+
+def test_un_modello_calibrato_male_non_scavalca_chi_non_e_calibrato():
+    hw = _hw_t3()
+    modelli = [_modello("alfa9:7b"), _modello("beta9:7b")]
+    cal = _cal(beta9__7b=(5, 0, 5, 2.0))             # provato e andato male: non si promuove
+    assert _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), "chat")["modello"] == "alfa9:7b"
+
+
+def test_la_calibrazione_non_sposta_modelli_di_livello_di_memoria_diverso():
+    """Un calibrato ottimo che gira solo sulla CPU non passa davanti a uno che sta tutto in VRAM."""
+    hw = _hw_t3()
+    modelli = [_modello("alfa9:7b", gb=4.0), _modello("beta9:70b", gb=25.0)]
+    cal = _cal(alfa9__7b=(10, 10, 10, 30.0), beta9__70b=(100, 100, 100, 30.0))
+    c = _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), "chat")
+    assert c["modello"] == "alfa9:7b" and c["dove"] == "gpu"
+
+
+def test_una_voce_stantia_per_cambio_digest_non_conta_nel_routing():
+    hw = _hw_t3()
+    modelli = [_modello("alfa9:7b", info={"verice.digest": "d-nuovo"}), _modello("beta9:7b")]
+    cal = {"alfa9:7b": {"digest": "d-vecchio", "json": 100, "codice": 100, "fedelta": 100, "tok_s": 40.0}}
+    # Il digest installato non combacia: la voce è stantia e l'ordine resta quello di sempre.
+    assert _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), "chat")["modello"] == "alfa9:7b"
+    c = _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), "chat")
+    assert c["calibrato"] is False
+
+
+def test_catalogo_utente_resta_priorita_uno_e_non_viene_scavalcato():
+    """Priorità 1: l'ordine scelto a mano in catalogo_utente.json non lo tocca nessun punteggio."""
+    hw = _hw_t3()
+    base = hardware.carica_catalogo()
+    utente = {"versione": 1, "preferenze": {"chat": ["alfa9", "beta9"]},
+              "modelli": [{"tag": "alfa9:7b", "prefisso": "alfa9", "famiglia": "Alfa", "nome": "Alfa 9",
+                           "descrizione": "prova", "dimensione_gb": 4.0, "motivo": "prova", "ruoli": []},
+                          {"tag": "beta9:7b", "prefisso": "beta9", "famiglia": "Beta", "nome": "Beta 9",
+                           "descrizione": "prova", "dimensione_gb": 4.0, "motivo": "prova", "ruoli": []}]}
+    unito, personalizzati = hardware.unisci_catalogo_utente(base, utente)
+    cat = hardware.prepara_catalogo(unito, personalizzati)
+    modelli = [_modello("alfa9:7b"), _modello("beta9:7b")]
+    cal = _cal(alfa9__7b=(10, 10, 10, 5.0), beta9__7b=(100, 100, 100, 40.0))
+    c = _per_compito(hardware.consiglia(hw, modelli, cat=cat, calibrazione=cal), "chat")
+    assert c["modello"] == "alfa9:7b"            # beta è molto meglio, ma l'utente ha deciso
+    # Sugli altri compiti, che l'utente non ha personalizzato, la calibrazione torna a valere.
+    assert "chat" in cat["personalizzati"] and "codice" not in cat["personalizzati"]
+
+
+def test_modello_di_catalogo_scavalcato_solo_con_un_margine_largo():
+    """Fra modelli DEL catalogo serve una differenza oggettiva (MARGINE_SCAVALCO), non una sfumatura."""
+    hw = _hw_t3()
+    cat = hardware.prepara_catalogo(hardware.carica_catalogo())
+    primo, secondo = cat["preferenze"]["chat"][0], cat["preferenze"]["chat"][1]
+    modelli = [_modello(f"{primo}:x", gb=3.0), _modello(f"{secondo}:x", gb=3.0)]
+    poco = {C.normalizza(f"{primo}:x"): {"digest": "", "json": 80, "codice": 80, "fedelta": 80, "tok_s": 30.0},
+            C.normalizza(f"{secondo}:x"): {"digest": "", "json": 88, "codice": 88, "fedelta": 88, "tok_s": 30.0}}
+    assert _per_compito(hardware.consiglia(hw, modelli, cat=cat, calibrazione=poco), "chat")["modello"] == f"{primo}:x"
+    tanto = {C.normalizza(f"{primo}:x"): {"digest": "", "json": 40, "codice": 40, "fedelta": 40, "tok_s": 30.0},
+             C.normalizza(f"{secondo}:x"): {"digest": "", "json": 100, "codice": 100, "fedelta": 100, "tok_s": 40.0}}
+    assert _per_compito(hardware.consiglia(hw, modelli, cat=cat, calibrazione=tanto), "chat")["modello"] == f"{secondo}:x"
+
+
+def test_la_spiegazione_dice_che_la_scelta_e_calibrata():
+    hw = _hw_t3()
+    modelli = [_modello("alfa9:7b"), _modello("beta9:7b")]
+    cal = _cal(alfa9__7b=(10, 10, 10, 10.0), beta9__7b=(100, 100, 100, 44.0))
+    c = _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), "codice")
+    assert c["modello"] == "beta9:7b" and c["calibrato"] is True
+    assert "calibrato" in c["spiegazione"]
+    assert "codice 100%" in c["spiegazione"] and "JSON 100%" in c["spiegazione"]
+    assert "44 tok/s" in c["spiegazione"]
+    assert c["calibrazione"]["punteggio"] is not None
+
+
+def test_un_modello_lento_resta_scelto_se_e_l_unico():
+    hw = _hw_t3()
+    modelli = [_modello("alfa9:7b")]
+    cal = _cal(alfa9__7b=(100, 100, 100, 2.0))       # 2 tok/s: penalizzato, mai escluso
+    c = _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), "chat")
+    assert c["modello"] == "alfa9:7b"
+
+
+# ── API: GET /api/modelli/calibrazione e POST /api/modelli/calibra (SSE) ─────
+
+BASE = "http://127.0.0.1:7870"          # il server accetta solo un Host locale
+MODELLI_FINTI = ["alfa9:7b", "beta9:7b"]
+DIGEST_FINTI = {"alfa9:7b": "sha256:alfa", "beta9:7b": "sha256:beta"}
+
+
+def _motore_finto():
+    m = Motore("ollama", "Ollama", "http://127.0.0.1:11434", list(MODELLI_FINTI),
+               {n: int(4 * GIB) for n in MODELLI_FINTI})
+    m.digests = dict(DIGEST_FINTI)
+    return m
+
+
+def _app(tmp_path, calibra=None, scopri=None):
+    return crea_app(tmp_path / "dati", scopri_motori=scopri or (lambda: [_motore_finto()]), docker=False,
+                    rileva_hardware=_hw_t3, info=lambda m, n: {}, rileva_kv=lambda: {"tipo": "f16"},
+                    in_memoria=lambda m: {"gestibile": True, "raggiungibile": True, "modelli": []},
+                    **({"calibra": calibra} if calibra else {}))
+
+
+def _dati(tmp_path):
+    """La cartella dati vera dell'app creata da `_app` (crea_app la usa come radice)."""
+    return tmp_path / "dati"
+
+
+def test_get_calibrazione_elenca_installati_calibrati_stantii_e_nuovi(tmp_path):
+    dati = _dati(tmp_path)
+    dati.mkdir(parents=True, exist_ok=True)
+    C.scrivi_voce(dati, "alfa9:7b", {"json": 100, "codice": 75, "fedelta": 90}, digest="sha256:alfa")
+    C.registra_velocita(dati, "alfa9:7b", 440, 10_000_000_000)          # 44 tok/s
+    with TestClient(_app(tmp_path), base_url=BASE) as client:
+        r = client.get("/api/modelli/calibrazione", headers={"X-Verice": "1"})
+    assert r.status_code == 200
+    d = r.json()
+    voci = {v["nome"]: v for v in d["modelli"]}
+    assert set(voci) == set(MODELLI_FINTI)
+    assert voci["alfa9:7b"]["stato"] == "calibrato" and voci["alfa9:7b"]["tok_s"] == pytest.approx(44.0)
+    assert voci["alfa9:7b"]["json"] == 100 and voci["alfa9:7b"]["codice"] == 75
+    assert voci["alfa9:7b"]["punteggi"]["codice"] is not None
+    assert voci["beta9:7b"]["stato"] == "non_calibrato" and voci["beta9:7b"]["json"] is None
+    assert d["soglia_lento"] == C.VELOCITA_LENTA and d["gestibile"] is True
+
+
+def test_get_calibrazione_marca_stantio_quando_il_digest_e_cambiato(tmp_path):
+    dati = _dati(tmp_path)
+    dati.mkdir(parents=True, exist_ok=True)
+    C.scrivi_voce(dati, "alfa9:7b", {"json": 50, "codice": 50, "fedelta": 50}, digest="sha256:riscaricato")
+    with TestClient(_app(tmp_path), base_url=BASE) as client:
+        d = client.get("/api/modelli/calibrazione", headers={"X-Verice": "1"}).json()
+    voci = {v["nome"]: v for v in d["modelli"]}
+    assert voci["alfa9:7b"]["stato"] == "stantio"
+
+
+def test_get_calibrazione_segnala_i_modelli_lenti(tmp_path):
+    dati = _dati(tmp_path)
+    dati.mkdir(parents=True, exist_ok=True)
+    C.scrivi_voce(dati, "alfa9:7b", {"json": 50, "codice": 50, "fedelta": 50}, digest="sha256:alfa")
+    C.registra_velocita(dati, "alfa9:7b", 30, 10_000_000_000)           # 3 tok/s
+    with TestClient(_app(tmp_path), base_url=BASE) as client:
+        d = client.get("/api/modelli/calibrazione", headers={"X-Verice": "1"}).json()
+    voci = {v["nome"]: v for v in d["modelli"]}
+    assert voci["alfa9:7b"]["lento"] is True and voci["beta9:7b"]["lento"] is False
+
+
+def test_api_calibrazione_vuole_l_header_dell_app(tmp_path):
+    with TestClient(_app(tmp_path), base_url=BASE) as client:
+        assert client.get("/api/modelli/calibrazione").status_code == 403
+        assert client.post("/api/modelli/calibra", json={}).status_code == 403
+
+
+def _eventi_sse(testo: str) -> list[dict]:
+    return [json.loads(p[5:]) for p in testo.split("\n\n") if p.strip().startswith("data:")]
+
+
+def test_post_calibra_un_solo_modello_in_sse(tmp_path):
+    chiamate = []
+
+    def calibra(motore, modelli, cartella, *, annulla=None, digests=None, **kw):
+        chiamate.append({"modelli": list(modelli), "digests": dict(digests or {}), "url": motore.url})
+        yield {"tipo": "progresso", "modello": modelli[0], "prova": "json", "fatte": 0, "totale": 4,
+               "testo": "prova JSON…"}
+        yield {"tipo": "risultato", "modello": modelli[0], "voce": {"nome": modelli[0], "json": 100}}
+        yield {"tipo": "fine", "calibrati": list(modelli), "annullato": False}
+
+    with TestClient(_app(tmp_path, calibra=calibra), base_url=BASE) as client:
+        r = client.post("/api/modelli/calibra", json={"modello": "beta9:7b"}, headers={"X-Verice": "1"})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    eventi = _eventi_sse(r.text)
+    assert [e["tipo"] for e in eventi] == ["progresso", "risultato", "fine"]
+    assert chiamate == [{"modelli": ["beta9:7b"], "digests": DIGEST_FINTI, "url": "http://127.0.0.1:11434"}]
+
+
+def test_post_calibra_senza_modello_fa_solo_i_non_calibrati(tmp_path):
+    dati = _dati(tmp_path)
+    dati.mkdir(parents=True, exist_ok=True)
+    C.scrivi_voce(dati, "alfa9:7b", {"json": 100, "codice": 100, "fedelta": 100}, digest="sha256:alfa")
+    chiamate = []
+
+    def calibra(motore, modelli, cartella, *, annulla=None, digests=None, **kw):
+        chiamate.append(list(modelli))
+        yield {"tipo": "fine", "calibrati": list(modelli), "annullato": False}
+
+    with TestClient(_app(tmp_path, calibra=calibra), base_url=BASE) as client:
+        r = client.post("/api/modelli/calibra", json={}, headers={"X-Verice": "1"})
+    assert r.status_code == 200
+    assert chiamate == [["beta9:7b"]]          # alfa è già calibrato e col digest giusto
+
+
+def test_post_calibra_rifa_anche_gli_stantii(tmp_path):
+    dati = _dati(tmp_path)
+    dati.mkdir(parents=True, exist_ok=True)
+    C.scrivi_voce(dati, "alfa9:7b", {"json": 100, "codice": 100, "fedelta": 100}, digest="sha256:altro")
+    chiamate = []
+
+    def calibra(motore, modelli, cartella, *, annulla=None, digests=None, **kw):
+        chiamate.append(list(modelli))
+        yield {"tipo": "fine", "calibrati": list(modelli), "annullato": False}
+
+    with TestClient(_app(tmp_path, calibra=calibra), base_url=BASE) as client:
+        client.post("/api/modelli/calibra", json={}, headers={"X-Verice": "1"})
+    assert chiamate == [["alfa9:7b", "beta9:7b"]]
+
+
+def test_post_calibra_senza_niente_da_fare_lo_dice_e_non_chiama_il_modello(tmp_path):
+    dati = _dati(tmp_path)
+    dati.mkdir(parents=True, exist_ok=True)
+    for nome in MODELLI_FINTI:
+        C.scrivi_voce(dati, nome, {"json": 10, "codice": 10, "fedelta": 10}, digest=DIGEST_FINTI[nome])
+
+    def calibra(*a, **k):
+        pytest.fail("non doveva calibrare niente")
+        yield
+
+    with TestClient(_app(tmp_path, calibra=calibra), base_url=BASE) as client:
+        r = client.post("/api/modelli/calibra", json={}, headers={"X-Verice": "1"})
+    eventi = _eventi_sse(r.text)
+    assert [e["tipo"] for e in eventi] == ["fine"] and eventi[0]["calibrati"] == []
+
+
+def test_post_calibra_rifiuta_un_modello_non_installato(tmp_path):
+    with TestClient(_app(tmp_path), base_url=BASE) as client:
+        r = client.post("/api/modelli/calibra", json={"modello": "mai-visto:1b"}, headers={"X-Verice": "1"})
+    assert r.status_code == 404 and "install" in r.json()["detail"].lower()
+
+
+def test_post_calibra_rifiuta_un_nome_non_valido(tmp_path):
+    with TestClient(_app(tmp_path), base_url=BASE) as client:
+        r = client.post("/api/modelli/calibra", json={"modello": "../../etc/passwd"},
+                        headers={"X-Verice": "1"})
+    assert r.status_code in (400, 404)
+
+
+def test_post_calibra_senza_server_di_modelli(tmp_path):
+    with TestClient(_app(tmp_path, scopri=lambda: []), base_url=BASE) as client:
+        r = client.post("/api/modelli/calibra", json={}, headers={"X-Verice": "1"})
+        assert r.status_code == 409
+        d = client.get("/api/modelli/calibrazione", headers={"X-Verice": "1"}).json()
+    assert d["modelli"] == [] and d["gestibile"] is False
+
+
+def test_errore_dentro_la_calibrazione_arriva_come_evento(tmp_path):
+    def calibra(motore, modelli, cartella, *, annulla=None, digests=None, **kw):
+        raise RuntimeError("Ollama è sparito")
+        yield
+
+    with TestClient(_app(tmp_path, calibra=calibra), base_url=BASE) as client:
+        r = client.post("/api/modelli/calibra", json={"modello": "alfa9:7b"}, headers={"X-Verice": "1"})
+    eventi = _eventi_sse(r.text)
+    assert eventi[-1]["tipo"] == "errore" and "Ollama è sparito" in eventi[-1]["testo"]
+
+
+def test_una_calibrazione_alla_volta(tmp_path):
+    partita, libera = threading.Event(), threading.Event()
+
+    def calibra(motore, modelli, cartella, *, annulla=None, digests=None, **kw):
+        partita.set()
+        libera.wait(10)
+        yield {"tipo": "fine", "calibrati": [], "annullato": False}
+
+    app = _app(tmp_path, calibra=calibra)
+    with TestClient(app, base_url=BASE) as client:
+        esiti = []
+
+        def prima():
+            esiti.append(client.post("/api/modelli/calibra", json={"modello": "alfa9:7b"},
+                                     headers={"X-Verice": "1"}).status_code)
+        t = threading.Thread(target=prima, daemon=True)
+        t.start()
+        assert partita.wait(10), "la prima calibrazione non è partita"
+        seconda = client.post("/api/modelli/calibra", json={"modello": "beta9:7b"}, headers={"X-Verice": "1"})
+        assert seconda.status_code == 409 and "corso" in seconda.json()["detail"]
+        libera.set()
+        t.join(10)
+    assert esiti == [200]
+
+
+def test_il_routing_del_server_usa_la_calibrazione_su_disco(tmp_path):
+    """`/api/hardware` instrada con la calibrazione letta dalla cartella dati."""
+    dati = _dati(tmp_path)
+    dati.mkdir(parents=True, exist_ok=True)
+    with TestClient(_app(tmp_path), base_url=BASE) as client:
+        prima = client.get("/api/hardware", headers={"X-Verice": "1"}).json()
+        assert _per_compito(prima, "codice")["modello"] == "alfa9:7b"
+        assert _per_compito(prima, "codice")["calibrato"] is False
+        C.scrivi_voce(dati, "beta9:7b", {"json": 95, "codice": 100, "fedelta": 95}, digest="sha256:beta")
+        C.registra_velocita(dati, "beta9:7b", 440, 10_000_000_000)
+        dopo = client.get("/api/hardware", headers={"X-Verice": "1"}).json()
+    c = _per_compito(dopo, "codice")
+    assert c["modello"] == "beta9:7b" and c["calibrato"] is True
+    assert "calibrato:" in c["spiegazione"] and "44 tok/s" in c["spiegazione"]
+
+
+def test_digest_dei_modelli_letto_da_api_tags(tmp_path):
+    """Il digest arriva da /api/tags e finisce nei metadati come «verice.digest»."""
+    import httpx
+
+    from verice import motori
+
+    voci = {"models": [{"name": "alfa9:7b", "size": 4_000_000_000, "digest": "sha256:alfa"},
+                       {"name": "beta9:7b", "size": 4_000_000_000}]}
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=voci)))
+    trovati = motori.scopri(client=client)
+    ollama = next(m for m in trovati if m.tipo == "ollama")
+    assert ollama.digests == {"alfa9:7b": "sha256:alfa"}
+    assert hardware.digest_installato({"nome": "alfa9:7b", "info": {"verice.digest": "sha256:alfa"}}) == "sha256:alfa"
+    assert hardware.digest_installato({"nome": "x", "info": {}}) == ""
+
+
+def test_la_telemetria_dello_scheletro_punta_alla_cartella_dati(tmp_path):
+    from verice import motori
+
+    with TestClient(_app(tmp_path), base_url=BASE) as client:
+        client.get("/api/stato", headers={"X-Verice": "1"})
+        assert motori.CARTELLA_TELEMETRIA == _dati(tmp_path)

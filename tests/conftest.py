@@ -21,6 +21,12 @@ def _verice_senza_ollama_vero(monkeypatch):
     i motori finti dei test usano gli URL standard (127.0.0.1:11434), e senza questo una
     prova potrebbe togliere dalla memoria un modello che l'utente sta usando. I test che
     provano la gestione della memoria passano a crea_app le loro sonde."""
+    motori = sys.modules.get("verice.motori")
+    if motori is not None:
+        # Telemetria dei tok/s (calibrazione.registra_velocita): spenta finché non è un crea_app dei
+        # test a indicare la sua cartella temporanea. Senza, un test potrebbe scrivere misure nella
+        # cartella dati vera dell'utente.
+        monkeypatch.setattr(motori, "CARTELLA_TELEMETRIA", None)
     server = sys.modules.get("verice.server")
     if server is not None:
         monkeypatch.setattr(server, "modelli_in_memoria",

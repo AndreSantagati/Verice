@@ -44,6 +44,27 @@ SERVER_NOTI = (
 # Modelli che non generano testo (embedding): non vanno offerti in chat.
 _SOLO_EMBEDDING = ("embed", "bge-", "rerank")
 
+# Telemetria passiva dei tok/s (calibrazione.registra_velocita): la cartella dati la imposta lo
+# scheletro all'avvio (server.crea_app). None = nessuna telemetria, ed è il default: usato come
+# libreria (o nei test) motori non scrive niente sul disco dell'utente.
+CARTELLA_TELEMETRIA = None
+
+
+def _registra_velocita(modello: str, dato: dict) -> None:
+    """I tok/s dello chunk `done: true` di Ollama, quando li dichiara. Mai bloccante: un errore di
+    I/O qui non deve far fallire la risposta che l'utente sta leggendo."""
+    cartella = CARTELLA_TELEMETRIA
+    if cartella is None:
+        return
+    try:
+        conto, durata = dato.get("eval_count"), dato.get("eval_duration")
+        if isinstance(conto, int) and not isinstance(conto, bool) and conto > 0 \
+                and isinstance(durata, (int, float)) and not isinstance(durata, bool) and durata > 0:
+            from .calibrazione import registra_velocita      # qui: calibrazione importa motori
+            registra_velocita(cartella, modello, conto, durata)
+    except Exception:  # noqa: BLE001 — la telemetria non deve mai fermare una risposta
+        pass
+
 
 @dataclass
 class Motore:
@@ -56,6 +77,9 @@ class Motore:
     # sempre; None = default del server). Sta sul motore perché lo scheletro lo passa ai vestiti
     # con il motore stesso: vale per ogni chiamata, senza variabili d'ambiente del sistema.
     keep_alive: str | int | None = None
+    # Digest dei pesi dichiarato da /api/tags (solo Ollama): lo stesso tag riscaricato ne ha uno
+    # diverso, ed è così che la calibrazione sa che le sue misure non valgono più.
+    digests: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         self.url = verifica_locale(self.url)        # e senza «/» finali
@@ -102,7 +126,9 @@ def _sonda(client: httpx.Client, chiave: str, nome: str, url: str) -> Motore | N
             voci = r.json().get("models", [])
             modelli = [m["name"] for m in voci]
             dimensioni = {m["name"]: m["size"] for m in voci if isinstance(m.get("size"), int)}
-            return Motore("ollama", nome, url, _filtra(modelli), dimensioni)
+            digests = {m["name"]: m["digest"] for m in voci
+                       if isinstance(m.get("digest"), str) and m["digest"]}
+            return Motore("ollama", nome, url, _filtra(modelli), dimensioni, digests=digests)
         r = client.get(f"{url}/v1/models")
         r.raise_for_status()
         modelli = [m["id"] for m in r.json().get("data", [])]
@@ -595,6 +621,7 @@ def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, te
                     motivo = dato.get("done_reason") or "stop"
                     letti = dato.get("prompt_eval_count") or 0
                     generati = dato.get("eval_count") or 0
+                    _registra_velocita(modello, dato)
                     yield {"tipo": "fine", "motivo": motivo, "token_letti": letti,
                            "token_generati": generati, "finestra": finestra,
                            "avvisi": avvisi_fine(messaggi, motivo, letti, generati, max_token, finestra,

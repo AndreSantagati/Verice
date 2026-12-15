@@ -148,6 +148,33 @@ def _scarica_finta(motore, modello, controllo=None):
     yield from SCARICA_FINTA["fn"](motore, modello, controllo)
 
 
+# Calibrazione finta: le quattro micro-prove non chiamano nessun modello, ma passano dagli stessi
+# eventi SSE della calibrazione vera e scrivono davvero la voce nella cartella dati, così la
+# pagina, a fine corsa, rilegge punteggi e tok/s dal server come succederebbe sul serio.
+PAUSA_PROVA_S = 0.15        # tempo fra una prova e l'altra: dà alla pagina eventi distinti da seguire
+
+
+def _calibra_finta(motore, modelli, cartella, *, annulla=None, digests=None, **kw):
+    from verice import calibrazione
+
+    fatti = []
+    for nome in modelli:
+        for i, prova in enumerate(("json", "codice", "fedelta_1", "fedelta_2")):
+            if annulla is not None and annulla.is_set():
+                yield {"tipo": "fine", "calibrati": fatti, "annullato": True}
+                return
+            yield {"tipo": "progresso", "modello": nome, "prova": prova, "fatte": i, "totale": 4,
+                   "testo": f"{nome}: prova {calibrazione.ETICHETTE[prova]} ({i + 1} di 4)…"}
+            time.sleep(PAUSA_PROVA_S)
+        digest = (digests or {}).get(nome, "")
+        calibrazione.scrivi_voce(cartella, nome, {"json": 100, "codice": 75, "fedelta": 90}, digest=digest)
+        calibrazione.registra_velocita(cartella, nome, 440, 10_000_000_000)       # 44 tok/s
+        fatti.append(nome)
+        yield {"tipo": "risultato", "modello": nome,
+               "voce": calibrazione.stato_modelli(cartella, [(nome, digest)])[0]}
+    yield {"tipo": "fine", "calibrati": fatti, "annullato": False}
+
+
 @pytest.fixture
 def modello_senza_vista(monkeypatch):
     monkeypatch.setitem(INFO_FINTE, "gemma4:e4b", {"verice.capabilities": ["completion", "tools"]})
@@ -169,7 +196,7 @@ def verice(tmp_path, monkeypatch):
         return [motori.Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["gemma4:e4b", *MODELLI_IN_PIU],
                               {"gemma4:e4b": int(8.9 * GIB)})]
     app = crea_app(tmp_path / "dati", scopri_motori=scopri, docker=False, rileva_hardware=lambda: HW_INTEGRATA,
-                   scarica=_scarica_finta,
+                   scarica=_scarica_finta, calibra=_calibra_finta,
                    info=lambda m, n: dict(INFO_FINTE.get(n, {})), rileva_kv=lambda: {"tipo": "f16"},
                    in_memoria=lambda m: {"gestibile": True, "raggiungibile": True, "modelli": []})
     porta = _porta_libera()
@@ -2339,6 +2366,149 @@ def test_download_hf_sse_rapido_barra_stabile_senza_trabocchi_poi_installato_ed_
           return c.right <= innerWidth + 0.5 && $("#barra-laterale").getBoundingClientRect().left >= 0; })()"""), larghezza
     pagina.valuta("impostaAvanzata(false)")
     assert errori == [], errori
+
+
+# ── calibrazione locale: barra sul posto, punteggi e tok/s, zero tracce in Standard ──
+
+def test_calibrazione_barra_sul_posto_senza_flickering_e_punteggi_aggiornati(pagina):
+    """«Calibra nuovi» in Modalità avanzata: la barra e il testo si aggiornano SUL POSTO (il
+    contenitore non si ricostruisce a ogni evento), «Ferma» c'è mentre corre, e alla fine la
+    tabella mostra i mini-punteggi e i tok/s reali letti dal server."""
+    esito = json.loads(pagina.valuta("""(async () => {
+      impostaAvanzata(true);
+      await caricaComputer();
+      const cont = $("#calibrazione-pc");
+      const primaDelVia = {
+        presente: !!cont,
+        testoIniziale: cont.textContent,
+        bottoneNuovi: !!cont.querySelector("button[data-calibra-nuovi]"),
+        bottoniRiga: cont.querySelectorAll("button[data-calibra]").length,
+      };
+      // Ogni ricostruzione della tabella è un potenziale sfarfallio: si contano le tabelle
+      // rimesse nel contenitore (una per ridisegno completo).
+      let ricostruzioni = 0;
+      const obs = new MutationObserver((ms) => {
+        for (const m of ms) for (const n of m.addedNodes) if (n.tagName === "TABLE") ricostruzioni++;
+      });
+      obs.observe(cont, { childList: true });
+
+      const durante = { larghezze: [], testi: [], stessaRiga: true, ferma: false, tabular: "" };
+      let riga0 = null;
+      const spia = setInterval(() => {
+        const riga = cont.querySelector("[data-calibrazione]");
+        if (!riga) return;
+        if (riga0 === null) riga0 = riga; else if (riga0 !== riga) durante.stessaRiga = false;
+        const b = riga.querySelector(".barra > div"), p = riga.querySelector(".cal-perc");
+        if (b) durante.larghezze.push(b.style.width);
+        if (p) { durante.testi.push(p.textContent); durante.tabular = getComputedStyle(p).fontVariantNumeric; }
+        if (cont.querySelector("button[data-cal-ferma]")) durante.ferma = true;
+      }, 20);
+
+      await calibraModelli(null);
+      clearInterval(spia);
+      obs.disconnect();
+
+      const righe = [...cont.querySelectorAll("tr")].map((r) => r.textContent);
+      return JSON.stringify({ primaDelVia, ricostruzioni, durante,
+                              righe, inCorso: !!(stato.cal && stato.cal.corre),
+                              nota: $("#nota").textContent });
+    })()"""))
+    p = esito["primaDelVia"]
+    assert p["presente"] and p["bottoneNuovi"] and p["bottoniRiga"] >= 1
+    assert "non calibrato" in p["testoIniziale"].lower()
+    # Niente sfarfallio: la tabella si ridisegna solo all'avvio e alla fine, mai a ogni evento
+    # (le prove sono 4 per modello: ridisegnando a ogni evento sarebbero almeno 6 ricostruzioni).
+    assert esito["ricostruzioni"] == 2, esito["ricostruzioni"]
+    d = esito["durante"]
+    assert d["stessaRiga"], "la riga di avanzamento è stata ricreata: sfarfallio"
+    assert d["ferma"], "manca il bottone «Ferma» mentre la calibrazione corre"
+    assert len(set(d["larghezze"])) > 1, f"la barra non è avanzata: {d['larghezze']}"
+    assert "tabular-nums" in d["tabular"], d["tabular"]
+    assert not esito["inCorso"]
+    # Alla fine: mini-punteggi «JSON · Codice · Fedeltà» e i tok/s misurati, dal server.
+    testo = " ".join(esito["righe"])
+    assert "100" in testo and "75" in testo and "90" in testo
+    assert "44" in testo and "tok/s" in " ".join(esito["righe"]).lower() + testo.lower()
+    assert "non calibrato" not in testo.lower()
+
+
+def test_calibrazione_di_una_sola_riga_e_annullamento(pagina):
+    esito = json.loads(pagina.valuta("""(async () => {
+      impostaAvanzata(true);
+      await caricaComputer();
+      const cont = $("#calibrazione-pc");
+      const b = cont.querySelector("button[data-calibra]");
+      const nome = b.dataset.calibra;
+      const corsa = calibraModelli(nome);
+      // Appena la riga di avanzamento compare, si preme «Ferma».
+      let fermato = false;
+      for (let i = 0; i < 200 && !fermato; i++) {
+        const f = cont.querySelector("button[data-cal-ferma]");
+        if (f) { f.click(); fermato = true; break; }
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await corsa;
+      return JSON.stringify({ nome, fermato, inCorso: !!(stato.cal && stato.cal.corre),
+                              testo: cont.textContent });
+    })()"""))
+    assert esito["nome"] == "gemma4:e4b"
+    assert esito["fermato"], "«Ferma» non è mai comparso"
+    assert not esito["inCorso"]
+    # Fermata a metà: nessuna voce salvata, la riga resta «non calibrato» e il bottone torna.
+    assert "non calibrato" in esito["testo"].lower()
+
+
+def test_nessun_elemento_di_calibrazione_in_modalita_standard(pagina):
+    esito = json.loads(pagina.valuta("""(async () => {
+      impostaAvanzata(true);
+      $("#chip-pc").click();
+      await caricaComputer();
+      await calibraModelli(null);        // con una calibrazione fatta, c'è davvero qualcosa da nascondere
+      await caricaComputer();            // i consigli per compito ora dicono «calibrato: …»
+      const esisteInAvanzata = !!$("#calibrazione-pc");
+      const gergoInAvanzata = $("#computer").textContent.toLowerCase().includes("calibrato:");
+      impostaAvanzata(false);
+      const visibile = (s) => { const e = $(s); return !!(e && e.offsetParent !== null); };
+      const testoVisibile = [...document.querySelectorAll("body *")]
+        .filter((e) => e.offsetParent !== null && !e.children.length)
+        .map((e) => e.textContent).join(" ").toLowerCase();
+      return JSON.stringify({
+        esisteInAvanzata, gergoInAvanzata,
+        computerVisibile: visibile("#computer"),
+        chipPcVisibile: visibile("#chip-pc"),
+        calibrazioneVisibile: visibile("#calibrazione-pc"),
+        bottoniVisibili: [...document.querySelectorAll("button[data-calibra], button[data-calibra-nuovi], button[data-cal-ferma]")]
+          .filter((e) => e.offsetParent !== null).length,
+        parole: ["calibra", "tok/s", "fedeltà", "micro-prove"].filter((w) => testoVisibile.includes(w)),
+      });
+    })()"""))
+    assert esito["esisteInAvanzata"] and esito["gergoInAvanzata"]
+    assert not esito["computerVisibile"] and not esito["chipPcVisibile"]
+    assert not esito["calibrazioneVisibile"]
+    assert esito["bottoniVisibili"] == 0
+    assert esito["parole"] == [], f"gergo di calibrazione visibile in Standard: {esito['parole']}"
+
+
+@pytest.mark.parametrize("tema", ["chiaro", "scuro"])
+def test_calibrazione_senza_trabocchi_a_tre_larghezze_nei_due_temi(pagina, tema):
+    pagina.valuta(f"impostaTema({tema!r}); impostaAvanzata(true); $('#chip-pc').click()")
+    pagina.valuta("(async () => { await caricaComputer(); await calibraModelli(null); })()")
+    for larghezza in (1280, 900, 520):
+        pagina.manda("Emulation.setDeviceMetricsOverride", width=larghezza, height=800,
+                     deviceScaleFactor=1, mobile=False)
+        esito = json.loads(pagina.valuta("""JSON.stringify({
+          pagina: document.documentElement.scrollWidth > window.innerWidth,
+          sezione: (() => { const e = $("#calibrazione-pc");
+            if (!e) return false;
+            const r = e.getBoundingClientRect();
+            return r.right > window.innerWidth + 1 || e.scrollWidth > e.clientWidth + 1; })(),
+          visibile: !!$("#calibrazione-pc").offsetParent,
+        })"""))
+        assert esito["visibile"], f"sezione non visibile a {larghezza}px"
+        assert esito["pagina"] is False, f"trabocco orizzontale della pagina a {larghezza}px, tema {tema}"
+        assert esito["sezione"] is False, f"la sezione calibrazione sborda a {larghezza}px, tema {tema}"
+    pagina.manda("Emulation.clearDeviceMetricsOverride")
+    pagina.valuta("impostaTema('sistema')")
 
 
 # ── nomi dei modelli: funzioni pure, provate da sole in Chrome headless ─────

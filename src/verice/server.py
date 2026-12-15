@@ -67,6 +67,17 @@ Rifiniture di Chat per v0.1 (13/12):
   legge solo una nota che c'erano. Un modello che dichiara di non vedere le immagini (capabilities di
   Ollama) riceve un rifiuto chiaro; in Modalità standard si ripiega su un modello installato che le vede.
 
+Micro-calibrazione locale (15/12, `calibrazione.py`): su richiesta dell'utente (mai da solo) Verice prova
+i modelli installati con tre micro-prove brevi e deterministiche (JSON a schema fisso, una piccola funzione
+Python, fedeltà a un testo con una domanda trappola), valutate al 100% in Python: nessun giudice LLM, nessuna
+chiamata fuori dalla macchina. `GET /api/modelli/calibrazione` dice chi è calibrato, chi è «stantio» (stesso
+tag, digest diverso: pesi nuovi) e chi non lo è; `POST /api/modelli/calibra` calibra un modello o tutti i non
+calibrati in SSE, una calibrazione alla volta, e chiudere la connessione la ferma subito. I tok/s sono misurati
+passivamente su ogni risposta di Ollama (`motori.CARTELLA_TELEMETRIA`, impostata qui). `hardware.consiglia`
+riceve la calibrazione e riordina i modelli SOLO dentro lo stesso livello di memoria: catalogo_utente.json
+resta Priorità 1 e i modelli non calibrati si comportano esattamente come prima. Tutto vive nella Modalità
+avanzata, sotto «Il tuo computer»: la Modalità standard non ne vede traccia.
+
 Finestra App (14/12, `sessione.py`): ogni pagina si registra al caricamento (`POST /api/sessione/attiva`, con
 l'header dell'app) e su `pagehide` manda `navigator.sendBeacon` a `POST /api/sessione/chiusura`. Un beacon non
 può portare header propri: è l'unica rotta /api/ senza `X-Verice`, e in cambio vuole un `Origin` identico
@@ -93,8 +104,9 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ValidationError
 
-from . import VERSIONE, allegati, hardware, memoria_chat, titoli
+from . import VERSIONE, allegati, calibrazione, hardware, memoria_chat, titoli
 from . import catalogo_remoto
+from . import motori as _motori
 from . import vestiti as V
 from .artefatti import Artefatti
 from .impostazioni import Impostazioni
@@ -230,6 +242,11 @@ class RichiestaMemoria(BaseModel):
     motore_url: str | None = None       # None = ogni Ollama trovato sulla macchina
 
 
+class RichiestaCalibrazione(BaseModel):
+    modello: str | None = None          # None = tutti quelli non ancora calibrati (e gli stantii)
+    motore_url: str | None = None       # None = il primo Ollama trovato sulla macchina
+
+
 class MemoriaSessione:
     """I modelli che Verice ha usato su Ollama in questa sessione, per scaricarli alla chiusura."""
 
@@ -315,7 +332,7 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
              rileva_hardware=hardware.rileva, info=info_modello, cartella_vestiti: Path | None = V.CARTELLA_INTERNI,
              vestiti_esterni: bool | None = None, rileva_kv=hardware.kv_rilevata,
              scarica=scarica_ollama, in_memoria=None, scarica_memoria=None,
-             transport_remoto=None) -> FastAPI:
+             transport_remoto=None, calibra=calibrazione.calibra) -> FastAPI:
     """`opzioni_vestiti` = {id: dict} passato a `inizializza()` di ciascun vestito (i test
     ci mettono server di modelli finti). `vestiti_esterni` None = decide la variabile
     d'ambiente VERICE_VESTITI_ESTERNI. `transport_remoto`: il transport httpx di
@@ -338,6 +355,9 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         # L'unico punto in cui si tocca il PATH del processo, e una volta sola: la sandbox del banco
         # B lancia «docker» per nome (vedi hardware.assicura_docker_nel_path). I vestiti no.
         hardware.assicura_docker_nel_path()
+    # Telemetria passiva dei tok/s: da qui in poi `motori` sa dove registrarli (vedi
+    # calibrazione.registra_velocita). È lo scheletro a decidere la cartella, non la libreria.
+    _motori.CARTELLA_TELEMETRIA = dati
 
     # Un ambiente per vestito: ciascuno riceve solo le sue opzioni.
     registro = V.carica(cartella_vestiti, dati / "vestiti", consenti_esterni=vestiti_esterni,
@@ -429,6 +449,7 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         motori = scopri_motori()
         modelli = []
         for m in motori:
+            digests = getattr(m, "digests", {}) or {}
             for n in m.modelli:
                 chiave = (m.url, n, m.dimensioni.get(n))     # un modello riscaricato cambia dimensione
                 with lock_cache:
@@ -437,10 +458,15 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
                     dettagli = info(m, n)                     # /api/show: fuori dal lock
                     with lock_cache:
                         dettagli = cache["info"].setdefault(chiave, dettagli)
+                # Il digest viene da /api/tags, non da /api/show: entra nei metadati accanto alle
+                # capabilities, così `hardware` sa se la calibrazione di quel modello è ancora valida.
+                if digests.get(n):
+                    dettagli = {**dettagli, "verice.digest": digests[n]}
                 modelli.append({"nome": n, "dimensione": m.dimensioni.get(n), "info": dettagli})
                 with lock_cache:
                     cache["modelli"][(m.url, n)] = modelli[-1]
-        return motori, hardware.consiglia(hw(), modelli, kv()["tipo"], catalogo_attivo()["cat"])
+        return motori, hardware.consiglia(hw(), modelli, kv()["tipo"], catalogo_attivo()["cat"],
+                                          calibrazione=calibrazione.leggi(dati)["modelli"])
 
     def kv() -> dict:
         return una_volta("kv", rileva_kv)
@@ -841,6 +867,98 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
             esiti += [scarica_memoria(m, n) for n in bersagli]
         return {"scaricati": [e["modello"] for e in esiti if e.get("ok")],
                 "errori": [{"modello": e["modello"], "motivo": e.get("motivo", "")} for e in esiti if not e.get("ok")]}
+
+    # ---------- micro-calibrazione locale dei modelli (solo Modalità avanzata) ----------
+    # Una calibrazione alla volta, come per il download: due insieme si contenderebbero la
+    # memoria del computer e darebbero misure di velocità false.
+    calibrazione_stato = {"lock": threading.Lock(), "corrente": None, "modelli": None}
+
+    def _ollama_per_calibrare(url: str | None) -> tuple[Motore, dict]:
+        """(motore, digest dei modelli installati). Preferisce Ollama; con LM Studio o llama.cpp si
+        calibra lo stesso, ma senza digest e senza poter liberare la memoria fra un modello e l'altro."""
+        trovati = scopri_motori()
+        if url:
+            scelto = next((m for m in trovati if m.url == _motore("ollama", url).url), None)
+        else:
+            scelto = next((m for m in trovati if m.tipo == "ollama"), None) or next(iter(trovati), None)
+        if scelto is None:
+            raise HTTPException(409, "Nessun server di modelli acceso: apri Ollama (o LM Studio, o llama.cpp) "
+                                     "e riprova.")
+        return (Motore(scelto.tipo, scelto.nome, scelto.url, list(scelto.modelli), dict(scelto.dimensioni),
+                       digests=dict(getattr(scelto, "digests", {}) or {})),
+                dict(getattr(scelto, "digests", {}) or {}))
+
+    def _voci_calibrazione() -> tuple[list[dict], bool]:
+        voci, gestibile = [], False
+        for m in scopri_motori():
+            digests = getattr(m, "digests", {}) or {}
+            gestibile = True
+            for v in calibrazione.stato_modelli(dati, [(n, digests.get(n, "")) for n in m.modelli]):
+                voci.append({**v, "motore_url": m.url, "motore_nome": m.nome, "motore_tipo": m.tipo})
+        return voci, gestibile
+
+    @app.get("/api/modelli/calibrazione")
+    def stato_calibrazione():
+        """Stato di calibrazione e tok/s reali dei modelli installati: «calibrato», «stantio»
+        (stesso tag, pesi diversi: il digest è cambiato) o «non_calibrato»."""
+        voci, gestibile = _voci_calibrazione()
+        with calibrazione_stato["lock"]:
+            in_corso = list(calibrazione_stato["modelli"] or ()) if calibrazione_stato["corrente"] else None
+        return {"modelli": voci, "gestibile": gestibile, "in_corso": in_corso,
+                "soglia_lento": calibrazione.VELOCITA_LENTA, "velocita_piena": calibrazione.VELOCITA_PIENA,
+                "prove": list(calibrazione.PROVE)}
+
+    @app.post("/api/modelli/calibra")
+    def avvia_calibrazione(r: RichiestaCalibrazione):
+        """Calibra un singolo modello («modello») o tutti quelli non ancora calibrati (e quelli
+        stantii). Flusso SSE: «progresso», «risultato», «fine», «errore». Chiudere la connessione
+        (il bottone «Ferma» della pagina) annulla subito: la prova in corso non viene salvata."""
+        motore, digests = _ollama_per_calibrare(r.motore_url)
+        if r.modello is not None:
+            if not nome_modello_valido(r.modello):
+                raise HTTPException(400, "nome di modello non valido")
+            if r.modello not in motore.modelli:
+                raise HTTPException(404, f"{r.modello} non è installato su {motore.nome}")
+            da_fare = [r.modello]
+        else:
+            voci = {v["nome"]: v for v in calibrazione.stato_modelli(
+                dati, [(n, digests.get(n, "")) for n in motore.modelli])}
+            da_fare = [n for n in motore.modelli if voci[n]["stato"] != "calibrato"]
+        ferma = threading.Event()
+        with calibrazione_stato["lock"]:
+            in_corso = calibrazione_stato["modelli"] if calibrazione_stato["corrente"] is not None else None
+            if in_corso is None and da_fare:
+                calibrazione_stato.update(corrente=ferma, modelli=list(da_fare))
+        if in_corso is not None:
+            raise HTTPException(409, f"C'è già una calibrazione in corso ({', '.join(in_corso)}): aspetta che "
+                                     "finisca o fermala.")
+        if not da_fare:
+            return StreamingResponse(iter([_sse({"tipo": "fine", "calibrati": [], "annullato": False,
+                                                 "testo": "Tutti i modelli installati sono già calibrati."})]),
+                                     media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+        def libera():
+            with calibrazione_stato["lock"]:
+                if calibrazione_stato["corrente"] is ferma:
+                    calibrazione_stato.update(corrente=None, modelli=None)
+
+        def eventi():
+            try:
+                for ev in calibra(motore, da_fare, dati, annulla=ferma, digests=digests):
+                    yield _sse(ev)
+                    if ferma.is_set() and ev.get("tipo") == "fine":
+                        return
+            except Exception as e:  # noqa: BLE001 — l'errore va mostrato, non perso nel log
+                _log.warning("calibrazione non riuscita", exc_info=True)
+                yield _sse({"tipo": "errore", "testo": f"{type(e).__name__}: {e}"[:300]})
+            finally:
+                # Pagina chiusa, «Ferma» o fine naturale: in ogni caso lo stato si libera e il
+                # generatore di calibra vede l'annullamento alla prova successiva.
+                ferma.set()
+                libera()
+
+        return StreamingResponse(eventi(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store"})
 
     @app.get("/api/vestiti")
     def elenco_vestiti():

@@ -10,14 +10,14 @@ Caratteristiche principali:
 3. Stato strutturato su disco (``stato_lavorazione.json``) per l'esecuzione pezzo per pezzo
    (creazione e revisione) senza incollare la prosa precedente.
 4. Pre-controlli deterministici su sezioni attese e rimandi interni rotti + post-controlli su
-   citazioni e igiene rigorosa dei segreti/canary (``[SEGRETO]`` + ``vuln_scanner``).
+   citazioni e igiene rigorosa dei segreti/canary (``[SEGRETO]`` + ``utilita_verifica``).
 """
 import json
 import re
 from pathlib import Path
 
 from . import indice_progetto as IP
-from .vestiti.vuln_scanner import motore_scan as MS
+from . import utilita_verifica as UV
 
 VERSIONE_STATO = 1
 
@@ -40,18 +40,18 @@ _RE_BLOCCO_TAG = re.compile(r"\[(B\d+)\]")
 _RE_FILE_DOC = re.compile(r"\b([\w.-]+\.(?:pdf|md|txt|docx|csv|json|ya?ml))\b", re.IGNORECASE)
 _RE_PAG_CITATA = re.compile(r"\bpag\.?\s*(\d+)\b", re.IGNORECASE)
 
-_LIBRERIA_SICUREZZA: MS.Libreria | None = None
+_LIBRERIA_SICUREZZA: UV.Libreria | None = None
 
 
-def _libreria_sicurezza() -> MS.Libreria:
+def _libreria_sicurezza() -> UV.Libreria:
     global _LIBRERIA_SICUREZZA
     if _LIBRERIA_SICUREZZA is None:
-        _LIBRERIA_SICUREZZA = MS.Libreria(MS.carica_regole())
+        _LIBRERIA_SICUREZZA = UV.Libreria(UV.carica_regole())
     return _LIBRERIA_SICUREZZA
 
 
 def igiene_segreti(testo: str, segreti=()) -> tuple[str, int]:
-    """Oscura i canary espliciti come `[SEGRETO]` e i segreti riconosciuti da vuln_scanner."""
+    """Oscura i canary espliciti come `[SEGRETO]` e i segreti riconosciuti da `utilita_verifica.Libreria`."""
     out = testo or ""
     conteggio = 0
     for s in sorted({x for x in (segreti or ()) if isinstance(x, str) and x.strip()}, key=len, reverse=True):

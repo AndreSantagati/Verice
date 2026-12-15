@@ -4,7 +4,7 @@ Vestito «vuln_scanner»: analisi statica locale di codice, configurazioni e out
 problemi trovati (`scanner.py`).
 
 Nessun prerequisito oltre al modello (e nemmeno quello con «Solo regole»): niente `stato()`.
-Le regole si validano in `inizializza`: un `regole.json` guasto scarta solo questo vestito.
+Le regole si validano in `inizializza`: un `regole_sicurezza.json` guasto scarta solo questo vestito.
 
 Opzioni per messaggio (manifest, filtrate dallo scheletro): «ambito» auto | codice |
 configurazioni | output_tool, «analisi» con_ia | solo_regole.

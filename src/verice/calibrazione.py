@@ -15,7 +15,7 @@ rese più selettive il 15/12/2026: con le prove v1 un 4B, un 9B e un 12B prendev
            booleano che dipende da una soglia nel testo e una stringa con virgolette da scappare);
   codice   una funzione Python pura con logica multi-regola (fusione di intervalli e scarto delle
            voci malformate), controllata con `ast.parse()`, con il controllo anti-stub del
-           Programmatore (`vestiti/codice/codice.funzioni_stub`) e poi eseguita in un sottoprocesso
+           Programmatore (`utilita_verifica.funzioni_stub`) e poi eseguita in un sottoprocesso
            isolato su SEI casi limite veri;
   fedelta  due domande su un mini-documento tecnico (~200 parole) che contiene una regola generale
            e, in fondo, una deroga esplicita che la ribalta per un caso preciso: rispondere col
@@ -55,6 +55,8 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .utilita_verifica import funzioni_stub
 
 NOME_FILE = "calibrazione_modelli.json"
 VERSIONE = 1
@@ -547,8 +549,6 @@ def valuta_codice(testo: str, timeout: float = 20.0, esegui: bool = True) -> dic
     Programmatore (`funzioni_stub`) la dichiara finta; altrimenti `100 * superati / CASI_CODICE`
     (arrotondato) sui SEI casi limite eseguiti in un sottoprocesso isolato, con timeout breve (un
     ciclo infinito non blocca la calibrazione)."""
-    from .vestiti.codice.codice import funzioni_stub
-
     codice = estrai_codice(testo)
     base = {"punteggio": 0, "casi_passati": 0, "stub": False, "casi": {}, "motivo": ""}
     if not codice:

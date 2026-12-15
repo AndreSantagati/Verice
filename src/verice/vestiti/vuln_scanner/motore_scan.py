@@ -15,7 +15,7 @@ Ingressi:
   si segue. I file si leggono uno alla volta (`itera_da_percorso`): dei file letti da disco
   restano solo i problemi e le righe attorno, non il testo intero.
 
-Controlli: le regole di `regole.json` (espressioni regolari riga per riga, o «controllo» con
+Controlli: le regole di `regole_sicurezza.json`, nel nucleo (espressioni regolari riga per riga, o «controllo» con
 nome: controlli sull'albero sintattico Python e sui file requirements, implementati qui) e i
 lettori degli output degli strumenti. I finding si deduplicano, si ordinano per gravità e
 portano riga esatta ed estratto breve, con i segreti nascosti (`maschera`).
@@ -28,17 +28,13 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+# Le regole e il mascheramento dei segreti stanno nel nucleo (li usa anche documenti_mirati.py). Qui si
+# riespongono con gli stessi nomi: chi importa questo modulo non cambia.
+from ...utilita_verifica import (CATEGORIE, CONTROLLI, MIN_REGOLE, ORDINE_SEVERITA, PERCORSO_REGOLE,  # noqa: F401
+                                 SEVERITA, ErroreRegole, Libreria, carica_regole, valida_regole)
 from .._sicurezza import nmap as NMAP
 
-PERCORSO_REGOLE = Path(__file__).with_name("regole.json")
-CATEGORIE = ("segreti", "injection", "deserializzazione", "crittografia", "configurazione", "dipendenze")
-SEVERITA = ("critica", "alta", "media", "bassa")
-ORDINE_SEVERITA = {s: i for i, s in enumerate(SEVERITA)}
-CONTROLLI = ("eval_exec", "subprocess_shell", "os_system", "sql_costruita", "pickle_loads", "yaml_load_insicuro",
-             "hash_debole", "tls_non_verificato", "debug_attivo", "bind_tutte_interfacce", "path_traversal",
-             "requirements_senza_pin")
 AMBITI = ("auto", "codice", "configurazioni", "output_tool")
-MIN_REGOLE = 20
 
 MAX_FILE = 2000
 MAX_BYTE_FILE = 256 * 1024
@@ -77,101 +73,8 @@ ESTENSIONI_CODICE = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".sh",
                      ".swift", ".scala", ".lua", ".pl", ".pm", ".r", ".dart", ".vue", ".svelte"}
 
 
-class ErroreRegole(ValueError):
-    """regole.json non conforme."""
-
-
 class ErroreInput(ValueError):
     """Ingresso non utilizzabile (percorso inesistente, troppo grande…): detto all'utente così com'è."""
-
-
-# ---------- regole ----------
-
-_ID = re.compile(r"^[a-z][a-z0-9_]{2,47}$")
-
-
-def valida_regole(dati) -> dict:
-    """Le regole se sono conformi (con le espressioni già compilate in `_re`), altrimenti ErroreRegole."""
-    if not isinstance(dati, dict) or dati.get("versione") != 1:
-        raise ErroreRegole("serve un oggetto con «versione»: 1")
-    regole = dati.get("regole")
-    if not isinstance(regole, list) or len(regole) < MIN_REGOLE:
-        raise ErroreRegole(f"«regole» dev'essere una lista di almeno {MIN_REGOLE} voci")
-    visti = set()
-    for r in regole:
-        if not isinstance(r, dict) or not isinstance(r.get("id"), str) or not _ID.fullmatch(r["id"]):
-            raise ErroreRegole("ogni regola vuole un «id» valido (minuscole, cifre e _)")
-        dove = f"regola {r['id']}"
-        if r["id"] in visti:
-            raise ErroreRegole(f"{dove}: id ripetuto")
-        visti.add(r["id"])
-        for chiave, massimo in (("titolo", 80), ("rimedio_base", 400)):
-            if not isinstance(r.get(chiave), str) or not r[chiave].strip() or len(r[chiave]) > massimo:
-                raise ErroreRegole(f"{dove}: «{chiave}» dev'essere un testo di 1-{massimo} caratteri")
-        if r.get("categoria") not in CATEGORIE:
-            raise ErroreRegole(f"{dove}: «categoria» fra {', '.join(CATEGORIE)}")
-        if r.get("severita") not in SEVERITA:
-            raise ErroreRegole(f"{dove}: «severita» fra {', '.join(SEVERITA)}")
-        if not isinstance(r.get("cwe"), str) or not re.fullmatch(r"CWE-\d{1,4}", r["cwe"]):
-            raise ErroreRegole(f"{dove}: «cwe» nella forma CWE-123")
-        est = r.get("estensioni")
-        if not isinstance(est, list) or not est or not all(isinstance(e, str) and e.strip() for e in est):
-            raise ErroreRegole(f"{dove}: «estensioni» dev'essere una lista non vuota")
-        if ("pattern" in r) == ("controllo" in r):
-            raise ErroreRegole(f"{dove}: serve uno e uno solo fra «pattern» e «controllo»")
-        if "controllo" in r and r["controllo"] not in CONTROLLI:
-            raise ErroreRegole(f"{dove}: controllo sconosciuto {r['controllo']!r}")
-        for chiave in ("pattern", "escludi"):
-            if chiave in r:
-                if not isinstance(r[chiave], str) or not r[chiave]:
-                    raise ErroreRegole(f"{dove}: «{chiave}» dev'essere un'espressione regolare")
-                try:
-                    re.compile(r[chiave])
-                except re.error as e:
-                    raise ErroreRegole(f"{dove}: «{chiave}» non è un'espressione regolare valida ({e})") from e
-    return dati
-
-
-def carica_regole(percorso: Path = PERCORSO_REGOLE) -> dict:
-    try:
-        dati = json.loads(Path(percorso).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-        raise ErroreRegole(f"{Path(percorso).name} illeggibile: {e}") from e
-    return valida_regole(dati)
-
-
-class Libreria:
-    """Le regole compilate una volta, più il mascheramento dei segreti che ne deriva."""
-
-    def __init__(self, dati: dict):
-        self.dati = dati
-        self.regole = dati["regole"]
-        self.per_id = {r["id"]: r for r in self.regole}
-        self._re = {r["id"]: re.compile(r["pattern"]) for r in self.regole if "pattern" in r}
-        self._escludi = {r["id"]: re.compile(r["escludi"]) for r in self.regole if "escludi" in r}
-        # Mascheramento: le regole dei segreti e quelle con il gruppo «segreto».
-        self._maschere = [self._re[r["id"]] for r in self.regole if "pattern" in r and
-                          (r["categoria"] == "segreti" or "(?P<segreto>" in r["pattern"])]
-
-    def maschera(self, testo: str) -> str:
-        """Il testo con i segreti riconosciuti sostituiti da «abcd…[nascosto]» (solo 4 caratteri
-        visibili) e le righe che sembrano il corpo di una chiave privata nascoste per intero."""
-        if not testo:
-            return testo or ""
-
-        def sostituisci(m):
-            if "segreto" in m.re.groupindex and m.group("segreto"):
-                s, (a, b) = m.group("segreto"), m.span("segreto")
-                testo_m = m.group(0)
-                return testo_m[:a - m.start()] + _nascondi(s) + testo_m[b - m.start():]
-            return _nascondi(m.group(0))
-        for r in self._maschere:
-            testo = r.sub(sostituisci, testo)
-        return re.sub(r"(?m)^([ \t]*)[A-Za-z0-9+/]{40,}={0,2}[ \t]*$", r"\1[nascosto]", testo)
-
-
-def _nascondi(s: str) -> str:
-    return (s[:4] + "…[nascosto]") if len(s) >= 12 else "[nascosto]"
 
 
 # ---------- elementi da analizzare ----------

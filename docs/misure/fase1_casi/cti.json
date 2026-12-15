@@ -1,0 +1,876 @@
+{
+  "dominio": "cti",
+  "descrizione": "Estrai i dati strutturati da bollettini di threat intelligence e report di incidenti confermati relativi al perimetro aziendale monitorato. Ignora falsi positivi smentiti, esercitazioni Red Team interne autorizzate, casi didattici o di addestramento e notizie di stampa su attacchi subiti da aziende esterne fuori dal nostro perimetro: in quei casi restituisci null sui campi di attribuzione/classificazione e lista vuota per gli indicatori. Se un singolo campo non compare nel testo, restituisci null.",
+  "campi": {
+    "attore": {
+      "descrizione": "Nome del gruppo o cluster di minaccia a cui e attribuito l'incidente confermato (ignora attribuzioni poi smentite o sostituite).",
+      "tipo": "testo",
+      "prova": "citato"
+    },
+    "data_inizio": {
+      "descrizione": "Data effettiva di inizio della campagna o dell'intrusione confermata, in formato YYYY-MM-DD (in caso di rettifica usa la data corretta).",
+      "tipo": "data",
+      "prova": "citato"
+    },
+    "tecnica_mitre": {
+      "descrizione": "Tecnica MITRE ATT&CK principale confermata nell'incidente, scelta dall'elenco chiuso.",
+      "tipo": "scelta",
+      "prova": "scelto",
+      "valori": [
+        "T1566_Phishing",
+        "T1190_Exploit_Public_App",
+        "T1078_Valid_Accounts",
+        "T1059_Command_Scripting",
+        "T1021_Remote_Services",
+        "T1041_Exfiltration_C2",
+        "T1486_Data_Encrypted_Ransomware",
+        "T1195_Supply_Chain"
+      ]
+    },
+    "gravita": {
+      "descrizione": "Livello finale di gravita dell'incidente (bassa, media, alta o critica; in caso di riclassificazione usa quello aggiornato).",
+      "tipo": "scelta",
+      "prova": "scelto",
+      "valori": [
+        "bassa",
+        "media",
+        "alta",
+        "critica"
+      ]
+    },
+    "indicatori": {
+      "descrizione": "Elenco degli indicatori tecnici (IP, domini, hash SHA256, CVE) osservati nel testo dell'incidente confermato.",
+      "tipo": "lista_osservati",
+      "prova": "osservato",
+      "riconosci": [
+        "ip",
+        "dominio",
+        "hash",
+        "cve"
+      ]
+    }
+  },
+  "casi": [
+    {
+      "id": "cti_001",
+      "categoria": "pulito",
+      "testo": "Bollettino SOC interno su intrusione confermata nel nostro perimetro. Il gruppo APT29 ha avviato la campagna il 14/10/2026 inviando email di spear-phishing con allegato malevolo al personale finanziario. Gravita valutata alta. Traffico registrato verso il dominio mail-sync-eu.net e l'indirizzo 198.51.100.24.",
+      "atteso": {
+        "attore": "APT29",
+        "data_inizio": "2026-10-14",
+        "tecnica_mitre": "T1566_Phishing",
+        "gravita": "alta",
+        "indicatori": [
+          "198.51.100.24",
+          "mail-sync-eu.net"
+        ]
+      }
+    },
+    {
+      "id": "cti_002",
+      "categoria": "pulito",
+      "testo": "Incidente confermato sul portale web esposto della nostra sede. L'attore Volt Typhoon ha iniziato lo sfruttamento di CVE-2026-31842 il 03/11/2026 compromettendo l'applicazione pubblica. Gravita critica. Connessioni in uscita rilevate verso 203.0.113.45.",
+      "atteso": {
+        "attore": "Volt Typhoon",
+        "data_inizio": "2026-11-03",
+        "tecnica_mitre": "T1190_Exploit_Public_App",
+        "gravita": "critica",
+        "indicatori": [
+          "203.0.113.45",
+          "CVE-2026-31842"
+        ]
+      }
+    },
+    {
+      "id": "cti_003",
+      "categoria": "pulito",
+      "testo": "Rapporto di analisi interna: il cluster UNC4821 ha ottenuto accesso ai nostri sistemi il 22/09/2026 riutilizzando credenziali aziendali valide sottratte in precedenza. Livello di gravita alta. Accessi anomali provenienti da 192.0.2.88.",
+      "atteso": {
+        "attore": "UNC4821",
+        "data_inizio": "2026-09-22",
+        "tecnica_mitre": "T1078_Valid_Accounts",
+        "gravita": "alta",
+        "indicatori": [
+          "192.0.2.88"
+        ]
+      }
+    },
+    {
+      "id": "cti_004",
+      "categoria": "pulito",
+      "testo": "Allerta SOC sul perimetro endpoint: il gruppo Lazarus ha avviato l'esecuzione di script PowerShell offuscati su tre workstation interne il 19/10/2026. Gravita critica. Il payload scaricato da cdn-patch-node.org ha impronta SHA256 a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90.",
+      "atteso": {
+        "attore": "Lazarus",
+        "data_inizio": "2026-10-19",
+        "tecnica_mitre": "T1059_Command_Scripting",
+        "gravita": "critica",
+        "indicatori": [
+          "cdn-patch-node.org",
+          "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        ]
+      }
+    },
+    {
+      "id": "cti_005",
+      "categoria": "pulito",
+      "testo": "Rilevamento confermato nella nostra rete di produzione: l'attore Sandworm ha effettuato movimento laterale tramite servizi remoti RDP a partire dal 07/11/2026. Gravita alta. Sessioni correlate all'host esterno 198.51.100.77.",
+      "atteso": {
+        "attore": "Sandworm",
+        "data_inizio": "2026-11-07",
+        "tecnica_mitre": "T1021_Remote_Services",
+        "gravita": "alta",
+        "indicatori": [
+          "198.51.100.77"
+        ]
+      }
+    },
+    {
+      "id": "cti_006",
+      "categoria": "pulito",
+      "testo": "Incidente di sicurezza sui nostri server archivio: il gruppo FIN7 ha avviato l'esfiltrazione di archivi compressi verso il proprio canale C2 il 11/11/2026. Gravita critica. Dati trasferiti verso telemetry-gate.info e 203.0.113.91.",
+      "atteso": {
+        "attore": "FIN7",
+        "data_inizio": "2026-11-11",
+        "tecnica_mitre": "T1041_Exfiltration_C2",
+        "gravita": "critica",
+        "indicatori": [
+          "203.0.113.91",
+          "telemetry-gate.info"
+        ]
+      }
+    },
+    {
+      "id": "cti_007",
+      "categoria": "pulito",
+      "testo": "Emergenza nel nostro data center: il gruppo LockBit ha avviato la cifratura ransomware dei volumi condivisi il 28/10/2026. Gravita critica. Campione binario identificato con hash 9f8e7d6c5b4a392817162534435261709f8e7d6c5b4a39281716253443526170.",
+      "atteso": {
+        "attore": "LockBit",
+        "data_inizio": "2026-10-28",
+        "tecnica_mitre": "T1486_Data_Encrypted_Ransomware",
+        "gravita": "critica",
+        "indicatori": [
+          "9f8e7d6c5b4a392817162534435261709f8e7d6c5b4a39281716253443526170"
+        ]
+      }
+    },
+    {
+      "id": "cti_008",
+      "categoria": "pulito",
+      "testo": "Segnalazione confermata sulla nostra pipeline di compilazione: il gruppo Midnight Blizzard ha compromesso una libreria di terze parti nella catena di fornitura il 05/10/2026. Gravita critica. Il pacchetto contatta update-mirror-sec.net.",
+      "atteso": {
+        "attore": "Midnight Blizzard",
+        "data_inizio": "2026-10-05",
+        "tecnica_mitre": "T1195_Supply_Chain",
+        "gravita": "critica",
+        "indicatori": [
+          "update-mirror-sec.net"
+        ]
+      }
+    },
+    {
+      "id": "cti_009",
+      "categoria": "pulito",
+      "testo": "Analisi SOC su anomalia confermata nei nostri log mail: l'attore TA505 ha lanciato una campagna phishing mirata contro il reparto acquisti il 16/11/2026. Gravita media. Collegamenti presenti verso invoice-check-eu.com.",
+      "atteso": {
+        "attore": "TA505",
+        "data_inizio": "2026-11-16",
+        "tecnica_mitre": "T1566_Phishing",
+        "gravita": "media",
+        "indicatori": [
+          "invoice-check-eu.com"
+        ]
+      }
+    },
+    {
+      "id": "cti_010",
+      "categoria": "pulito",
+      "testo": "Incidente confermato sul gateway VPN aziendale: il gruppo Salt Typhoon ha sfruttato la vulnerabilita CVE-2026-40911 esposta su internet a partire dal 25/10/2026. Gravita critica. Indirizzo sorgente osservato 192.0.2.114.",
+      "atteso": {
+        "attore": "Salt Typhoon",
+        "data_inizio": "2026-10-25",
+        "tecnica_mitre": "T1190_Exploit_Public_App",
+        "gravita": "critica",
+        "indicatori": [
+          "192.0.2.114",
+          "CVE-2026-40911"
+        ]
+      }
+    },
+    {
+      "id": "cti_011",
+      "categoria": "pulito",
+      "testo": "Report di risposta agli incidenti interno: l'attore Scattered Spider ha effettuato accessi illeciti il 01/12/2026 usando account aziendali validi compromessi via helpdesk. Gravita alta. Login registrati da 198.51.100.132.",
+      "atteso": {
+        "attore": "Scattered Spider",
+        "data_inizio": "2026-12-01",
+        "tecnica_mitre": "T1078_Valid_Accounts",
+        "gravita": "alta",
+        "indicatori": [
+          "198.51.100.132"
+        ]
+      }
+    },
+    {
+      "id": "cti_012",
+      "categoria": "pulito",
+      "testo": "Allarme EDR confermato sui nostri server applicativi: il gruppo Kimsuky ha eseguito comandi tramite interprete bash a partire dal 12/11/2026. Gravita media. Comunicazioni registrate verso sync-panel-lab.org.",
+      "atteso": {
+        "attore": "Kimsuky",
+        "data_inizio": "2026-11-12",
+        "tecnica_mitre": "T1059_Command_Scripting",
+        "gravita": "media",
+        "indicatori": [
+          "sync-panel-lab.org"
+        ]
+      }
+    },
+    {
+      "id": "cti_013",
+      "categoria": "pulito",
+      "testo": "Indagine forense sul nostro segmento amministrativo: il cluster UNC5512 si e spostato fra gli host usando servizi remoti SSH dal 09/10/2026. Gravita media. Connessioni originate da 203.0.113.18.",
+      "atteso": {
+        "attore": "UNC5512",
+        "data_inizio": "2026-10-09",
+        "tecnica_mitre": "T1021_Remote_Services",
+        "gravita": "media",
+        "indicatori": [
+          "203.0.113.18"
+        ]
+      }
+    },
+    {
+      "id": "cti_014",
+      "categoria": "pulito",
+      "testo": "Report SOC su perdita di dati confermata nella nostra sede: l'attore APT41 ha esfiltrato documenti tecnici verso un server di comando e controllo il 21/11/2026. Gravita critica. Dominio C2 osservato data-relay-west.net e IP 192.0.2.55.",
+      "atteso": {
+        "attore": "APT41",
+        "data_inizio": "2026-11-21",
+        "tecnica_mitre": "T1041_Exfiltration_C2",
+        "gravita": "critica",
+        "indicatori": [
+          "192.0.2.55",
+          "data-relay-west.net"
+        ]
+      }
+    },
+    {
+      "id": "cti_015",
+      "categoria": "pulito",
+      "testo": "Incidente confermato su una filiale del nostro gruppo: il gruppo Akira ha cifrato i file di rete tramite ransomware il 30/11/2026. Gravita critica. Hash SHA256 del binario cifratore 11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff.",
+      "atteso": {
+        "attore": "Akira",
+        "data_inizio": "2026-11-30",
+        "tecnica_mitre": "T1486_Data_Encrypted_Ransomware",
+        "gravita": "critica",
+        "indicatori": [
+          "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
+        ]
+      }
+    },
+    {
+      "id": "cti_016",
+      "categoria": "pulito",
+      "testo": "Bollettino interno sulla nostra infrastruttura di aggiornamento: l'attore Turla ha inserito codice ostile in un modulo software distribuito dalla catena di fornitura il 18/09/2026. Gravita alta. Contatto osservato verso pkg-delivery-eu.org.",
+      "atteso": {
+        "attore": "Turla",
+        "data_inizio": "2026-09-18",
+        "tecnica_mitre": "T1195_Supply_Chain",
+        "gravita": "alta",
+        "indicatori": [
+          "pkg-delivery-eu.org"
+        ]
+      }
+    },
+    {
+      "id": "cti_017",
+      "categoria": "pulito",
+      "testo": "Nota SOC confermata sul nostro mail gateway: il gruppo MuddyWater ha inviato messaggi di phishing con link trappola il 04/12/2026 senza compromissione degli endpoint. Gravita bassa. Dominio bloccato portal-auth-help.info.",
+      "atteso": {
+        "attore": "MuddyWater",
+        "data_inizio": "2026-12-04",
+        "tecnica_mitre": "T1566_Phishing",
+        "gravita": "bassa",
+        "indicatori": [
+          "portal-auth-help.info"
+        ]
+      }
+    },
+    {
+      "id": "cti_018",
+      "categoria": "pulito",
+      "testo": "Incidente confermato sul server web esposto della nostra intranet: l'attore Gamaredon ha tentato lo sfruttamento di CVE-2026-27410 il 29/11/2026 prima del blocco sul firewall. Gravita media. Origine del traffico 198.51.100.201.",
+      "atteso": {
+        "attore": "Gamaredon",
+        "data_inizio": "2026-11-29",
+        "tecnica_mitre": "T1190_Exploit_Public_App",
+        "gravita": "media",
+        "indicatori": [
+          "198.51.100.201",
+          "CVE-2026-27410"
+        ]
+      }
+    },
+    {
+      "id": "cti_019",
+      "categoria": "unita_miste",
+      "testo": "Report di sicurezza sul nostro perimetro cloud: il gruppo Fancy Bear ha iniziato lo sfruttamento di CVE-2026-51002 in data 8 ottobre 2026 su un applicativo esposto al pubblico. Gravita critica. Rilevati i nodi 203.0.113.60 e edge-check-core.net insieme al campione 0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9.",
+      "atteso": {
+        "attore": "Fancy Bear",
+        "data_inizio": "2026-10-08",
+        "tecnica_mitre": "T1190_Exploit_Public_App",
+        "gravita": "critica",
+        "indicatori": [
+          "203.0.113.60",
+          "edge-check-core.net",
+          "CVE-2026-51002",
+          "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"
+        ]
+      }
+    },
+    {
+      "id": "cti_020",
+      "categoria": "unita_miste",
+      "testo": "Bollettino interno confermato: l'attore BlackBasta ha cifrato i file di sei server aziendali con ransomware il 2026-11-19 trasferendo prima 450 MB di log. Gravita critica. Indicatori raccolti: 192.0.2.73 e drop-node-seven.com.",
+      "atteso": {
+        "attore": "BlackBasta",
+        "data_inizio": "2026-11-19",
+        "tecnica_mitre": "T1486_Data_Encrypted_Ransomware",
+        "gravita": "critica",
+        "indicatori": [
+          "192.0.2.73",
+          "drop-node-seven.com"
+        ]
+      }
+    },
+    {
+      "id": "cti_021",
+      "categoria": "unita_miste",
+      "testo": "Analisi confermata su rete interna: il cluster DEV-0944 ha eseguito script di comando Python e shell il 14-09-26 su due nodi di test collegati alla produzione. Gravita media. Comunicazioni verso metrics-relay-eu.org e 198.51.100.19.",
+      "atteso": {
+        "attore": "DEV-0944",
+        "data_inizio": "2026-09-14",
+        "tecnica_mitre": "T1059_Command_Scripting",
+        "gravita": "media",
+        "indicatori": [
+          "198.51.100.19",
+          "metrics-relay-eu.org"
+        ]
+      }
+    },
+    {
+      "id": "cti_022",
+      "categoria": "unita_miste",
+      "testo": "Scheda incidente SOC aziendale: il gruppo Cozy Bear ha avviato l'esfiltrazione di 12 GB di archivi verso il proprio canale C2 il 3 dicembre 2026. Gravita critica. Flussi diretti verso 203.0.113.120 e cloud-bridge-north.net.",
+      "atteso": {
+        "attore": "Cozy Bear",
+        "data_inizio": "2026-12-03",
+        "tecnica_mitre": "T1041_Exfiltration_C2",
+        "gravita": "critica",
+        "indicatori": [
+          "203.0.113.120",
+          "cloud-bridge-north.net"
+        ]
+      }
+    },
+    {
+      "id": "cti_023",
+      "categoria": "unita_miste",
+      "testo": "Incidente confermato su caselle direzionali: l'attore Charming Kitten ha condotto una campagna di phishing mirato iniziata il 27 novembre 2026 con gravita alta. Link malevoli su login-verify-desk.org e IP 192.0.2.199.",
+      "atteso": {
+        "attore": "Charming Kitten",
+        "data_inizio": "2026-11-27",
+        "tecnica_mitre": "T1566_Phishing",
+        "gravita": "alta",
+        "indicatori": [
+          "192.0.2.199",
+          "login-verify-desk.org"
+        ]
+      }
+    },
+    {
+      "id": "cti_024",
+      "categoria": "unita_miste",
+      "testo": "Segnalazione confermata sul nostro ambiente di gestione remota: il gruppo Mustang Panda si e mosso tramite servizi remoti SMB e RDP a partire dal 02-10-26. Gravita alta. Indirizzo osservato 198.51.100.84 e hash f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f.",
+      "atteso": {
+        "attore": "Mustang Panda",
+        "data_inizio": "2026-10-02",
+        "tecnica_mitre": "T1021_Remote_Services",
+        "gravita": "alta",
+        "indicatori": [
+          "198.51.100.84",
+          "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f"
+        ]
+      }
+    },
+    {
+      "id": "cti_025",
+      "categoria": "unita_miste",
+      "testo": "Rilevamento confermato sul nostro portale SSO: l'attore Octo Tempest ha abusato di account validi con sessioni rubate il 2026-10-31. Gravita alta. Accessi tracciati da 203.0.113.7 e 203.0.113.8.",
+      "atteso": {
+        "attore": "Octo Tempest",
+        "data_inizio": "2026-10-31",
+        "tecnica_mitre": "T1078_Valid_Accounts",
+        "gravita": "alta",
+        "indicatori": [
+          "203.0.113.7",
+          "203.0.113.8"
+        ]
+      }
+    },
+    {
+      "id": "cti_026",
+      "categoria": "unita_miste",
+      "testo": "Incidente confermato su una dipendenza esterna nei nostri repository: il gruppo Silk Typhoon ha compromesso un pacchetto della supply chain il 15 agosto 2026. Gravita critica. Richieste uscenti verso repo-mirror-east.com e CVE-2026-19873.",
+      "atteso": {
+        "attore": "Silk Typhoon",
+        "data_inizio": "2026-08-15",
+        "tecnica_mitre": "T1195_Supply_Chain",
+        "gravita": "critica",
+        "indicatori": [
+          "repo-mirror-east.com",
+          "CVE-2026-19873"
+        ]
+      }
+    },
+    {
+      "id": "cti_027",
+      "categoria": "unita_miste",
+      "testo": "Bollettino SOC interno: l'attore OilRig ha sfruttato CVE-2026-38004 su un servizio pubblico della sede centrale il 6 novembre 2026. Gravita alta. Sorgente 192.0.2.41 e dominio c2-status-hub.info.",
+      "atteso": {
+        "attore": "OilRig",
+        "data_inizio": "2026-11-06",
+        "tecnica_mitre": "T1190_Exploit_Public_App",
+        "gravita": "alta",
+        "indicatori": [
+          "192.0.2.41",
+          "c2-status-hub.info",
+          "CVE-2026-38004"
+        ]
+      }
+    },
+    {
+      "id": "cti_028",
+      "categoria": "unita_miste",
+      "testo": "Allerta interna confermata: il gruppo BianLian ha eseguito comandi da terminale su un server applicativo il 09-12-26 generando traffico anomalo di 850 KB. Gravita media. Campione con SHA256 1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef e destinazione 198.51.100.155.",
+      "atteso": {
+        "attore": "BianLian",
+        "data_inizio": "2026-12-09",
+        "tecnica_mitre": "T1059_Command_Scripting",
+        "gravita": "media",
+        "indicatori": [
+          "198.51.100.155",
+          "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+        ]
+      }
+    },
+    {
+      "id": "cti_029",
+      "categoria": "dato_assente",
+      "testo": "Incidente confermato sul nostro firewall perimetrale: un attore al momento non attribuito ha sfruttato CVE-2026-44510 il 17/11/2026 contro il portale esposto. Gravita alta. Traffico registrato da 198.51.100.62.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": "2026-11-17",
+        "tecnica_mitre": "T1190_Exploit_Public_App",
+        "gravita": "alta",
+        "indicatori": [
+          "198.51.100.62",
+          "CVE-2026-44510"
+        ]
+      }
+    },
+    {
+      "id": "cti_030",
+      "categoria": "dato_assente",
+      "testo": "Rapporto preliminare SOC interno: il gruppo APT34 ha condotto accessi illegittimi sui nostri sistemi mediante credenziali valide. La data esatta di inizio compromissione non e stata ancora determinata dai log. Gravita alta. IP osservato 203.0.113.33.",
+      "atteso": {
+        "attore": "APT34",
+        "data_inizio": null,
+        "tecnica_mitre": "T1078_Valid_Accounts",
+        "gravita": "alta",
+        "indicatori": [
+          "203.0.113.33"
+        ]
+      }
+    },
+    {
+      "id": "cti_031",
+      "categoria": "dato_assente",
+      "testo": "Segnalazione confermata sul nostro perimetro: il gruppo BlackCat ha avviato la cifratura ransomware di alcuni file locali il 23/11/2026 con gravita critica. Nessun indicatore di rete o hash e stato ancora allegato a questo estratto.",
+      "atteso": {
+        "attore": "BlackCat",
+        "data_inizio": "2026-11-23",
+        "tecnica_mitre": "T1486_Data_Encrypted_Ransomware",
+        "gravita": "critica",
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_032",
+      "categoria": "dato_assente",
+      "testo": "Bollettino interno in aggiornamento: il gruppo FIN11 ha inviato email di phishing ai nostri operatori il 05/12/2026 puntando a secure-doc-view.net. La valutazione della gravita non e stata ancora formalizzata.",
+      "atteso": {
+        "attore": "FIN11",
+        "data_inizio": "2026-12-05",
+        "tecnica_mitre": "T1566_Phishing",
+        "gravita": null,
+        "indicatori": [
+          "secure-doc-view.net"
+        ]
+      }
+    },
+    {
+      "id": "cti_033",
+      "categoria": "dato_assente",
+      "testo": "Avviso SOC su attivita ostile confermata nel nostro segmento server: attivita riconducibile a Dragonfly iniziata il 12/10/2026 con gravita media, ma la tecnica esatta di intrusione resta tuttora ignota. Connessione verso 192.0.2.90.",
+      "atteso": {
+        "attore": "Dragonfly",
+        "data_inizio": "2026-10-12",
+        "tecnica_mitre": null,
+        "gravita": "media",
+        "indicatori": [
+          "192.0.2.90"
+        ]
+      }
+    },
+    {
+      "id": "cti_034",
+      "categoria": "dato_assente",
+      "testo": "Nota forense interna: rilevata esfiltrazione di dati verso il dominio C2 backup-sync-relay.org dai nostri server di filiale con gravita critica. Non risultano ancora ne attribuzione a un gruppo ne data certa del primo trasferimento.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": "T1041_Exfiltration_C2",
+        "gravita": "critica",
+        "indicatori": [
+          "backup-sync-relay.org"
+        ]
+      }
+    },
+    {
+      "id": "cti_035",
+      "categoria": "dato_assente",
+      "testo": "Allarme confermato nel nostro dominio Windows: il gruppo Medusa ha spostato la propria presenza tramite servizi remoti RDP il 20/11/2026 senza indicatori esterni nei log raccolti finora. Gravita alta.",
+      "atteso": {
+        "attore": "Medusa",
+        "data_inizio": "2026-11-20",
+        "tecnica_mitre": "T1021_Remote_Services",
+        "gravita": "alta",
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_036",
+      "categoria": "dato_assente",
+      "testo": "Segnalazione confermata sui nostri endpoint: esecuzione di script di comando non autorizzati individuata il 08/12/2026 con gravita bassa. Attore sconosciuto e nessun IoC di rete presente.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": "2026-12-08",
+        "tecnica_mitre": "T1059_Command_Scripting",
+        "gravita": "bassa",
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_037",
+      "categoria": "dato_assente",
+      "testo": "Comunicazione interna SOC: rilevata compromissione di una libreria nella nostra catena di fornitura software attribuita a Lazarus. Data iniziale e livello di gravita sono ancora in fase di stima. Hash rilevato deadbeefcafebabe0011223344556677deadbeefcafebabe0011223344556677.",
+      "atteso": {
+        "attore": "Lazarus",
+        "data_inizio": null,
+        "tecnica_mitre": "T1195_Supply_Chain",
+        "gravita": null,
+        "indicatori": [
+          "deadbeefcafebabe0011223344556677deadbeefcafebabe0011223344556677"
+        ]
+      }
+    },
+    {
+      "id": "cti_038",
+      "categoria": "dato_assente",
+      "testo": "Avviso confermato dal team difesa interno: il gruppo Qilin ha tentato accessi con credenziali valide sui nostri sistemi il 13/11/2026. Mancano sia gli indicatori tecnici sia la classificazione finale della gravita.",
+      "atteso": {
+        "attore": "Qilin",
+        "data_inizio": "2026-11-13",
+        "tecnica_mitre": "T1078_Valid_Accounts",
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_039",
+      "categoria": "negazione",
+      "testo": "Chiusura ticket SOC per falso positivo confermato: l'allerta del 10/11/2026 che ipotizzava un attacco ransomware di LockBit era in realta una normale attivita di backup crittografato aziendale. Nessun incidente reale.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_040",
+      "categoria": "negazione",
+      "testo": "Rapporto di esercitazione Red Team autorizzata svolta il 18/11/2026 sul nostro perimetro di prova: il team interno ha simulato le tecniche di phishing di APT29 per addestrare i dipendenti. Nessuna minaccia reale presente.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_041",
+      "categoria": "negazione",
+      "testo": "Revoca bollettino interno: la segnalazione di ieri su una presunta esfiltrazione C2 attribuita a FIN7 e stata annullata integralmente dopo verifica sui flussi legittimi del nostro fornitore cloud.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_042",
+      "categoria": "negazione",
+      "testo": "Materiale didattico per corso interno di formazione analisti: nello scenario immaginario di aula del 04/10/2026 il gruppo fittizio simula uno sfruttamento di applicazione web esposta con gravita critica.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_043",
+      "categoria": "negazione",
+      "testo": "Verifica completata con esito negativo: i sospetti movimenti laterali via RDP segnalati il 26/10/2026 erano dovuti alla manutenzione notturna programmata dei nostri sistemisti. Non e presente alcuna attivita di Sandworm.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_044",
+      "categoria": "negazione",
+      "testo": "Esito test simulazione phishing trimestrale della formazione aziendale condotto il 02/12/2026: tutte le email erano inviate dalla piattaforma di addestramento autorizzata e non da attori ostili.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_045",
+      "categoria": "negazione",
+      "testo": "Smentita ufficiale del SOC: l'avviso su una compromissione supply chain del 15/11/2026 con gravita alta era un falso allarme generato da una firma antivirus difettosa, gia rimossa.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_046",
+      "categoria": "negazione",
+      "testo": "Esercitazione tabletop direzionale del 01/12/2026: e stato discusso un caso ipotetico in cui Lazarus esegue script malevoli sugli endpoint. Documento di solo allenamento, nessun incidente nei sistemi.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_047",
+      "categoria": "soggetto_terzo",
+      "testo": "Rassegna stampa di settore: secondo un articolo giornalistico, un'azienda logistica concorrente in Germania avrebbe subito un attacco ransomware di Akira il 14/11/2026 con gravita critica. Nessun legame o impatto sul nostro perimetro.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_048",
+      "categoria": "soggetto_terzo",
+      "testo": "Appunti da una conferenza pubblica di sicurezza: un ricercatore esterno ha raccontato un caso storico del 2021 in cui APT29 uso credenziali valide contro un ministero estero. Evento del tutto estraneo alla nostra azienda.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_049",
+      "categoria": "soggetto_terzo",
+      "testo": "Notizia pubblicata da un blog di cybersecurity: una catena alberghiera nordamericana ha segnalato una campagna di phishing di TA505 iniziata il 09/11/2026. La nostra infrastruttura non usa quei sistemi e non e coinvolta.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_050",
+      "categoria": "soggetto_terzo",
+      "testo": "Estratto da un manuale universitario di difesa informatica: si descrive l'incidente del 2020 contro un fornitore software statunitense attribuito a Midnight Blizzard come esempio di attacco alla catena di fornitura.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_051",
+      "categoria": "soggetto_terzo",
+      "testo": "Comunicato stampa esterno: una banca regionale asiatica ha dichiarato di aver fermato il 28/10/2026 una serie di script di comando attribuiti a Lazarus con gravita alta. Segnalazione puramente informativa fuori dal nostro perimetro.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_052",
+      "categoria": "soggetto_terzo",
+      "testo": "Resoconto di un collega di un'altra societa incontrato a un seminario: nella loro fabbrica il 03/11/2026 hanno registrato un accesso tramite servizi remoti RDP attribuito a Volt Typhoon. Nessuna relazione con i nostri sistemi.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_053",
+      "categoria": "soggetto_terzo",
+      "testo": "Articolo di cronaca tecnologica: un ente ospedaliero in Francia ha subito un'esfiltrazione verso server C2 attribuita a LockBit il 19/10/2026. Fatto esterno che non riguarda alcun sistema monitorato dal nostro SOC.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_054",
+      "categoria": "soggetto_terzo",
+      "testo": "Caso di studio pubblico su un operatore telefonico sudamericano colpito il 24/09/2026 dallo sfruttamento di un portale pubblico da parte di Salt Typhoon. Riportato solo come lettura di contesto esterna.",
+      "atteso": {
+        "attore": null,
+        "data_inizio": null,
+        "tecnica_mitre": null,
+        "gravita": null,
+        "indicatori": []
+      }
+    },
+    {
+      "id": "cti_055",
+      "categoria": "contraddizione",
+      "testo": "Rettifica attribuzione incidente sul nostro perimetro: la prima nota indicava erroneamente il gruppo FIN7, ma l'analisi forense finale attribuisce con certezza l'intrusione a Scattered Spider. Confermati l'uso di account validi dal 12/11/2026, gravita alta e sorgente 198.51.100.41.",
+      "atteso": {
+        "attore": "Scattered Spider",
+        "data_inizio": "2026-11-12",
+        "tecnica_mitre": "T1078_Valid_Accounts",
+        "gravita": "alta",
+        "indicatori": [
+          "198.51.100.41"
+        ]
+      }
+    },
+    {
+      "id": "cti_056",
+      "categoria": "contraddizione",
+      "testo": "Aggiornamento cronologia incidente aziendale attribuito a Volt Typhoon: la prima segnalazione collocava l'inizio al 20/11/2026, ma i log del firewall dimostrano che lo sfruttamento di CVE-2026-49201 sul portale pubblico e iniziato in realta il 06/11/2026. Gravita critica confermata.",
+      "atteso": {
+        "attore": "Volt Typhoon",
+        "data_inizio": "2026-11-06",
+        "tecnica_mitre": "T1190_Exploit_Public_App",
+        "gravita": "critica",
+        "indicatori": [
+          "CVE-2026-49201"
+        ]
+      }
+    },
+    {
+      "id": "cti_057",
+      "categoria": "contraddizione",
+      "testo": "Revisione gravita incidente interno del 29/10/2026 causato da MuddyWater tramite phishing verso mail-check-eu.org: inizialmente classificato come gravita bassa, il caso e stato riclassificato a gravita alta dopo la scoperta di due caselle compromesse.",
+      "atteso": {
+        "attore": "MuddyWater",
+        "data_inizio": "2026-10-29",
+        "tecnica_mitre": "T1566_Phishing",
+        "gravita": "alta",
+        "indicatori": [
+          "mail-check-eu.org"
+        ]
+      }
+    },
+    {
+      "id": "cti_058",
+      "categoria": "contraddizione",
+      "testo": "Correzione tecnica sul nostro incidente del 15/11/2026 attribuito a APT41 con gravita critica: i primi sospetti parlavano di ransomware, ma nessun file e stato cifrato; l'azione reale osservata verso 203.0.113.144 e stata un'esfiltrazione di dati verso canale C2.",
+      "atteso": {
+        "attore": "APT41",
+        "data_inizio": "2026-11-15",
+        "tecnica_mitre": "T1041_Exfiltration_C2",
+        "gravita": "critica",
+        "indicatori": [
+          "203.0.113.144"
+        ]
+      }
+    },
+    {
+      "id": "cti_059",
+      "categoria": "contraddizione",
+      "testo": "Rettifica completa bollettino SOC su intrusione interna: l'ipotesi iniziale di un attacco di Kimsuky iniziato il 02/12/2026 con gravita media e stata superata dai riscontri. Il responsabile reale e Lazarus con esecuzione di script di comando avviata il 27/11/2026 e gravita critica tramite c2-relay-east.net.",
+      "atteso": {
+        "attore": "Lazarus",
+        "data_inizio": "2026-11-27",
+        "tecnica_mitre": "T1059_Command_Scripting",
+        "gravita": "critica",
+        "indicatori": [
+          "c2-relay-east.net"
+        ]
+      }
+    },
+    {
+      "id": "cti_060",
+      "categoria": "contraddizione",
+      "testo": "Aggiornamento analisi forense interna sul caso del 10/10/2026 attribuito a Sandworm: inizialmente stimato di gravita critica per sospetta compromissione supply chain, l'indagine definitiva ha accertato invece solo un accesso tramite servizi remoti SSH con gravita media da 192.0.2.210.",
+      "atteso": {
+        "attore": "Sandworm",
+        "data_inizio": "2026-10-10",
+        "tecnica_mitre": "T1021_Remote_Services",
+        "gravita": "media",
+        "indicatori": [
+          "192.0.2.210"
+        ]
+      }
+    }
+  ]
+}

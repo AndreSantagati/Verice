@@ -37,6 +37,7 @@ from pathlib import Path
 
 from ... import hardware
 from ...motori import chat_completa, estrai_json, finestra_a_gradini, stima_token
+from ...utilita_verifica import e_stub, funzioni_stub
 
 _log = logging.getLogger(__name__)
 
@@ -313,125 +314,8 @@ def test_discriminanti(candidati: list[Candidato]) -> set[str]:
     return out
 
 
-# ---------- implementazioni finte: controllo deterministico sul codice ----------
-#
-# Perché: con un modello da 4B (prova dal vivo, «reverse engineering di un programma dato il path») un
-# candidato ha scritto `return f"Analisi simulata per: {file_path}"` con 6 test che verificano proprio
-# quella stringa, e ha vinto il confronto fra 3 candidati perché superava più test (8/13). I test scritti
-# dal modello non bastano a smascherarlo: lo fa l'albero sintattico, senza eseguire nulla.
-# ⚠ Regole euristiche: quante implementazioni vere scambiano per finte NON è misurato. Per questo una
-# funzione banale isolata in un modulo con logica vera non basta: serve almeno metà delle funzioni.
-
-_INDIZI_SIMULAZIONE = re.compile(r"simul(?!tane)|placeholder|segnaposto|mock|dummy|(?<![a-z])fint[oaie]", re.I)
-# Chiamate che non elaborano nulla: una funzione che fa solo queste resta «banale».
-_CHIAMATE_BANALI = frozenset({"print", "str", "repr", "format", "dict", "list", "tuple", "set"})
-# Segnaposto voluti (metodi astratti, firme di overload) e accessori che possono restituire una costante.
-_DECORATORI_ESCLUSI = frozenset({"abstractmethod", "overload", "property", "setter", "getter", "deleter"})
-
-
-def _nome_decoratore(d: ast.expr) -> str:
-    d = d.func if isinstance(d, ast.Call) else d
-    return d.attr if isinstance(d, ast.Attribute) else d.id if isinstance(d, ast.Name) else ""
-
-
-def _funzioni_da_valutare(albero: ast.AST) -> list:
-    return [f for f in ast.walk(albero) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and not (f.name.startswith("__") and f.name.endswith("__"))
-            and not {_nome_decoratore(d) for d in f.decorator_list} & _DECORATORI_ESCLUSI]
-
-
-def _corpo(f) -> list:
-    """Il corpo senza la docstring iniziale."""
-    corpo = f.body
-    if corpo and isinstance(corpo[0], ast.Expr) and isinstance(corpo[0].value, ast.Constant) \
-            and isinstance(corpo[0].value.value, str):
-        corpo = corpo[1:]
-    return corpo
-
-
-def _non_implementata(nodo) -> bool:
-    if not isinstance(nodo, ast.Raise) or nodo.exc is None:
-        return False
-    e = nodo.exc.func if isinstance(nodo.exc, ast.Call) else nodo.exc
-    return isinstance(e, ast.Name) and e.id == "NotImplementedError"
-
-
-def _segnaposto(corpo: list) -> bool:
-    """Solo `pass`, `...` o `raise NotImplementedError` (o nulla oltre la docstring)."""
-    return all(isinstance(s, ast.Pass) or _non_implementata(s)
-               or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and s.value.value is Ellipsis
-               for s in corpo)
-
-
-def _chiamate_vere(nodi) -> bool:
-    for n in nodi:
-        for x in ast.walk(n):
-            if isinstance(x, ast.Call) and not (isinstance(x.func, ast.Name) and x.func.id in _CHIAMATE_BANALI):
-                return True
-    return False
-
-
-def _parametri(f) -> list[str]:
-    a = f.args
-    nomi = [x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs)] + [x.arg for x in (a.vararg, a.kwarg) if x]
-    return [n for n in nomi if n not in ("self", "cls")]
-
-
-def _testo_fisso(f, corpo: list) -> bool:
-    """Riceve un input ma fa solo `return` di una stringa o di una f-string che non chiama niente (la
-    risposta preconfezionata). Una costante senza parametri, es. `versione()`, è legittima."""
-    return bool(_parametri(f)) and len(corpo) == 1 and isinstance(corpo[0], ast.Return) and (
-        isinstance(corpo[0].value, ast.Constant) and isinstance(corpo[0].value.value, str)
-        or isinstance(corpo[0].value, ast.JoinedStr) and not _chiamate_vere([corpo[0].value]))
-
-
-def _banale(corpo: list) -> bool:
-    """Al più 2 istruzioni, senza cicli, condizioni né chiamate che elaborano."""
-    controllo = (ast.For, ast.AsyncFor, ast.While, ast.If, ast.With, ast.Try, ast.comprehension, ast.IfExp)
-    return len(corpo) <= 2 and not _chiamate_vere(corpo) and \
-        not any(isinstance(x, controllo) for s in corpo for x in ast.walk(s))
-
-
-def _indizi(f, sorgente: str) -> bool:
-    """Un indizio di simulazione nel nome, nella docstring, nelle stringhe o nei commenti della funzione."""
-    testo = f.name + " " + (ast.get_source_segment(sorgente, f) or "")
-    return bool(_INDIZI_SIMULAZIONE.search(testo))
-
-
-def _albero(codice: str | None):
-    try:
-        return ast.parse(codice or "")
-    except (SyntaxError, ValueError):
-        return None
-
-
-def funzioni_stub(codice: str | None) -> list[str]:
-    """Le funzioni chiaramente finte, con il motivo: «nome (motivo)». Vuota se il codice non si compila
-    (lo dicono già i test) o se non ce ne sono."""
-    albero = _albero(codice)
-    if albero is None:
-        return []
-    out = []
-    for f in _funzioni_da_valutare(albero):
-        corpo = _corpo(f)
-        if _segnaposto(corpo):
-            out.append(f"{f.name} (segnaposto: pass, ... o NotImplementedError)")
-        elif _testo_fisso(f, corpo):
-            out.append(f"{f.name} (restituisce un testo fisso)")
-        elif _banale(corpo) and _indizi(f, codice):
-            out.append(f"{f.name} (simulazione)")
-    return out
-
-
-def e_stub(codice: str | None) -> bool:
-    """Vero se almeno metà delle funzioni del candidato sono finte: un'implementazione simulata, non
-    un modulo vero con un dettaglio banale. Un modulo senza funzioni non si giudica qui."""
-    albero = _albero(codice)
-    if albero is None:
-        return False
-    funzioni = _funzioni_da_valutare(albero)
-    finte = funzioni_stub(codice)
-    return bool(funzioni) and bool(finte) and 2 * len(finte) >= len(funzioni)
+# Il controllo sulle implementazioni finte (`funzioni_stub`, `e_stub`) sta nel nucleo, in
+# utilita_verifica.py: lo usa anche la calibrazione.
 
 
 def punteggio(c: Candidato) -> int:

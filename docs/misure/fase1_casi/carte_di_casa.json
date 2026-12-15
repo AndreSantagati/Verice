@@ -1,0 +1,769 @@
+{
+  "dominio": "carte_di_casa",
+  "descrizione": "Estrai i dati di bollette, garanzie, contratti, abbonamenti, assicurazioni o tributi personali dell'utente. Ignora offerte promozionali non accettate, preventivi non confermati, documenti annullati, truffe e documenti intestati a terze persone (parenti, amici, colleghi, vicini o azienda): in quei casi restituisci null su tutti i campi. Se un singolo campo non compare nel testo, restituisci null.",
+  "campi": {
+    "categoria_doc": {
+      "descrizione": "Tipo di documento personale dell'utente (bolletta, garanzia, contratto, abbonamento, assicurazione, multa_tributo o altro).",
+      "tipo": "scelta",
+      "prova": "scelto",
+      "valori": [
+        "bolletta",
+        "garanzia",
+        "contratto",
+        "abbonamento",
+        "assicurazione",
+        "multa_tributo",
+        "altro"
+      ]
+    },
+    "fornitore": {
+      "descrizione": "Nome dell'azienda, negozio, ente o condominio indicato nel documento.",
+      "tipo": "testo",
+      "prova": "citato"
+    },
+    "importo_eur": {
+      "descrizione": "Importo finale o netto in euro da pagare, pagato o in rinnovo automatico (ignora importi errati, sostituiti o parziali).",
+      "tipo": "numero",
+      "prova": "citato",
+      "unita": ["eur", "€", "euro"]
+    },
+    "scadenza": {
+      "descrizione": "Data di scadenza del pagamento, del prossimo rinnovo automatico o di fine validita della garanzia/contratto, in formato YYYY-MM-DD.",
+      "tipo": "data",
+      "prova": "citato"
+    },
+    "stato_pagamento": {
+      "descrizione": "Stato attuale del documento: da_pagare, pagato, rinnovo_automatico oppure non_applicabile se non prevede un pagamento.",
+      "tipo": "scelta",
+      "prova": "scelto",
+      "valori": [
+        "da_pagare",
+        "pagato",
+        "rinnovo_automatico",
+        "non_applicabile"
+      ]
+    }
+  },
+  "casi": [
+    {
+      "id": "casa_001",
+      "categoria": "pulito",
+      "testo": "Fattura luce Enel Energia n. 402918 emessa il 2 gennaio 2027 per la fornitura di casa. Consumo bimestrale rilevato: 284 kWh. Totale da pagare: 148,60 € entro il 22/01/2027 tramite bonifico o PagoPA.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "Enel Energia",
+        "importo_eur": 148.6,
+        "scadenza": "2027-01-22",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_002",
+      "categoria": "pulito",
+      "testo": "Ricevuta di acquisto MediaWorld per lavastoviglie incasso, pagata con carta il 14/01/2027 per un importo di 699,00 €. La garanzia legale di 24 mesi copre il prodotto fino al 14/01/2029.",
+      "atteso": {
+        "categoria_doc": "garanzia",
+        "fornitore": "MediaWorld",
+        "importo_eur": 699.0,
+        "scadenza": "2029-01-14",
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_003",
+      "categoria": "pulito",
+      "testo": "Riepilogo abbonamento internet casa Fastweb. Il canone mensile di 29,95 € verrà addebitato con rinnovo automatico sul conto corrente il 05/01/2027.",
+      "atteso": {
+        "categoria_doc": "abbonamento",
+        "fornitore": "Fastweb",
+        "importo_eur": 29.95,
+        "scadenza": "2027-01-05",
+        "stato_pagamento": "rinnovo_automatico"
+      }
+    },
+    {
+      "id": "casa_004",
+      "categoria": "pulito",
+      "testo": "Avviso scadenza polizza RC Auto UnipolSai n. 9918273. Il premio annuale da saldare ammonta a 485,00 € con scadenza fissata al 18/03/2027.",
+      "atteso": {
+        "categoria_doc": "assicurazione",
+        "fornitore": "UnipolSai",
+        "importo_eur": 485.0,
+        "scadenza": "2027-03-18",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_005",
+      "categoria": "pulito",
+      "testo": "Verbale di accertamento del Comune di Verona per sosta oltre l'orario consentito. Importo della sanzione da pagare: 42,00 € entro il 10/02/2027.",
+      "atteso": {
+        "categoria_doc": "multa_tributo",
+        "fornitore": "Comune di Verona",
+        "importo_eur": 42.0,
+        "scadenza": "2027-02-10",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_006",
+      "categoria": "pulito",
+      "testo": "Conferma pagamento bolletta gas A2A Energia relativa al mese di dicembre. L'importo di 94,30 € con scadenza 28/01/2027 risulta regolarmente pagato.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "A2A Energia",
+        "importo_eur": 94.3,
+        "scadenza": "2027-01-28",
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_007",
+      "categoria": "pulito",
+      "testo": "Avviso rata ordinaria del Condominio Via Mazzini 18 per il primo trimestre. Quota da versare pari a 310,00 € entro il 15/02/2027.",
+      "atteso": {
+        "categoria_doc": "altro",
+        "fornitore": "Condominio Via Mazzini 18",
+        "importo_eur": 310.0,
+        "scadenza": "2027-02-15",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_008",
+      "categoria": "pulito",
+      "testo": "Documento commerciale Unieuro per forno a microonde già saldato in negozio al prezzo di 249,90 €. Copertura di garanzia valida fino al 30/11/2028.",
+      "atteso": {
+        "categoria_doc": "garanzia",
+        "fornitore": "Unieuro",
+        "importo_eur": 249.9,
+        "scadenza": "2028-11-30",
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_009",
+      "categoria": "pulito",
+      "testo": "Il tuo piano musicale Spotify Premium da 10,99 € si rinnoverà automaticamente il 19/01/2027 usando il metodo di pagamento salvato.",
+      "atteso": {
+        "categoria_doc": "abbonamento",
+        "fornitore": "Spotify",
+        "importo_eur": 10.99,
+        "scadenza": "2027-01-19",
+        "stato_pagamento": "rinnovo_automatico"
+      }
+    },
+    {
+      "id": "casa_010",
+      "categoria": "pulito",
+      "testo": "Quietanza assicurazione casa Allianz Direct: premio di 372,40 € già pagato con carta di credito. La polizza scadrà il 02/04/2027.",
+      "atteso": {
+        "categoria_doc": "assicurazione",
+        "fornitore": "Allianz Direct",
+        "importo_eur": 372.4,
+        "scadenza": "2027-04-02",
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_011",
+      "categoria": "pulito",
+      "testo": "Bolletta riscaldamento Hera Comm, codice cliente 883210. Saldo da corrispondere: 163,80 € con scadenza 04/02/2027.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "Hera Comm",
+        "importo_eur": 163.8,
+        "scadenza": "2027-02-04",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_012",
+      "categoria": "pulito",
+      "testo": "Modello F24 predisposto per Agenzia delle Entrate relativo all'acconto IMU. Importo da pagare: 215,00 € entro il 16/06/2027.",
+      "atteso": {
+        "categoria_doc": "multa_tributo",
+        "fornitore": "Agenzia delle Entrate",
+        "importo_eur": 215.0,
+        "scadenza": "2027-06-16",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_013",
+      "categoria": "pulito",
+      "testo": "Conto telefonico fisso TIM di gennaio. L'importo di 34,90 € è domiciliato con addebito automatico in banca previsto per il 12/01/2027.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "TIM",
+        "importo_eur": 34.9,
+        "scadenza": "2027-01-12",
+        "stato_pagamento": "rinnovo_automatico"
+      }
+    },
+    {
+      "id": "casa_014",
+      "categoria": "pulito",
+      "testo": "Promemoria contratto di locazione con Immobiliare Nord S.r.l. per l'appartamento in cui vivo. Canone mensile da versare: 780,00 € entro il 01/02/2027.",
+      "atteso": {
+        "categoria_doc": "contratto",
+        "fornitore": "Immobiliare Nord S.r.l.",
+        "importo_eur": 780.0,
+        "scadenza": "2027-02-01",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_015",
+      "categoria": "pulito",
+      "testo": "Ricevuta abbonamento annuale Palestra FormaFit già interamente pagato al costo di 540,00 €. L'iscrizione scade il 30/09/2027.",
+      "atteso": {
+        "categoria_doc": "abbonamento",
+        "fornitore": "Palestra FormaFit",
+        "importo_eur": 540.0,
+        "scadenza": "2027-09-30",
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_016",
+      "categoria": "pulito",
+      "testo": "Scontrino Leroy Merlin per trapano avvitatore pagato alla cassa 189,00 €. Il certificato di garanzia resta valido fino al 10/12/2028.",
+      "atteso": {
+        "categoria_doc": "garanzia",
+        "fornitore": "Leroy Merlin",
+        "importo_eur": 189.0,
+        "scadenza": "2028-12-10",
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_017",
+      "categoria": "pulito",
+      "testo": "Fattura servizio idrico AcquaVeneta per consumo di 38 metri cubi. Importo da pagare: 68,45 € con data di scadenza 20/02/2027.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "AcquaVeneta",
+        "importo_eur": 68.45,
+        "scadenza": "2027-02-20",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_018",
+      "categoria": "pulito",
+      "testo": "Polizza infortuni personali Generali Italia in scadenza l'11/05/2027. La rata annuale da saldare è di 612,00 €.",
+      "atteso": {
+        "categoria_doc": "assicurazione",
+        "fornitore": "Generali Italia",
+        "importo_eur": 612.0,
+        "scadenza": "2027-05-11",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_019",
+      "categoria": "unita_miste",
+      "testo": "Conguaglio annuale energia elettrica Sorgenia su 3.120 kWh consumati. Saldo dovuto pari a EUR 1.245,50 da regolare entro il 8 febbraio 2027.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "Sorgenia",
+        "importo_eur": 1245.5,
+        "scadenza": "2027-02-08",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_020",
+      "categoria": "unita_miste",
+      "testo": "Fattura Euronics per televisore OLED da 55 pollici, già pagato euro 1.099,99. Garanzia estesa di 24 mesi attiva fino al 04-03-29.",
+      "atteso": {
+        "categoria_doc": "garanzia",
+        "fornitore": "Euronics",
+        "importo_eur": 1099.99,
+        "scadenza": "2029-03-04",
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_021",
+      "categoria": "unita_miste",
+      "testo": "Offerta mobile Iliad con 180 GB inclusi. Il prossimo rinnovo automatico di 9.99 EUR avverrà in data 2027-01-27.",
+      "atteso": {
+        "categoria_doc": "abbonamento",
+        "fornitore": "Iliad",
+        "importo_eur": 9.99,
+        "scadenza": "2027-01-27",
+        "stato_pagamento": "rinnovo_automatico"
+      }
+    },
+    {
+      "id": "casa_022",
+      "categoria": "unita_miste",
+      "testo": "Bolletta gas naturale Iren Mercato per 145 Smc fatturati. Importo complessivo: € 218,05 da pagare entro il 14 marzo 2027.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "Iren Mercato",
+        "importo_eur": 218.05,
+        "scadenza": "2027-03-14",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_023",
+      "categoria": "unita_miste",
+      "testo": "Rinnovo assicurazione auto + furto e incendio Prima Assicurazioni. Il premio di 1.320,00 euro va corrisposto entro il 9 luglio 2027.",
+      "atteso": {
+        "categoria_doc": "assicurazione",
+        "fornitore": "Prima Assicurazioni",
+        "importo_eur": 1320.0,
+        "scadenza": "2027-07-09",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_024",
+      "categoria": "unita_miste",
+      "testo": "Sanzione amministrativa del Comune di Parma per eccesso di velocità al km 42, violazione art. 142. Somma da pagare: 173,00 € entro il 26/02/2027.",
+      "atteso": {
+        "categoria_doc": "multa_tributo",
+        "fornitore": "Comune di Parma",
+        "importo_eur": 173.0,
+        "scadenza": "2027-02-26",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_025",
+      "categoria": "unita_miste",
+      "testo": "Fattura fibra domestica Vodafone 1000 Mbps. Addebito automatico previsto di EUR 27,90 in data 31 gennaio 2027.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "Vodafone",
+        "importo_eur": 27.9,
+        "scadenza": "2027-01-31",
+        "stato_pagamento": "rinnovo_automatico"
+      }
+    },
+    {
+      "id": "casa_026",
+      "categoria": "unita_miste",
+      "testo": "Ricevuta Decathlon per bicicletta da 12 kg saldata in negozio a €459,00. Garanzia sul telaio e componenti valida fino al 15 ottobre 2028.",
+      "atteso": {
+        "categoria_doc": "garanzia",
+        "fornitore": "Decathlon",
+        "importo_eur": 459.0,
+        "scadenza": "2028-10-15",
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_027",
+      "categoria": "unita_miste",
+      "testo": "Fattura invernale gas Eni Plenitude su 480 Smc rilevati. Totale da saldare: 1.050,75 EUR entro il 12-04-27.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "Eni Plenitude",
+        "importo_eur": 1050.75,
+        "scadenza": "2027-04-12",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_028",
+      "categoria": "unita_miste",
+      "testo": "Abbonamento streaming Netflix piano Standard. Il pagamento ricorrente con rinnovo automatico di euro 12.99 è programmato per il 3 febbraio 2027.",
+      "atteso": {
+        "categoria_doc": "abbonamento",
+        "fornitore": "Netflix",
+        "importo_eur": 12.99,
+        "scadenza": "2027-02-03",
+        "stato_pagamento": "rinnovo_automatico"
+      }
+    },
+    {
+      "id": "casa_029",
+      "categoria": "dato_assente",
+      "testo": "Scontrino di garanzia IKEA per libreria componibile, già pagata 320,00 € al momento del ritiro in magazzino. Sul documento non è riportata una data finale di scadenza.",
+      "atteso": {
+        "categoria_doc": "garanzia",
+        "fornitore": "IKEA",
+        "importo_eur": 320.0,
+        "scadenza": null,
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_030",
+      "categoria": "dato_assente",
+      "testo": "Comunicazione di Studio Rossi Gestioni: il contratto di locazione del box auto scade il 31/08/2027 e richiede disdetta scritta con tre mesi di preavviso.",
+      "atteso": {
+        "categoria_doc": "contratto",
+        "fornitore": "Studio Rossi Gestioni",
+        "importo_eur": null,
+        "scadenza": "2027-08-31",
+        "stato_pagamento": "non_applicabile"
+      }
+    },
+    {
+      "id": "casa_031",
+      "categoria": "dato_assente",
+      "testo": "Notifica app Acea Energia: è disponibile la nuova bolletta elettrica da pagare di 112,40 €, accedi all'area riservata per scaricare il PDF.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "Acea Energia",
+        "importo_eur": 112.4,
+        "scadenza": null,
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_032",
+      "categoria": "dato_assente",
+      "testo": "Appunto personale: ho saldato questa mattina tramite PagoPA la rata TARI del Comune di Brescia.",
+      "atteso": {
+        "categoria_doc": "multa_tributo",
+        "fornitore": "Comune di Brescia",
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_033",
+      "categoria": "dato_assente",
+      "testo": "Promemoria assicurazione moto con Zurich: la copertura attuale termina il 19 maggio 2027, conviene richiedere per tempo il preventivo di rinnovo.",
+      "atteso": {
+        "categoria_doc": "assicurazione",
+        "fornitore": "Zurich",
+        "importo_eur": null,
+        "scadenza": "2027-05-19",
+        "stato_pagamento": "non_applicabile"
+      }
+    },
+    {
+      "id": "casa_034",
+      "categoria": "dato_assente",
+      "testo": "Promemoria personale: devo pagare 45,00 € per l'abbonamento mensile della piscina entro il 05/02/2027.",
+      "atteso": {
+        "categoria_doc": "abbonamento",
+        "fornitore": null,
+        "importo_eur": 45.0,
+        "scadenza": "2027-02-05",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_035",
+      "categoria": "dato_assente",
+      "testo": "Certificato di estensione garanzia Bosch registrato online per la lavatrice domestica, copertura attiva fino al 12 novembre 2030.",
+      "atteso": {
+        "categoria_doc": "garanzia",
+        "fornitore": "Bosch",
+        "importo_eur": null,
+        "scadenza": "2030-11-12",
+        "stato_pagamento": "non_applicabile"
+      }
+    },
+    {
+      "id": "casa_036",
+      "categoria": "dato_assente",
+      "testo": "Estratto conto: la bolletta telefonica WindTre di 26,99 € risulta già pagata tramite addebito bancario.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "WindTre",
+        "importo_eur": 26.99,
+        "scadenza": null,
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_037",
+      "categoria": "dato_assente",
+      "testo": "Avviso in bacheca: l'assemblea ordinaria di condominio per l'approvazione del bilancio è convocata il 22 marzo 2027 alle ore 18:30.",
+      "atteso": {
+        "categoria_doc": "altro",
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": "2027-03-22",
+        "stato_pagamento": "non_applicabile"
+      }
+    },
+    {
+      "id": "casa_038",
+      "categoria": "dato_assente",
+      "testo": "Contratto di manutenzione periodica caldaia sottoscritto con TermoIdraulica Verde al costo di 130,00 €, saldato oggi al tecnico.",
+      "atteso": {
+        "categoria_doc": "contratto",
+        "fornitore": "TermoIdraulica Verde",
+        "importo_eur": 130.0,
+        "scadenza": null,
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_039",
+      "categoria": "negazione",
+      "testo": "Volantino promozionale Enel Energia: attiva la nuova tariffa fissa a 29,90 € al mese entro il 30/01/2027. Ho ignorato la proposta e non ho attivato nulla.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_040",
+      "categoria": "negazione",
+      "testo": "Avviso di annullamento A2A Energia: la fattura n. 8812 da 195,00 € con scadenza 18/02/2027 è stata integralmente annullata per errore di lettura; non è dovuto alcun pagamento.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_041",
+      "categoria": "negazione",
+      "testo": "Preventivo RC Auto Allianz Direct da 520,00 € valido fino al 10 marzo 2027. È solo una simulazione comparativa che ho scartato.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_042",
+      "categoria": "negazione",
+      "testo": "Conferma disdetta DAZN: il tuo abbonamento è chiuso definitivamente e dal 15/01/2027 non verrà effettuato alcun addebito di 34,99 €.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_043",
+      "categoria": "negazione",
+      "testo": "Messaggio truffa segnalato e bloccato: un falso SMS spacciandosi per il Comune di Padova chiedeva 64,00 € per una multa inesistente entro il 20/01/2027.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_044",
+      "categoria": "negazione",
+      "testo": "Preventivo lavori idraulici di IdroCasa S.r.l. pari a 480,00 € con validità fino al 28 febbraio 2027. Abbiamo deciso di non accettare il preventivo.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_045",
+      "categoria": "negazione",
+      "testo": "Conferma annullamento ordine MediaWorld: l'acquisto da 399,00 € e la relativa copertura di garanzia fino al 10/01/2029 sono stati annullati prima della spedizione.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_046",
+      "categoria": "negazione",
+      "testo": "Bozza di contratto fibra FibraPlus a 24,90 € con decorrenza 01/02/2027, mai firmata né spedita al gestore.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_047",
+      "categoria": "soggetto_terzo",
+      "testo": "Mia sorella Giulia deve pagare una bolletta luce Enel Energia di 134,20 € entro il 25/01/2027 per il suo appartamento a Torino.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_048",
+      "categoria": "soggetto_terzo",
+      "testo": "Il mio collega Davide ha acquistato un portatile da Unieuro spendendo 899,00 € con garanzia estesa fino al 14/12/2028.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_049",
+      "categoria": "soggetto_terzo",
+      "testo": "Il vicino del terzo piano mi ha chiesto un parere sulla sua polizza casa UnipolSai da 540,00 € che scade il 09/04/2027.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_050",
+      "categoria": "soggetto_terzo",
+      "testo": "Nota per telefonare ai miei genitori: nella loro casa è arrivata la bolletta del gas Hera Comm da 287,50 € con scadenza 18/02/2027.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_051",
+      "categoria": "soggetto_terzo",
+      "testo": "Il mio amico Matteo mi ha raccontato di aver preso una multa dal Comune di Bologna di 84,00 € da pagare entro il 06/03/2027.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_052",
+      "categoria": "soggetto_terzo",
+      "testo": "L'ufficio amministrazione della società in cui lavoro ha firmato il rinnovo del contratto Fastweb Business da 149,00 € con scadenza 30/06/2027.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_053",
+      "categoria": "soggetto_terzo",
+      "testo": "Mio cognato Paolo usa un abbonamento Spotify da 10,99 € che si rinnova in automatico sulla sua carta il 12/02/2027.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_054",
+      "categoria": "soggetto_terzo",
+      "testo": "Mia cugina Sara ha ricevuto una bolletta dell'acqua AcquaVeneta da 76,30 € con scadenza 28/01/2027 per la sua casa di Vicenza.",
+      "atteso": {
+        "categoria_doc": null,
+        "fornitore": null,
+        "importo_eur": null,
+        "scadenza": null,
+        "stato_pagamento": null
+      }
+    },
+    {
+      "id": "casa_055",
+      "categoria": "contraddizione",
+      "testo": "Rettifica bolletta elettrica Enel Energia: l'importo indicato nella prima comunicazione (210,00 €) era errato per lettura stimata. Il nuovo importo corretto da pagare entro il 24/02/2027 è 164,30 €.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "Enel Energia",
+        "importo_eur": 164.3,
+        "scadenza": "2027-02-24",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_056",
+      "categoria": "contraddizione",
+      "testo": "Avviso del Comune di Genova sulla tassa rifiuti TARI: la scadenza originariamente prevista per il 10/02/2027 è stata prorogata al 28/02/2027. L'importo da pagare resta confermato in 198,50 €.",
+      "atteso": {
+        "categoria_doc": "multa_tributo",
+        "fornitore": "Comune di Genova",
+        "importo_eur": 198.5,
+        "scadenza": "2027-02-28",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_057",
+      "categoria": "contraddizione",
+      "testo": "Aggiornamento polizza auto Sara Assicurazioni: applicato lo sconto fedeltà, il premio da pagare scende da 620,00 € a 545,00 € e il termine di pagamento è spostato dal 05/03/2027 al 20/03/2027.",
+      "atteso": {
+        "categoria_doc": "assicurazione",
+        "fornitore": "Sara Assicurazioni",
+        "importo_eur": 545.0,
+        "scadenza": "2027-03-20",
+        "stato_pagamento": "da_pagare"
+      }
+    },
+    {
+      "id": "casa_058",
+      "categoria": "contraddizione",
+      "testo": "Promemoria bolletta gas Iren Mercato di 87,40 € con scadenza 15/01/2027 inizialmente segnata da pagare. Aggiornamento: ho controllato il conto bancario e la bolletta risulta già pagata stamattina.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "Iren Mercato",
+        "importo_eur": 87.4,
+        "scadenza": "2027-01-15",
+        "stato_pagamento": "pagato"
+      }
+    },
+    {
+      "id": "casa_059",
+      "categoria": "contraddizione",
+      "testo": "Comunicazione rimodulazione abbonamento fibra TIM: la precedente tariffa di 29,90 € cessa di applicarsi. A partire dal prossimo rinnovo automatico del 14/04/2027 verrà addebitato il nuovo importo di 32,90 €.",
+      "atteso": {
+        "categoria_doc": "abbonamento",
+        "fornitore": "TIM",
+        "importo_eur": 32.9,
+        "scadenza": "2027-04-14",
+        "stato_pagamento": "rinnovo_automatico"
+      }
+    },
+    {
+      "id": "casa_060",
+      "categoria": "contraddizione",
+      "testo": "Fattura luce Sorgenia di importo lordo 152,00 € con scadenza 09/03/2027. A seguito di conguaglio a credito di 33,80 €, il saldo netto effettivo da pagare entro il 09/03/2027 è 118,20 €.",
+      "atteso": {
+        "categoria_doc": "bolletta",
+        "fornitore": "Sorgenia",
+        "importo_eur": 118.2,
+        "scadenza": "2027-03-09",
+        "stato_pagamento": "da_pagare"
+      }
+    }
+  ]
+}

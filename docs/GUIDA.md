@@ -29,6 +29,9 @@ locale; tutto il resto sono vestiti (plugin).
   lettura, grafo documentale, BM25), compressione delle conversazioni lunghe, allegati.
 - `catalogo_remoto.py`: catalogo pubblico dei modelli e ricerca su Hugging Face, solo con il
   consenso dell'utente e su sua richiesta.
+- `utilita_verifica.py`: controlli deterministici comuni a nucleo e vestiti (codice finto,
+  mascheramento dei segreti con `regole_sicurezza.json`). I vestiti importano il nucleo, mai il
+  contrario: lo controlla un test.
 - `static/`: la pagina (`index.html`, `verice.js`, `verice.css`). Nessuna risorsa esterna.
 - `vestiti/`: gli strumenti. `ai_pentester`, `pentester`, `vuln_scanner`, `codice`
   (Programmatore, con la sandbox Docker in `codice/sandbox.py`), `grc` (Rapporto di rischio).
@@ -54,6 +57,9 @@ modelli ammessi, i punteggi di partenza con la loro fonte, i pesi dei compiti e 
 - Ogni lunedì `.github/workflows/aggiorna-catalogo.yml` lo esegue, lancia i test e apre una
   pull request. Se il controllo anti-degrado o i test non passano, la pull request prende
   l'etichetta `revisione-manuale` e non entra da sola.
+
+**`scripts/prova_fase1.py`, il banco delle misure.** Confronta tre modi di chiedere dati allo
+stesso modello locale. Protocollo, soglie e formato dei casi: [misure/README.md](misure/README.md).
 
 ## Modello di sicurezza
 
@@ -201,6 +207,8 @@ VERICE_CHROME="/percorso/di/chrome" .venv/bin/python -m pytest -q tests/test_ver
   Senza Chrome quei test si saltano: nell'esito compaiono come `skipped`.
 - I test dei lanciatori eseguono `avvia_verice.sh` con un Python finto (servono `bash` e, su
   Windows, Git Bash).
+- Su GitHub `.github/workflows/test.yml` li esegue a ogni push e pull request verso `main`, con
+  Python 3.11 e 3.14. I test dell'interfaccia restano fuori: vanno lanciati in locale.
 - Docker non serve: i test del Programmatore simulano Docker e l'esecuzione nella sandbox.
 
 ## Note per sistema

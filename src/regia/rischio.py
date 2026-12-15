@@ -184,7 +184,7 @@ class Regia:
     # ---------- infrastruttura ----------
 
     def _mostra(self, frasi):
-        return "\n".join(f"{f.id} [{f.file}] {LINK.sub(r'\1', f.testo)}" for f in frasi)
+        return "\n".join(f"{f.id} [{f.file}] " + LINK.sub(r"\1", f.testo) for f in frasi)
 
     def candidate(self, query, n, obbligatorie=()):
         scelte = [self.frasi[i] for i, _ in self.indice.top(query, n)]

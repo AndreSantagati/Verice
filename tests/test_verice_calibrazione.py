@@ -398,7 +398,7 @@ def test_codice_senza_la_funzione_chiesta_vale_zero():
 
 
 def test_stub_bloccato_da_funzioni_stub_vale_zero():
-    """Lo stesso controllo anti-stub del Programmatore (`vestiti/codice/codice.funzioni_stub`)."""
+    """Lo stesso controllo anti-stub del Programmatore (`utilita_verifica.funzioni_stub`)."""
     for finto in ("def unisci_intervalli(voci):\n    pass\n",
                   "def unisci_intervalli(voci):\n    ...\n",
                   "def unisci_intervalli(voci):\n    raise NotImplementedError\n"):

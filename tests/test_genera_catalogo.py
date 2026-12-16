@@ -260,11 +260,11 @@ def test_la_misura_fase_1_decide_i_modelli_senza_scheda_video(precedente, quale)
     elenchi = [e for k in ("preferenze", "preferenze_cpu", "download_per_fascia") for e in cat[k].values()]
     assert not any("lfm3" in x for e in elenchi for x in e)
     cpu = cat["preferenze_cpu"]
-    assert cpu["sicurezza_analisi"][0] == "qwen3.5:4b" and cpu["rapporto"][0] == "gemma4:e4b"
-    assert cpu["chat"][0] == "granite4.2:3b"
+    assert cpu["sicurezza_analisi"][:2] == ["gemma4:e4b", "qwen3.5:4b"] and cpu["rapporto"][0] == "gemma4:e4b"
+    assert cpu["chat"][:2] == ["gemma4:e4b", "granite4.2:3b"]
     assert cat["download_per_fascia"]["T1"][:2] == ["gemma4:e4b", "qwen3.5:4b"]
-    # Le schede dicono il vero: i due misurati non sono più «non misurati», e Granite non è «attento».
-    for tag in ("qwen3.5:4b", "granite4.2:3b"):
+    # Le schede dicono il vero: i tre misurati non sono più «non misurati», e Granite non è «attento».
+    for tag in ("gemma4:e4b", "qwen3.5:4b", "granite4.2:3b"):
         assert "non misurato con verice" not in _testi(per_tag[tag]) and "non ancora provato" not in _testi(per_tag[tag])
         assert "16/12/2026" in per_tag[tag]["descrizione"]
     for tag in ("granite4.2:3b", "granite4.2:8b"):
@@ -283,7 +283,7 @@ def test_sul_processore_nemotron_mai_misurato_sta_dietro_a_gemma4_e4b(precedente
 
 def test_una_precedenza_vale_anche_se_i_benchmark_dicono_il_contrario(precedente):
     """Sposta solo il modello indicato, subito dopo l'altro; chi non è in elenco si ignora."""
-    senza = copy.deepcopy(SORGENTI) | {"precedenze_cpu": []}
+    senza = copy.deepcopy(SORGENTI) | {"precedenze_cpu": [], "testa_misurata_cpu": {}}
     prima = _genera(precedente, sorgenti=senza)[0]["preferenze_cpu"]["chat"]
     a, b = prima[2], prima[0]
     con = senza | {"precedenze_cpu": [[a, b], ["assente:1b", a], [a, "assente:1b"]]}

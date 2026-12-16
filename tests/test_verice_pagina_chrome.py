@@ -2950,7 +2950,7 @@ def test_ricerca_hf_vuota_propone_ricerche_pronte(pc_nuovo, pagina, monkeypatch)
       $("#cerca-hf-q").value = ""; $("#cerca-hf-q").dispatchEvent(new Event("input"));
       r.tornati = !$("#ricerche-rapide").hidden;
       return JSON.stringify(r); })()""" % (APRI_COMPUTER_JS, ACCENDI_JS)))
-    assert esito == {"chip": ["qwen3.5 2b", "lfm3", "nemotron 4b", "gemma 4"], "visibili": True, "campo": "qwen3.5 2b",
+    assert esito == {"chip": ["qwen3.5 2b", "granite 4.2", "nemotron 4b", "gemma 4"], "visibili": True, "campo": "qwen3.5 2b",
                      "nascosti": True, "tornati": True}
     assert chieste == ["qwen3.5 2b"] and errori == []
 

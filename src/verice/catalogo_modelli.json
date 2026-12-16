@@ -1,10 +1,9 @@
 {
   "versione": 1,
-  "aggiornato_il": "2026-12-15",
-  "nota": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato. Sessione del 12-14/12/2026 (M5 Pro, 24 GiB unificati, Ollama locale): i profili per scheda restano questi, confermati sia dai benchmark pubblici (Gemma 4 12B IFEval 97,2% e LiveCodeBench 72,0%; Qwen 3.5 9B SWE-bench 50-51,2% e BFCL 62,8%; Devstral Small 2 SWE-bench 56-68%; Gemma 4 26B-A4B GPQA Diamond 82,3%) sia dalle prove dal vivo sul compito «codice» (qwen3.5:9b 9/9 test in 47,8 s contro gemma4:12b 0/1 in 225,2 s). Un modello che l'elenco di un compito non nomina NON è irraggiungibile: consiglia() lo instrada come ultimo ripiego (_prefissi_compito, 12/12). info_kv di qwen3.5:4b e qwen3.5:9b: letti da /api/show su Apple Silicon, dove i tag sono MLX (architettura qwen3_5, 32 strati, embedding 2560/4096, contesto 262144, 3,97/7,64 GB di file) e non dichiarano le teste KV; senza quelle la cache non si stima e la memoria resta «stimata grossolanamente» (1,1 x file + 1 GiB). dimensione_gb resta quella dei tag GGUF della libreria, che è la fonte dichiarata qui sopra. Dal 15/12/2026 questo file lo scrive scripts/genera_catalogo.py da scripts/sorgenti_catalogo.json: non modificarlo a mano. benchmark.punteggi = media pesata 0-100 di prove pubbliche, quasi tutte dichiarate dai produttori: serve a ordinare, non è una misura di Verice. parametri_attivi_b = parametri usati a ogni token.",
+  "aggiornato_il": "2026-12-16",
+  "nota": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato. Sessione del 12-14/12/2026 (M5 Pro, 24 GiB unificati, Ollama locale): i profili per scheda restano questi, confermati sia dai benchmark pubblici (Gemma 4 12B IFEval 97,2% e LiveCodeBench 72,0%; Qwen 3.5 9B SWE-bench 50-51,2% e BFCL 62,8%; Devstral Small 2 SWE-bench 56-68%; Gemma 4 26B-A4B GPQA Diamond 82,3%) sia dalle prove dal vivo sul compito «codice» (qwen3.5:9b 9/9 test in 47,8 s contro gemma4:12b 0/1 in 225,2 s). Un modello che l'elenco di un compito non nomina NON è irraggiungibile: consiglia() lo instrada come ultimo ripiego (_prefissi_compito, 12/12). info_kv di qwen3.5:4b e qwen3.5:9b: letti da /api/show su Apple Silicon, dove i tag sono MLX (architettura qwen3_5, 32 strati, embedding 2560/4096, contesto 262144, 3,97/7,64 GB di file) e non dichiarano le teste KV; senza quelle la cache non si stima e la memoria resta «stimata grossolanamente» (1,1 x file + 1 GiB). dimensione_gb resta quella dei tag GGUF della libreria, che è la fonte dichiarata qui sopra. Dal 15/12/2026 questo file lo scrive scripts/genera_catalogo.py da scripts/sorgenti_catalogo.json: non modificarlo a mano. benchmark.punteggi = media pesata 0-100 di prove pubbliche, quasi tutte dichiarate dai produttori: serve a ordinare, non è una misura di Verice. parametri_attivi_b = parametri usati a ogni token. Misura Fase 1 del 16/12/2026 (i5-14500, 16 GB, solo CPU; docs/misure/fase1_risultati/t1.md): lfm3:1.7b escluso; qwen3.5:4b apre sicurezza_analisi sul processore. La misura riguarda l'estrazione di dati, il compito provato più vicino, non la revisione dei finding: per questo EVIDENZE non cambia.",
   "fonti_benchmark": [
     {"nome": "LiveBench", "url": "https://livebench.ai/"},
-    {"nome": "Hugging Face", "url": "https://huggingface.co/"},
     {"nome": "ExtractBench"},
     {"nome": "rapporto tecnico Gemma 4"},
     {"nome": "scheda di Qwen 3.5"},
@@ -128,12 +127,12 @@
     },
     {
       "tag": "qwen3.5:4b",
-      "motivo": "Leggero, per i computer con poca memoria. Non ancora provato con Verice.",
+      "motivo": "Leggero, per i computer con poca memoria. Fra i più precisi dei modelli piccoli provati nell'estrarre dati, ma lento.",
       "prefisso": "qwen3.5:4b",
       "famiglia": "Qwen 3.5",
       "nome": "Qwen 3.5 4B",
       "dimensione_gb": 3.32,
-      "descrizione": "Molto leggero: per i computer con poca memoria. Non misurato con Verice.",
+      "descrizione": "Leggero. Misurato il 16/12/2026 su un PC senza scheda video: fra i più precisi dei modelli piccoli provati nell'estrarre dati, in 11-12 secondi a testo. I dati estratti vanno confermati. Chat e codice non misurati.",
       "ruoli": ["chat", "T0"],
       "misto_ammesso_interattivo": false,
       "fascia_minima": "T0",
@@ -293,75 +292,13 @@
       }
     },
     {
-      "tag": "lfm3:1.7b",
-      "motivo": "Il più leggero del catalogo: risponde in fretta anche sui computer modesti. Non ancora provato con Verice.",
-      "prefisso": "lfm3:1.7b",
-      "famiglia": "LFM 3",
-      "nome": "LFM3 1.7B",
-      "dimensione_gb": 1.1,
-      "descrizione": "Il più leggero del catalogo, pensato per girare sul processore. I risultati pubblici sono quelli dichiarati dal produttore. Non misurato con Verice.",
-      "ruoli": ["chat", "codice", "T0"],
-      "misto_ammesso_interattivo": false,
-      "fascia_minima": "T0",
-      "parametri_b": 1.73,
-      "parametri_attivi_b": 1.73,
-      "info_kv": {
-        "general.architecture": "lfm3",
-        "lfm3.block_count": 24,
-        "lfm3.context_length": 262144,
-        "lfm3.embedding_length": 2048,
-        "lfm3.attention.head_count": 16,
-        "lfm3.attention.head_count_kv": [0, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0],
-        "lfm3.attention.key_length": 128,
-        "lfm3.attention.value_length": 128,
-        "lfm3.attention.sliding_window": 256,
-        "lfm3.attention.sliding_window_pattern": [
-          false,
-          false,
-          false,
-          false,
-          true,
-          false,
-          false,
-          false,
-          true,
-          false,
-          false,
-          false,
-          true,
-          false,
-          false,
-          false,
-          true,
-          false,
-          false,
-          false,
-          true,
-          false,
-          false,
-          false
-        ]
-      },
-      "benchmark": {
-        "punteggi": {"rapporto": 61.5, "codice": 67.1, "chat": 69.1, "sicurezza_analisi": 75.9, "sicurezza_report": 65.4},
-        "confidenza": 1.0,
-        "misure": {
-          "livecodebench": {"valore": 73.46, "fonte": "scheda ufficiale"},
-          "bfcl": {"valore": 71.39, "fonte": "scheda ufficiale"},
-          "ifbench": {"valore": 73.03, "fonte": "Hugging Face", "letta_il": "2026-12-15"},
-          "gpqa": {"valore": 63.37, "fonte": "Hugging Face", "letta_il": "2026-12-15"},
-          "swe_bench": {"valore": 43.4, "fonte": "Hugging Face", "letta_il": "2026-12-15"}
-        }
-      }
-    },
-    {
       "tag": "granite4.2:3b",
-      "motivo": "Leggero e attento alle istruzioni, per i computer con poca memoria. Non ancora provato con Verice.",
+      "motivo": "Leggero e svelto, per le chat brevi sui computer con poca memoria. Poco affidabile nell'estrarre dati.",
       "prefisso": "granite4.2:3b",
       "famiglia": "Granite 4.2",
       "nome": "Granite 4.2 3B",
       "dimensione_gb": 2.24,
-      "descrizione": "Modello aperto di IBM, leggero e attento alle istruzioni. Non misurato con Verice.",
+      "descrizione": "Modello aperto di IBM, leggero e svelto. Misurato il 16/12/2026 su un PC senza scheda video: circa 5 secondi a testo, ma nell'estrarre dati sbaglia spesso e scambia documenti di altri per quelli dell'utente. Chat e codice non misurati.",
       "ruoli": ["chat", "codice", "T0"],
       "misto_ammesso_interattivo": false,
       "fascia_minima": "T0",
@@ -384,6 +321,44 @@
           "ifbench": {"valore": 74.33, "fonte": "scheda ufficiale"},
           "mmlu_pro": {"valore": 67.84, "fonte": "scheda ufficiale"},
           "gpqa": {"valore": 54.8, "fonte": "scheda ufficiale"}
+        }
+      }
+    },
+    {
+      "tag": "gemma4:e2b",
+      "motivo": "Il fratello minore del modello di riferimento per i portatili. Non ancora provato con Verice.",
+      "prefisso": "gemma4:e2b",
+      "famiglia": "Gemma 4",
+      "nome": "Gemma 4 E2B",
+      "dimensione_gb": 4.59,
+      "descrizione": "Versione ridotta di Gemma 4 E4B: più veloce sul processore, meno capace. Non misurato con Verice.",
+      "ruoli": ["chat", "T0"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T0",
+      "parametri_b": 5.12,
+      "parametri_attivi_b": 2.0,
+      "info_kv": {
+        "general.architecture": "gemma4",
+        "gemma4.block_count": 35,
+        "gemma4.attention.head_count": 8,
+        "gemma4.attention.head_count_kv": 1,
+        "gemma4.attention.key_length": 512,
+        "gemma4.attention.value_length": 512,
+        "gemma4.attention.key_length_swa": 256,
+        "gemma4.attention.value_length_swa": 256,
+        "gemma4.attention.sliding_window": 512,
+        "gemma4.attention.sliding_window_pattern": [true, true, true, true, false],
+        "gemma4.embedding_length": 1536
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 41.0, "codice": 36.2, "chat": 36.7, "sicurezza_analisi": 36.2, "sicurezza_report": 39.7},
+        "confidenza": 1.0,
+        "misure": {
+          "livecodebench": {"valore": 44.0, "fonte": "scheda ufficiale"},
+          "ifbench": {"valore": 38.0, "fonte": "rapporto tecnico Gemma 4"},
+          "mmlu_pro": {"valore": 60.0, "fonte": "scheda ufficiale"},
+          "gpqa": {"valore": 43.4, "fonte": "scheda ufficiale"},
+          "extractbench": {"valore": 51.85, "fonte": "ExtractBench"}
         }
       }
     },
@@ -422,12 +397,12 @@
     },
     {
       "tag": "granite4.2:8b",
-      "motivo": "Attento alle istruzioni, più capace ma più lento dei modelli piccoli. Non ancora provato con Verice.",
+      "motivo": "Più capace ma più lento dei modelli piccoli. Non ancora provato con Verice.",
       "prefisso": "granite4.2:8b",
       "famiglia": "Granite 4.2",
       "nome": "Granite 4.2 8B",
       "dimensione_gb": 5.35,
-      "descrizione": "Modello aperto di IBM, attento alle istruzioni. Denso: sul processore è più lento di Gemma 4 E4B. Non misurato con Verice.",
+      "descrizione": "Modello aperto di IBM. Denso: sul processore è più lento di Gemma 4 E4B. Non misurato con Verice.",
       "ruoli": ["chat", "codice", "T1"],
       "misto_ammesso_interattivo": false,
       "fascia_minima": "T1",
@@ -626,8 +601,8 @@
       "gemma4:e4b",
       "qwen3.5:4b",
       "granite4.2:3b",
-      "lfm3:1.7b",
-      "qwen3.5:2b"
+      "qwen3.5:2b",
+      "gemma4:e2b"
     ],
     "codice": [
       "devstral-small-2",
@@ -639,10 +614,10 @@
       "gemma4:26b-a4b",
       "gemma4:12b",
       "granite4.2:8b",
-      "lfm3:1.7b",
       "granite4.2:3b",
       "qwen3.5:4b",
-      "qwen3.5:2b"
+      "qwen3.5:2b",
+      "gemma4:e2b"
     ],
     "chat": [
       "gemma4:12b",
@@ -652,22 +627,25 @@
       "gemma4:26b-a4b",
       "qwen3.5:9b",
       "granite4.2:8b",
+      "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
       "gemma4:e4b",
       "granite4.2:3b",
       "qwen3.5:4b",
-      "lfm3:1.7b",
-      "qwen3.5:2b"
+      "qwen3.5:2b",
+      "gemma4:e2b"
     ],
     "sicurezza_analisi": [
       "qwen3.5:9b",
       "qwen3.8:27b",
       "gemma4:26b-a4b",
+      "qwen3.6:35b",
       "gemma4:12b",
       "granite4.2:8b",
-      "lfm3:1.7b",
+      "gemma4:e4b",
       "qwen3.5:4b",
       "granite4.2:3b",
-      "qwen3.5:2b"
+      "qwen3.5:2b",
+      "gemma4:e2b"
     ],
     "sicurezza_report": [
       "gemma4:12b",
@@ -676,59 +654,62 @@
       "qwen3.5:9b",
       "gemma4:31b",
       "granite4.2:8b",
+      "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
       "gemma4:e4b",
       "qwen3.5:4b",
       "granite4.2:3b",
-      "lfm3:1.7b",
-      "qwen3.5:2b"
+      "qwen3.5:2b",
+      "gemma4:e2b"
     ]
   },
   "preferenze_cpu": {
-    "rapporto": ["gemma4:e4b", "qwen3.5:4b", "granite4.2:3b", "lfm3:1.7b", "granite4.2:8b", "qwen3.5:2b"],
+    "rapporto": ["gemma4:e4b", "qwen3.5:4b", "granite4.2:3b", "granite4.2:8b", "qwen3.5:2b", "gemma4:e2b"],
     "codice": [
-      "lfm3:1.7b",
       "granite4.2:3b",
       "granite4.2:8b",
       "qwen3.5:4b",
       "qwen3.5:2b",
       "gemma4:e4b",
+      "gemma4:e2b",
       "qwen3.5:9b",
       "gemma4:12b"
     ],
     "chat": [
       "granite4.2:3b",
-      "lfm3:1.7b",
       "granite4.2:8b",
       "qwen3.5:4b",
       "gemma4:e4b",
+      "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
       "qwen3.5:2b",
+      "gemma4:e2b",
       "qwen3.5:9b",
       "gemma4:12b"
     ],
     "sicurezza_analisi": [
-      "lfm3:1.7b",
       "qwen3.5:4b",
       "granite4.2:3b",
       "granite4.2:8b",
       "gemma4:e4b",
       "qwen3.5:2b",
+      "gemma4:e2b",
       "qwen3.5:9b",
       "gemma4:12b"
     ],
     "sicurezza_report": [
       "qwen3.5:4b",
       "granite4.2:3b",
-      "lfm3:1.7b",
       "granite4.2:8b",
       "gemma4:e4b",
+      "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
       "qwen3.5:2b",
+      "gemma4:e2b",
       "qwen3.5:9b",
       "gemma4:12b"
     ]
   },
   "download_per_fascia": {
-    "T0": ["gemma4:e4b", "qwen3.5:4b", "granite4.2:3b", "lfm3:1.7b"],
-    "T1": ["gemma4:e4b", "granite4.2:3b", "lfm3:1.7b", "granite4.2:8b"],
+    "T0": ["gemma4:e4b", "qwen3.5:4b", "granite4.2:3b", "qwen3.5:2b"],
+    "T1": ["gemma4:e4b", "qwen3.5:4b", "granite4.2:3b", "granite4.2:8b"],
     "T2": ["gemma4:12b", "gemma4:e4b", "granite4.2:8b", "qwen3.5:9b"],
     "T3": ["gemma4:26b-a4b-it-qat", "gemma4:12b", "gemma4:31b", "qwen3.8:27b"]
   }

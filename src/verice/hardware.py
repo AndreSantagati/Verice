@@ -1786,7 +1786,7 @@ def vetrina_catalogo(hw: dict, installati: list[str], kv_type: str = "f16", cat:
 
 
 # Ricerche pronte sotto il campo di Hugging Face: famiglie che su quella fascia hanno taglie adatte.
-RICERCHE_CPU = ("qwen3.5 2b", "lfm3", "nemotron 4b", "gemma 4")
+RICERCHE_CPU = ("qwen3.5 2b", "granite 4.2", "nemotron 4b", "gemma 4")
 RICERCHE_GPU = ("qwen3.5", "gemma 4", "devstral")
 
 

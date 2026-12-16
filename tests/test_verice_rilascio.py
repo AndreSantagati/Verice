@@ -85,6 +85,34 @@ def test_readme_dice_cosa_serve_e_come_si_avvia(nome):
                          r"all'avanguardia|incredibil|straordinari)", testo)
 
 
+@pytest.mark.parametrize("nome", ["README.md", "README.it.md"])
+def test_readme_riporta_la_fase_1_come_sta_nel_rapporto(nome):
+    """Una riga per modello e dominio, con gli stessi conti di t1.md, esito negativo compreso."""
+    testo, rel = _leggi(PUBBLICA / nome), "docs/misure/fase1_risultati/t1.md"
+    assert f"({rel})" in testo
+    rapporto = _leggi(RADICE / rel)
+    attese = re.findall(r"^\| (\S+) \| (carte_di_casa|cti) \| \*\*(non passa|non conclusivo|passa)\*\* \|", rapporto, re.M)
+    assert len(attese) == 6 and not any(esito == "passa" for *_, esito in attese)
+    righe = [[c.strip() for c in r.strip("|").split("|")] for r in testo.splitlines() if r.startswith("| `")]
+    viste = []
+    for (modello, dominio, esito), riga in zip(attese, righe, strict=True):
+        sezione = rapporto.split(f"## {modello} · {dominio} (", 1)[1].split("\n## ", 1)[0]
+        conti = {m[0]: m[1:] for m in re.findall(r"^\| (Nudo|Vincolato|Prova) \| (\d+)/300 \| (\d+) \(.*?\| ([\d.]+) s \|", sezione, re.M)}
+        nudo, prova = conti["Nudo"], conti["Prova"]
+        assert riga[0] == f"`{modello}`"
+        assert riga[2:6] == [f"{nudo[0]}/300", nudo[1], prova[1], nudo[2].replace(".", "," if nome.endswith(".it.md") else ".") + " s"]
+        viste.append((riga[1], esito == "non passa", riga[6]))
+    assert len({(d, e) for d, p, e in viste}) == 3      # due domini, e «non conclusivo» non si confonde con «non passa»
+    # Gemma 4 E4B è misurato a parte, solo senza prova.
+    a_parte = "docs/misure/fase1_risultati/t1_gemma4_e4b_nudo.md"
+    assert f"({a_parte})" in testo
+    for giusti in re.findall(r"^\| Nudo \| (\d+/300) \|", _leggi(RADICE / a_parte), re.M):
+        assert giusti in testo, giusti
+    for limite in (("60 synthetic", "one PC", "to be confirmed") if nome == "README.md" else
+                   ("60 testi sintetici", "un solo PC", "da confermare")):
+        assert limite in re.sub(r"\s+", " ", testo), limite
+
+
 def test_i_flag_citati_nel_readme_esistono():
     import verice.__main__ as avvio
     sorgente = Path(avvio.__file__).read_text(encoding="utf-8")

@@ -432,6 +432,10 @@ def genera(sorgenti: dict, raccolta: dict, precedente: dict | None, oggi: str) -
         scelti = {s["tag"] for f in FASCE_CPU for s in primi[f, c]}
         cpu = [s["prefisso"] for s in classifica(schede, c, True)
                if s["tag"] in scelti or s["prefisso"] in sorgenti["sempre_in_cpu"]]
+        for prima, dopo in sorgenti["precedenze_cpu"]:
+            if prima in cpu and dopo in cpu and cpu.index(dopo) < cpu.index(prima):
+                cpu.remove(dopo)
+                cpu.insert(cpu.index(prima) + 1, dopo)
         testa = sorgenti["testa_misurata_cpu"].get(c)
         cpu = [testa] + [p for p in cpu if p != testa] if testa in cpu else cpu
         # In coda, dal più veloce: chi ha installato solo modelli per scheda video non deve finire

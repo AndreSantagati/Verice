@@ -2,10 +2,14 @@ English | [Italiano](README.it.md)
 
 # Verice
 
-Verice is a desktop workbench for local AI models. It runs entirely on your computer: the
-app listens only on `127.0.0.1`, talks only to model engines on the same machine (Ollama,
-LM Studio, `llama-server`) and wraps them in deterministic Python checks that do the parts a
-model should not be trusted with: quoting, arithmetic, file paths, scoring.
+Verice analyses confidential documents and risk locally and verifiably, with built-in security
+tools. It runs entirely on your computer: the app listens only on `127.0.0.1` and talks only to
+model engines on the same machine (Ollama, LM Studio, `llama-server`). Deterministic Python
+checks do the parts a model should not be trusted with: quoting, arithmetic, file paths,
+scoring.
+
+Verifiable means you can trace a statement back to the sentence in the document, not that the
+model is right: the final judgement stays with a person.
 
 Version v0.1. The interface is in Italian.
 
@@ -24,6 +28,14 @@ Version v0.1. The interface is in Italian.
 
 ## Built-in tools
 
+**GRC risk report**
+- Four built-in methodologies: `nist_800_30`, `iso_27005`, `owasp_risk`,
+  `do326a_356a_355a`.
+- Methodologies with a risk matrix and without one (compliance checks in the style of
+  GDPR, EU AI Act or NIS2).
+- A guided assistant creates a new methodology from a PDF, DOCX or MD file, or from text.
+- Execution in phases, and a review mode for an existing draft.
+
 **Chat and Projects**
 - Rolling compression of long conversations; context window in steps (`num_ctx` 8k, 16k,
   32k, Ollama only); a Reasoning toggle for models that support it.
@@ -31,13 +43,6 @@ Version v0.1. The interface is in Italian.
   for published standards); images for vision models.
 - Projects: a local folder read in read-only mode, with a document graph (tables of
   contents), BM25 retrieval and one-hop expansion along the graph.
-
-**Programmer**
-- Reads up to 2,000 files of a repository in streaming, builds an AST/import graph, and
-  flags file paths and line numbers cited in the answer that do not exist in the repository.
-- Proposes changes as a read-only `proposta.patch`: Python files are checked with
-  `ast.parse()` and the patch goes through a critical reviewer pass.
-- Optional Docker sandbox to run the generated tests.
 
 **Cybersecurity suite**
 - AI Pentester: controlled attacks on a local model or on your system prompt, with agent
@@ -48,13 +53,29 @@ Version v0.1. The interface is in Italian.
 - Penetration Tester: planning, checking and documenting an authorised test on web,
   network or API targets, starting from the evidence you paste.
 
-**GRC risk report**
-- Four built-in methodologies: `nist_800_30`, `iso_27005`, `owasp_risk`,
-  `do326a_356a_355a`.
-- Methodologies with a risk matrix and without one (compliance checks in the style of
-  GDPR, EU AI Act or NIS2).
-- A guided assistant creates a new methodology from a PDF, DOCX or MD file, or from text.
-- Execution in phases, and a review mode for an existing draft.
+**Programmer (experimental)**
+- Reads up to 2,000 files of a repository in streaming, builds an AST/import graph, and
+  flags file paths and line numbers cited in the answer that do not exist in the repository.
+- Proposes changes as a read-only `proposta.patch`: Python files are checked with
+  `ast.parse()` and the patch goes through a critical reviewer pass.
+- Optional Docker sandbox to run the generated tests.
+
+## What to expect from your computer
+
+| Use | With a 16 GB graphics card or a 24 GB Mac | CPU only, 16 GB of RAM |
+|---|---|---|
+| Risk report | Yes: 7-10 minutes with Gemma 4 26B | Leave it running: about 55 minutes with Gemma 4 E4B |
+| Chat | Yes | Yes, if short: the recommended small models write 10-24 tokens per second |
+| Data extraction | Needs checking | Only a proposal, always to be confirmed |
+| Code | Experimental | Experimental: do not rely on it with small models |
+
+Where these numbers come from:
+- Report: three runs on an RTX 5080, one on an M5 Pro Mac and one on the CPU alone, on a
+  desktop PC limited to 8 threads: a laptop may take longer. Gemma 4 E4B on the CPU met 6
+  quality criteria out of 8, the 26B met 7 or 8. The result files are not published.
+- Chat: the speed comes from Phase 1, below. The quality of the answers is not measured.
+- Code: on an RTX 5080 the 26B model passed 21, 0 and 15 tests out of 25 in three
+  attempts at the same task, and did not solve the other four. These files are not published either.
 
 ## Quickstart
 
@@ -97,12 +118,44 @@ Memory management tested on:
   by rule as 24 GiB minus 45%, that is ~13.20 GiB, to leave room for the system and other
   apps.
 
-Tests: 1,800+ automated tests, counted with pytest, including 39 UI tests on headless
+Tests: 2,400+ automated tests, counted with pytest, including 67 UI tests on headless
 Chromium and the anti-leak tests that scan the public files.
+
+## Phase 1: an idea tested and dropped
+
+Question: if a small model has to point to the sentence that proves each extracted value, does
+it make fewer silent errors, that is, wrong values accepted without a warning? The thresholds
+were set before measuring; among them, at most a third of the errors and within 10 seconds per
+text. **No model met them**, and the feature will not be built.
+
+Measured on 2026-12-16 on a PC with an i5-14500, 16 GB of RAM and no dedicated graphics card:
+
+| Model | Texts | Correct fields, no proof | Silent errors, no proof | Silent errors, with proof | Median time, no proof | Outcome |
+|---|---|---|---|---|---|---|
+| `lfm3:1.7b` | household papers | 173/300 | 117 | 101 | 4.4 s | fails |
+| `lfm3:1.7b` | security | 154/300 | 84 | 64 | 4.9 s | fails |
+| `granite4.2:3b` | household papers | 205/300 | 81 | 76 | 4.5 s | fails |
+| `granite4.2:3b` | security | 248/300 | 38 | 37 | 4.9 s | fails |
+| `qwen3.5:4b` | household papers | 251/300 | 45 | 52 | 10.6 s | fails |
+| `qwen3.5:4b` | security | 292/300 | 3 | 1 | 12.3 s | inconclusive |
+
+- The limit is in the idea: the sentence proves that a value is written, not that it concerns
+  you. A relative's bill passes the check.
+- After this measurement `lfm3:1.7b` was removed from the catalogue.
+- Limits of the measurement: 60 synthetic texts per domain, one PC, one run. The 292/300 holds
+  for those texts, not for your documents.
+- Gemma 4 E4B, the first recommendation for PCs without a graphics card, was measured
+  separately and only without proof: 233/300 correct fields on household papers, with 61
+  silent errors, and 297/300 on security texts, with none. About 3 seconds per text
+  ([report](docs/misure/fase1_risultati/t1_gemma4_e4b_nudo.md)).
+
+Full report (in Italian): [t1.md](docs/misure/fase1_risultati/t1.md). Thresholds and method:
+[protocol](docs/misure/README.md).
 
 ## Honest limits
 
-- Local models (9B–26B) make mistakes: every output still needs human review.
+- Local models make mistakes, even the 9B–26B ones and the small ones more so: every output
+  still needs human review.
 - No OCR: scanned PDFs without a text layer are not read.
 - The ISO, OWASP and DO methodologies are starting points to adapt to your regulatory
   context, not certified implementations.

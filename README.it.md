@@ -2,11 +2,14 @@
 
 # Verice
 
-Verice è un banco di lavoro desktop per modelli AI locali. Gira tutto sul tuo computer:
-l'app ascolta solo su `127.0.0.1`, parla solo con motori di modelli sulla stessa macchina
-(Ollama, LM Studio, `llama-server`) e li avvolge in controlli deterministici in Python che
-fanno le parti che non si affidano a un modello: citazioni, calcoli, percorsi dei file,
-punteggi.
+Verice analizza in locale documenti riservati e rischio, in modo verificabile, con strumenti
+di sicurezza integrati. Gira tutto sul tuo computer: l'app ascolta solo su `127.0.0.1` e parla
+solo con motori di modelli sulla stessa macchina (Ollama, LM Studio, `llama-server`). Le parti
+che non si affidano a un modello le fanno controlli deterministici in Python: citazioni,
+calcoli, percorsi dei file, punteggi.
+
+Verificabile vuol dire che puoi risalire alla frase del documento, non che il modello abbia
+ragione: il giudizio finale resta a una persona.
 
 Versione v0.1. L'interfaccia è in italiano.
 
@@ -26,6 +29,14 @@ Versione v0.1. L'interfaccia è in italiano.
 
 ## Strumenti integrati
 
+**Rapporto di rischio GRC**
+- Quattro metodologie integrate: `nist_800_30`, `iso_27005`, `owasp_risk`,
+  `do326a_356a_355a`.
+- Metodologie con matrice di rischio e senza (verifiche di conformità sul modello di GDPR,
+  EU AI Act o NIS2).
+- Un assistente guidato crea una nuova metodologia da un file PDF, DOCX o MD, o da un testo.
+- Esecuzione a fasi, e una modalità di revisione per una bozza già scritta.
+
 **Chat e Progetti**
 - Compressione scorrevole delle conversazioni lunghe; finestra di contesto a gradini
   (`num_ctx` 8k, 16k, 32k, solo Ollama); interruttore Ragionamento per i modelli che lo
@@ -34,14 +45,6 @@ Versione v0.1. L'interfaccia è in italiano.
   frequente nelle norme pubblicate); immagini per i modelli vision.
 - Progetti: una cartella locale letta in sola lettura, con grafo documentale (indici dei
   documenti), recupero BM25 ed espansione di un passo lungo il grafo.
-
-**Programmatore**
-- Legge in streaming fino a 2.000 file di una repository, costruisce un grafo AST/import e
-  segnala i percorsi di file e i numeri di riga citati nella risposta che nella repository
-  non esistono.
-- Propone le modifiche in una `proposta.patch` in sola lettura: i file Python si controllano
-  con `ast.parse()` e la patch passa da un revisore critico.
-- Sandbox Docker facoltativa per eseguire i test generati.
 
 **Suite Cybersecurity**
 - AI Pentester: attacchi controllati a un modello locale o al tuo prompt di sistema, con
@@ -52,13 +55,30 @@ Versione v0.1. L'interfaccia è in italiano.
 - Penetration Tester: pianificare, verificare e documentare un test autorizzato su web,
   rete o API, partendo dalle evidenze che incolli.
 
-**Rapporto di rischio GRC**
-- Quattro metodologie integrate: `nist_800_30`, `iso_27005`, `owasp_risk`,
-  `do326a_356a_355a`.
-- Metodologie con matrice di rischio e senza (verifiche di conformità sul modello di GDPR,
-  EU AI Act o NIS2).
-- Un assistente guidato crea una nuova metodologia da un file PDF, DOCX o MD, o da un testo.
-- Esecuzione a fasi, e una modalità di revisione per una bozza già scritta.
+**Programmatore (sperimentale)**
+- Legge in streaming fino a 2.000 file di una repository, costruisce un grafo AST/import e
+  segnala i percorsi di file e i numeri di riga citati nella risposta che nella repository
+  non esistono.
+- Propone le modifiche in una `proposta.patch` in sola lettura: i file Python si controllano
+  con `ast.parse()` e la patch passa da un revisore critico.
+- Sandbox Docker facoltativa per eseguire i test generati.
+
+## Cosa aspettarsi dal tuo computer
+
+| Uso | Con scheda video da 16 GB o Mac con 24 GB | Solo processore, 16 GB di RAM |
+|---|---|---|
+| Rapporto di rischio | Sì: 7-10 minuti con Gemma 4 26B | In differita: circa 55 minuti con Gemma 4 E4B |
+| Chat | Sì | Sì, se breve: i modelli piccoli consigliati scrivono 10-24 token al secondo |
+| Estrazione di dati | Da controllare | Solo una proposta, sempre da confermare |
+| Codice | Sperimentale | Sperimentale: non farci affidamento con i modelli piccoli |
+
+Da dove vengono questi numeri:
+- Rapporto: tre prove su RTX 5080, una su Mac M5 Pro e una sul solo processore, di un PC fisso
+  limitato a 8 thread: un portatile può metterci di più. Gemma 4 E4B sul processore ha
+  rispettato 6 criteri di qualità su 8, il 26B 7 o 8. I file di risultato non sono pubblicati.
+- Chat: la velocità viene dalla Fase 1, qui sotto. La qualità delle risposte non è misurata.
+- Codice: su RTX 5080 il modello da 26B ha superato 21, 0 e 15 test su 25 in tre tentativi
+  sullo stesso compito, e non ha risolto gli altri quattro. Nemmeno questi file sono pubblicati.
 
 ## Avvio rapido
 
@@ -103,12 +123,44 @@ Gestione della memoria provata su:
   budget si calcola con una regola, 24 GiB meno il 45%, cioè ~13,20 GiB, per lasciare spazio
   al sistema e alle altre app.
 
-Test: 1.800+ test automatici, contati con pytest, compresi 39 test dell'interfaccia su
+Test: 2.400+ test automatici, contati con pytest, compresi 67 test dell'interfaccia su
 Chromium headless e i test anti-leak che scansionano i file pubblici.
+
+## Fase 1: un'idea provata e scartata
+
+Domanda: se un modello piccolo deve indicare la frase che dimostra ogni dato estratto, fa meno
+errori silenziosi, cioè valori sbagliati accettati senza avviso? Le soglie erano fissate prima
+della misura; fra queste, al massimo un terzo degli errori ed entro 10 secondi a testo.
+**Nessun modello le ha raggiunte**, e la funzione non si costruisce.
+
+Misura del 2026-12-16 su un PC con i5-14500, 16 GB di RAM e nessuna scheda video dedicata:
+
+| Modello | Testi | Campi giusti, senza prova | Errori silenziosi, senza prova | Errori silenziosi, con prova | Tempo mediano, senza prova | Esito |
+|---|---|---|---|---|---|---|
+| `lfm3:1.7b` | carte di casa | 173/300 | 117 | 101 | 4,4 s | non passa |
+| `lfm3:1.7b` | sicurezza | 154/300 | 84 | 64 | 4,9 s | non passa |
+| `granite4.2:3b` | carte di casa | 205/300 | 81 | 76 | 4,5 s | non passa |
+| `granite4.2:3b` | sicurezza | 248/300 | 38 | 37 | 4,9 s | non passa |
+| `qwen3.5:4b` | carte di casa | 251/300 | 45 | 52 | 10,6 s | non passa |
+| `qwen3.5:4b` | sicurezza | 292/300 | 3 | 1 | 12,3 s | non conclusivo |
+
+- Il limite è dell'idea: la frase dimostra che un valore è scritto, non che riguarda te. La
+  bolletta di un parente passa il controllo.
+- Dopo questa misura `lfm3:1.7b` è uscito dal catalogo.
+- Limiti della misura: 60 testi sintetici per dominio, un solo PC, una esecuzione. Il 292/300
+  vale per quei testi, non per i tuoi documenti.
+- Gemma 4 E4B, il primo consigliato per i PC senza scheda video, è misurato a parte e solo
+  senza prova: 233/300 campi giusti nelle carte di casa, con 61 errori silenziosi, e 297/300
+  nei testi di sicurezza, con nessuno. Circa 3 secondi a testo
+  ([rapporto](docs/misure/fase1_risultati/t1_gemma4_e4b_nudo.md)).
+
+Rapporto completo: [t1.md](docs/misure/fase1_risultati/t1.md). Soglie e metodo:
+[protocollo](docs/misure/README.md).
 
 ## Limiti onesti
 
-- I modelli locali (9B–26B) sbagliano: ogni risultato va comunque rivisto da una persona.
+- I modelli locali sbagliano, anche quelli da 9B–26B e di più quelli piccoli: ogni risultato
+  va comunque rivisto da una persona.
 - Niente OCR: i PDF scansionati senza livello di testo non si leggono.
 - Le metodologie ISO, OWASP e DO sono basi da adattare al tuo contesto normativo, non
   implementazioni certificate.

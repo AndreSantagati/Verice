@@ -95,7 +95,7 @@ RISPOSTE = {"livebench.ai/v1/table_": LIVEBENCH_CSV, "livebench.ai/v1/categories
 def test_manifesto_copre_i_modelli_richiesti_e_ha_metadati_coerenti(precedente):
     tag = {m["tag"]: m for m in SORGENTI["modelli"]}
     assert {"qwen3.5:4b", "qwen3.5:9b", "gemma4:e4b", "gemma4:12b", "gemma4:26b-a4b-it-qat", "gpt-oss:20b",
-            "devstral-small-2:24b", "qwen3.5:2b", "lfm3:1.7b", "granite4.2:3b",
+            "devstral-small-2:24b", "qwen3.5:2b", "granite4.2:3b", "gemma4:e2b",
             "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q4_K_M"} <= set(tag)
     for m in SORGENTI["modelli"]:
         arch = m["info_kv"]["general.architecture"]
@@ -227,7 +227,8 @@ def test_preferenze_cpu_solo_modelli_per_cpu_in_ordine_di_score_cpu(precedente):
         assert not testa or elenco[0] == testa
         voti = [G.score_cpu(per_pref[p]["benchmark"]["punteggi"][compito],
                             hardware.gb_attivi(per_pref[p]["dimensione_gb"], per_pref[p]["parametri_b"],
-                                               per_pref[p]["parametri_attivi_b"])) for p in resto]
+                                               per_pref[p]["parametri_attivi_b"])) for p in resto
+                if p not in {dopo for _, dopo in SORGENTI["precedenze_cpu"]}]      # spostati apposta
         assert voti == sorted(voti, reverse=True), compito
 
 
@@ -242,6 +243,67 @@ def test_le_preferenze_per_gpu_conservano_l_ordine_provato_dall_autore(precedent
         assert elenco[-len(piccoli):] == piccoli
     for f, ancore in SORGENTI["ancore"]["download_per_fascia"].items():
         assert nuovo["download_per_fascia"][f][:len(ancore)] == ancore
+
+
+def _testi(m):
+    return (m["motivo"] + " " + m["descrizione"]).lower()
+
+
+@pytest.mark.parametrize("quale", ["generato", "pubblicato"])
+def test_la_misura_fase_1_decide_i_modelli_senza_scheda_video(precedente, quale):
+    """docs/misure/fase1_risultati/t1.md batte i benchmark dichiarati dai produttori."""
+    cat = _genera(precedente)[0] if quale == "generato" else precedente
+    per_tag = {m["tag"]: m for m in cat["modelli"]}
+    motivi = {e["tag"]: e["motivo"] for e in SORGENTI["esclusi"]}
+    # Bocciato: fuori da ogni elenco, e il motivo rimanda alla misura.
+    assert "docs/misure/fase1_risultati/t1.md" in motivi["lfm3:1.7b"] and "lfm3:1.7b" not in per_tag
+    elenchi = [e for k in ("preferenze", "preferenze_cpu", "download_per_fascia") for e in cat[k].values()]
+    assert not any("lfm3" in x for e in elenchi for x in e)
+    cpu = cat["preferenze_cpu"]
+    assert cpu["sicurezza_analisi"][0] == "qwen3.5:4b" and cpu["rapporto"][0] == "gemma4:e4b"
+    assert cpu["chat"][0] == "granite4.2:3b"
+    assert cat["download_per_fascia"]["T1"][:2] == ["gemma4:e4b", "qwen3.5:4b"]
+    # Le schede dicono il vero: i due misurati non sono più «non misurati», e Granite non è «attento».
+    for tag in ("qwen3.5:4b", "granite4.2:3b"):
+        assert "non misurato con verice" not in _testi(per_tag[tag]) and "non ancora provato" not in _testi(per_tag[tag])
+        assert "16/12/2026" in per_tag[tag]["descrizione"]
+    for tag in ("granite4.2:3b", "granite4.2:8b"):
+        assert "attento alle istruzioni" not in _testi(per_tag[tag])
+    assert "non misurato con verice" in _testi(per_tag["granite4.2:8b"])
+
+
+@pytest.mark.parametrize("quale", ["generato", "pubblicato"])
+def test_sul_processore_nemotron_mai_misurato_sta_dietro_a_gemma4_e4b(precedente, quale):
+    cat = _genera(precedente)[0] if quale == "generato" else precedente
+    nemotron = "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB"
+    for compito in ("chat", "sicurezza_report"):
+        elenco = cat["preferenze_cpu"][compito]
+        assert elenco.index("gemma4:e4b") < elenco.index(nemotron), compito
+
+
+def test_una_precedenza_vale_anche_se_i_benchmark_dicono_il_contrario(precedente):
+    """Sposta solo il modello indicato, subito dopo l'altro; chi non è in elenco si ignora."""
+    senza = copy.deepcopy(SORGENTI) | {"precedenze_cpu": []}
+    prima = _genera(precedente, sorgenti=senza)[0]["preferenze_cpu"]["chat"]
+    a, b = prima[2], prima[0]
+    con = senza | {"precedenze_cpu": [[a, b], ["assente:1b", a], [a, "assente:1b"]]}
+    dopo = _genera(precedente, sorgenti=con)[0]["preferenze_cpu"]["chat"]
+    assert dopo == [prima[1], a, b, *prima[3:]]
+
+
+@pytest.mark.parametrize("quale", ["generato", "pubblicato"])
+def test_gemma4_e2b_mai_misurato_non_scavalca_i_misurati(precedente, quale):
+    cat = _genera(precedente)[0] if quale == "generato" else precedente
+    m = next(m for m in cat["modelli"] if m["tag"] == "gemma4:e2b")
+    assert "Non misurato con Verice" in m["descrizione"] and "Non ancora provato con Verice" in m["motivo"]
+    visto = 0
+    for chiave in ("preferenze", "preferenze_cpu", "download_per_fascia"):
+        for nome, elenco in cat[chiave].items():
+            if "gemma4:e2b" in elenco:
+                visto += 1
+                dopo = elenco[elenco.index("gemma4:e2b"):]
+                assert not {"qwen3.5:4b", "granite4.2:3b", "gemma4:e4b"} & set(dopo), f"{chiave}.{nome}"
+    assert visto
 
 
 def test_una_misura_nuova_aggiorna_punteggi_e_peso(precedente):

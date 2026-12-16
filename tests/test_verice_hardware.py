@@ -195,7 +195,7 @@ def test_se_vince_il_pavimento_la_provenienza_non_dice_misurata():
 # Il PC Windows della segnalazione: 16 GB montati, 6,32 GiB liberi con le solite applicazioni aperte.
 OPTIPLEX = {"sistema": "Windows", "cpu": "Intel Core i5", "thread": 12, "ram_gib": 15.69, "ram_libera_gib": 6.32,
             "gpu": [], "memoria_unificata": False, "disco_libero_gib": 200.0}
-PICCOLI = {"qwen3.5:4b", "qwen3.5:2b", "granite4.2:3b", "lfm3:1.7b"}
+PICCOLI = {"qwen3.5:4b", "qwen3.5:2b", "granite4.2:3b"}
 
 
 def test_optiplex_non_propone_un_modello_che_non_sta_nella_ram_libera():
@@ -250,16 +250,18 @@ def test_con_la_gpu_o_la_memoria_unificata_la_ram_libera_non_cambia_la_proposta(
 def test_un_modello_piccolo_gia_installato_basta_anche_se_la_ram_libera_cambia():
     for libera in (6.32, 12.5, 0.9):
         hw = {**OPTIPLEX, "ram_libera_gib": libera}
-        for installato in ("qwen3.5:2b", "lfm3:1.7b", "gemma4:e4b-t1"):
+        for installato in ("qwen3.5:2b", "granite4.2:3b", "gemma4:e4b-t1"):
             d = hardware.suggerisci_primo_modello(hw, [installato])
             assert d["installato"] == installato and d["da_scaricare"] is False
-        assert hardware.suggerisci_primo_modello(hw, ["llama3:8b"])["da_scaricare"] is True
+        # lfm3:1.7b è uscito dal catalogo dopo la misura Fase 1: averlo non basta più.
+        for estraneo in ("llama3:8b", "lfm3:1.7b"):
+            assert hardware.suggerisci_primo_modello(hw, [estraneo])["da_scaricare"] is True
 
 
 # ── vetrina: i modelli del catalogo valutati per questo PC (15/12) ────────────
 
 def test_vetrina_stima_alla_finestra_interattiva_e_dice_come_gira():
-    voci = hardware.vetrina_catalogo(OPTIPLEX, ["lfm3:1.7b"])
+    voci = hardware.vetrina_catalogo(OPTIPLEX, ["granite4.2:3b"])
     per_tag = {v["tag"]: v for v in voci}
     assert set(per_tag) == set(hardware.CATALOGO_DOWNLOAD)
     for tag, v in per_tag.items():
@@ -270,7 +272,7 @@ def test_vetrina_stima_alla_finestra_interattiva_e_dice_come_gira():
     assert per_tag["qwen3.5:2b"]["compatibilita"] == "cpu_veloce"
     assert per_tag["devstral-small-2:24b"]["compatibilita"] == "non_entra"
     assert per_tag["devstral-small-2:24b"]["per_questo_pc"] is False
-    assert per_tag["lfm3:1.7b"]["installato"] == "lfm3:1.7b" and per_tag["qwen3.5:2b"]["installato"] is None
+    assert per_tag["granite4.2:3b"]["installato"] == "granite4.2:3b" and per_tag["qwen3.5:2b"]["installato"] is None
     # Un solo consigliato, il primo della lista, lo stesso della scheda di primo avvio.
     assert [v["tag"] for v in voci if v["consigliato"]] == [hardware.suggerisci_primo_modello(OPTIPLEX, [])["modello"]]
     assert voci[0]["consigliato"]

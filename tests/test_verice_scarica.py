@@ -65,7 +65,7 @@ def test_t3_senza_memoria_per_il_26b_ripiega_sul_12b():
 def test_t0_dichiara_che_potrebbe_non_entrare():
     # 5 GB (1 GiB utile): non entra niente; si ripiega sul più leggero del catalogo, e lo si dice.
     d = hardware.modello_da_scaricare(_hw(5), [])
-    assert d["fascia"] == "T0" and d["modello"] == "lfm3:1.7b" and d["dove"] == "non_entra"
+    assert d["fascia"] == "T0" and d["modello"] == "qwen3.5:2b" and d["dove"] == "non_entra"
     assert "memoria sufficiente" in d["motivo"]
     d = hardware.modello_da_scaricare(_hw(8), [])                # 4 GiB utili: dal 15/12 c'è chi ci sta
     assert d["modello"] == "granite4.2:3b" and d["dove"] == "cpu"
@@ -364,12 +364,12 @@ def test_stato_propone_un_modello_che_sta_nella_ram_libera_di_adesso(tmp_path):
 
 
 def test_hardware_espone_vetrina_e_ricerche_rapide(tmp_path):
-    c, _, _ = _app(tmp_path, (_ollama(["lfm3:1.7b"]),), hw={**_hw(15.69), "ram_libera_gib": 6.32})
+    c, _, _ = _app(tmp_path, (_ollama(["granite4.2:3b"]),), hw={**_hw(15.69), "ram_libera_gib": 6.32})
     d = c.get("/api/hardware").json()
     per_tag = {v["tag"]: v for v in d["vetrina"]}
-    assert per_tag["lfm3:1.7b"]["installato"] == "lfm3:1.7b" and d["vetrina"][0]["consigliato"] is True
+    assert per_tag["granite4.2:3b"]["installato"] == "granite4.2:3b" and d["vetrina"][0]["consigliato"] is True
     assert per_tag["gemma4:e4b"]["compatibilita"] == "poca_ram"
-    assert d["ricerche_rapide"] == ["qwen3.5 2b", "lfm3", "nemotron 4b", "gemma 4"]
+    assert d["ricerche_rapide"] == ["qwen3.5 2b", "granite 4.2", "nemotron 4b", "gemma 4"]
     c, _, _ = _app(tmp_path / "b", (_ollama(),), hw=_hw(64, 16))
     assert c.get("/api/hardware").json()["ricerche_rapide"] == ["qwen3.5", "gemma 4", "devstral"]
 

@@ -1,0 +1,63 @@
+{
+ "banco": "3437bb1d546717ad",
+ "modelli": [
+  "qwen3.5:4b",
+  "gemma4:e4b",
+  "gemma4:12b"
+ ],
+ "grande": "gemma4:26b-a4b-it-qat",
+ "scelte": {
+  "debolezza": {
+   "candidato": [
+    "confine",
+    "gemma4:12b"
+   ],
+   "grande": [
+    "elenco",
+    "gemma4:26b-a4b-it-qat"
+   ],
+   "regola": "probabilità, voto e classificatore",
+   "soglia": 2.99841,
+   "soglia_classificatore": 0.73538
+  },
+  "gravita": {
+   "candidato": [
+    "simili",
+    "gemma4:12b"
+   ],
+   "grande": [
+    "ragiona",
+    "gemma4:26b-a4b-it-qat"
+   ],
+   "regola": "sola probabilità",
+   "soglia": null,
+   "soglia_classificatore": null
+  },
+  "tecnica": {
+   "candidato": [
+    "confine",
+    "gemma4:e4b"
+   ],
+   "grande": [
+    "ragiona",
+    "gemma4:26b-a4b-it-qat"
+   ],
+   "regola": "sola probabilità",
+   "soglia": null,
+   "soglia_classificatore": null
+  },
+  "richiami": {
+   "candidato": [
+    "simili",
+    "gemma4:e4b"
+   ],
+   "grande": [
+    "elenco",
+    "gemma4:26b-a4b-it-qat"
+   ],
+   "regola": "sola probabilità",
+   "soglia": null,
+   "soglia_classificatore": 0.92051
+  }
+ }
+}

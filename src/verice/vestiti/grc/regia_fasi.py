@@ -990,15 +990,26 @@ def _controlli_matrice(d: dict, bozza: str) -> list[dict]:
     return controlli
 
 
+MAX_COPPIE_REVISIONE = 3
+MAX_COPPIE_REVISIONE_GRANDE = 4
+
+
 class RevisoreBozza(_Base):
     VERSIONE = "revisione-2"
 
     def __init__(self, chiama, pagine, bozza_nome, bozza_testo, definizione, sistema, ambito, riferimento=None,
-                 budget=None, *, max_coppie_confronto: int = CP.MAX_COPPIE_PREDEFINITO,
+                 budget=None, *, max_coppie_confronto: int | None = None,
                  doppia_direzione: bool = False, **kw):
         super().__init__(chiama, pagine, definizione, sistema, ambito, riferimento, budget, **kw)
         self.bozza_nome, self.bozza = bozza_nome, bozza_testo
-        self.max_coppie_confronto = max_coppie_confronto
+        if max_coppie_confronto is None:
+            nodi = self.indice_doc.get("nodi") or ()
+            n_doc = len({n.get("file") for n in nodi if n.get("file")})
+            self.max_coppie_confronto = (
+                MAX_COPPIE_REVISIONE_GRANDE if (n_doc >= 3 or len(nodi) >= 12) else MAX_COPPIE_REVISIONE
+            )
+        else:
+            self.max_coppie_confronto = max_coppie_confronto
         self.doppia_direzione = doppia_direzione
         self._blocchi_per_id: dict[str, dict] = {}
         self.SISTEMA = self.SISTEMA.replace("una fase alla volta", "per rivedere la bozza di un analista, una "
@@ -1115,10 +1126,16 @@ class RevisoreBozza(_Base):
                   f"{self._istruzioni()}" + (f"\n{rif}\n" if rif else "")
                   + ("\nControlli automatici già fatti dal programma: " + " ".join(propri) + "\n" if propri else "")
                   + f"\n{bozza}\n\nFrasi della documentazione del prodotto:\n{self._mostra(cand)}{sez_blocchi}\n\n## Passo\n"
-                  "Rivedi la sezione rispetto alla regola e ai documenti: lacune (che cosa manca), errori (che cosa "
-                  "contraddice i documenti o la metodologia) e miglioramenti. Per ogni rilievo descrivi prima 'problema', "
-                  "'correzione' e 'fonti_id', poi scegli 'tipo'. Ancora ogni rilievo a frasi (S..) o blocchi "
-                  "([B..]/[T..]/[IMG..]). Al massimo 8 rilievi; lista vuota se la sezione va bene. 'giudizio': una frase.\n"
+                  "Rivedi la sezione rispetto alla regola e ai documenti del prodotto:\n"
+                  "- usa tipo='errore' SOLO per contraddizioni reali, valori numerici o stati errati, eccezioni "
+                  "ignorate o controlli dichiarati conformi ma non implementati nei documenti: MAI per parafrasi "
+                  "equivalenti o preferenze stilistiche quando numeri, protocolli e controlli coincidono;\n"
+                  "- usa tipo='lacuna' solo se manca un elemento richiesto dalla regola e documentato, e "
+                  "tipo='miglioramento' solo per suggerimenti non bloccanti;\n"
+                  "- se la sezione è coerente con i documenti, restituisci 'rilievi': [] senza inventare problemi.\n"
+                  "Per ogni rilievo descrivi prima 'problema', 'correzione' e 'fonti_id', poi scegli 'tipo'. "
+                  "Ancora ogni rilievo a frasi (S..) o blocchi ([B..]/[T..]/[IMG..]). Al massimo 8 rilievi. "
+                  "'giudizio': una frase sintetica che cita i parametri chiave verificati o lo stato della sezione.\n"
                   f'JSON: {{"rilievi": [{{"problema": "... (S12)", "correzione": "... (S12)", "fonti_id": {es_fonte}, '
                   '"tipo": "lacuna|errore|miglioramento"}], "giudizio": "..."}}')
         # Regola obbligatoria: evidenza/problema, correzione e fonti_id PRIMA di tipo.

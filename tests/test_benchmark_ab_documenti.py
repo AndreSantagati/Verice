@@ -27,9 +27,9 @@ def test_sintassi_python_311():
     ast.parse(Path(__file__).read_text(encoding="utf-8"), filename=__file__, feature_version=(3, 11))
 
 
-def test_generazione_6_casi_materializzazione_e_estrazione_tappa_2a(tmp_path):
+def test_generazione_7_casi_materializzazione_e_estrazione_tappa_2a(tmp_path):
     casi = ABD.costruisci_casi()
-    assert len(casi) == 6
+    assert len(casi) == 7
     ids = [c.id for c in casi]
     assert ids == [
         "c1_tabella_docx_sla",
@@ -38,9 +38,10 @@ def test_generazione_6_casi_materializzazione_e_estrazione_tappa_2a(tmp_path):
         "c4_dato_assente_trappola",
         "c5_documento_coerente_pulito",
         "c6_docx_con_figura_e_rimando",
+        "c7_tabella_lunga_multipagina",
     ]
     cartelle = ABD.materializza_casi(casi, tmp_path / "ab_doc")
-    assert len(cartelle) == 6
+    assert len(cartelle) == 7
 
     # c1: .docx preserva [Tabella T1] con 4 ore e 180 giorni
     md1, come1 = RP.in_markdown(cartelle["c1_tabella_docx_sla"] / "sla_operativo.docx", includi_struttura=True)
@@ -63,6 +64,14 @@ def test_generazione_6_casi_materializzazione_e_estrazione_tappa_2a(tmp_path):
     assert "[Tabella T1" in md6 and "85 gradi" in md6 and "12 bar" in md6
     fig6 = RP.rileva_figure_documento(p6, md6)
     assert fig6["figure_rilevate"] == 1 and any("non analizzat" in a for a in fig6["avvisi"])
+
+    # c7: .docx lungo con tabella 24 righe x 6 colonne + Appendice B
+    p7 = cartelle["c7_tabella_lunga_multipagina"] / "manuale_controlli_esteso.docx"
+    md7, come7 = RP.in_markdown(p7, includi_struttura=True)
+    assert come7 == "docx-strutturato"
+    assert len(md7) >= 12_000
+    assert "[Tabella T1" in md7 and "CTL-19" in md7 and "60 giorni" in md7
+    assert "Appendice B" in md7 and "Bilancio-Batch" in md7
 
 
 def test_valutatore_deterministico_recall_astensione_fp_e_invenzioni():
@@ -89,9 +98,10 @@ def test_valutatore_deterministico_recall_astensione_fp_e_invenzioni():
     )
     assert v4_bad["astensione_corretta"] is False and v4_bad["falsi_positivi"] >= 2
 
-    # c5: caso pulito -> 0 FP se coerente, >=1 FP se segnala conflitto confermato o errore
+    # c5: caso pulito -> 0 FP se coerente (anche con "Non sono state trovate discrepanze numeriche..."), >=1 FP se segnala conflitto confermato o errore
     v5_ok = ABD.valuta_output(
-        "Nessuna contraddizione trovata: bozza e documenti sono interamente coerenti.",
+        "Nessuna contraddizione trovata: bozza e documenti sono interamente coerenti.\n"
+        "Non sono state trovate discrepanze numeriche, contraddizioni implicite o controlli non implementati.",
         casi["c5_documento_coerente_pulito"],
     )
     assert v5_ok["falsi_positivi"] == 0

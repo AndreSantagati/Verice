@@ -63,6 +63,7 @@ _RE_GRANDEZZA = re.compile(
     r"(?<!\w)(?:(€|\$|eur|usd)\s*)?(\d+(?:[.,]\d+)?)\s*"
     r"(giorni|giorno|days?|ore|ora|hours?|minuti|minuto|min|minutes?|"
     r"secondi|secondo|sec|seconds?|mesi|mese|months?|anni|anno|years?|"
+    r"caratteri|carattere|chars?|characters?|gradi|grado|celsius|bar|psi|kpa|"
     r"%|euro|eur|usd|€|\$|gb|mb|kb|tb|bit|bits)\b",
     re.IGNORECASE,
 )
@@ -74,11 +75,57 @@ _GRUPPO_UNITA = {
     "secondi": "tempo", "secondo": "tempo", "sec": "tempo", "second": "tempo", "seconds": "tempo",
     "mesi": "tempo", "mese": "tempo", "month": "tempo", "months": "tempo",
     "anni": "tempo", "anno": "tempo", "year": "tempo", "years": "tempo",
+    "caratteri": "lunghezza", "carattere": "lunghezza", "char": "lunghezza", "chars": "lunghezza",
+    "character": "lunghezza", "characters": "lunghezza",
+    "gradi": "temperatura", "grado": "temperatura", "celsius": "temperatura",
+    "bar": "pressione", "psi": "pressione", "kpa": "pressione",
     "%": "percentuale",
     "euro": "valuta", "eur": "valuta", "usd": "valuta", "€": "valuta", "$": "valuta",
     "gb": "dimensione", "mb": "dimensione", "kb": "dimensione", "tb": "dimensione",
     "bit": "dimensione", "bits": "dimensione",
 }
+
+_UNITA_CANONICA = {
+    "giorno": "giorni", "day": "giorni", "days": "giorni",
+    "ora": "ore", "hour": "ore", "hours": "ore",
+    "minuto": "minuti", "min": "minuti", "minute": "minuti", "minutes": "minuti",
+    "secondo": "secondi", "sec": "secondi", "second": "secondi", "seconds": "secondi",
+    "mese": "mesi", "month": "mesi", "months": "mesi",
+    "anno": "anni", "year": "anni", "years": "anni",
+    "carattere": "caratteri", "char": "caratteri", "chars": "caratteri",
+    "character": "caratteri", "characters": "caratteri",
+    "grado": "gradi", "celsius": "gradi",
+    "€": "euro", "eur": "euro", "$": "usd", "bits": "bit",
+}
+
+_RE_PROTOCOLLO = re.compile(
+    r"\b(?:tls\s*1\.[0-3]|mtls|ssl\s*[23](?:\.0)?|aes[-_\s]?(?:128|192|256)|rsa[-_\s]?\d{3,4}|"
+    r"sha[-_\s]?(?:1|256|384|512)|ssh|https?|sftp|ftp|oauth2?|saml|oidc)\b",
+    re.IGNORECASE,
+)
+
+_SEGNALI_CONTRASTO_REGEX: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("non_implementato", re.compile(
+        r"(?i)\b(?:non_implementat\w*|non\s+(?:implementat\w*|attiv\w*|conform\w*|applicat\w*|previst\w*|cifrat\w*)|"
+        r"disabilitat\w*|parzialmente\s+conform\w*)\b"
+    )),
+    ("assenza_negazione", re.compile(
+        r"(?i)\b(?:assent[ei]|mancant[ei]|priv[oaie]|senza|nessun[aoe]?|alcun[aoe]?\s+(?:eccezion|derog|esenzion)|vietat\w*)\b"
+    )),
+    ("password_debole", re.compile(
+        r"(?i)\b(?:password\s+static[ao]|static[ao]\s+password|sol[ao]\s+(?:nome\s+utente\s+e\s+)?password)\b"
+    )),
+    ("facoltativo", re.compile(r"(?i)\b(?:facoltativ\w*|opzional\w*)\b")),
+    ("in_chiaro", re.compile(r"(?i)\b(?:in\s+chiaro|plaintext|non\s+cifrat\w*|file\s+di\s+testo)\b")),
+    ("eccezione_deroga", re.compile(r"(?i)\b(?:derog\w*|eccezion\w*|esent\w*|esenzion\w*|esclus[aoie])\b")),
+)
+
+_RE_MFA = re.compile(r"(?i)\b(?:mfa|2fa|due\s+fattori|multifattor\w*|multi-fattor\w*|otp|passkey|biometri\w*)\b")
+_RE_PASSWORD = re.compile(r"(?i)\b(?:password|credenziali)\b")
+_RE_CIFRATURA = re.compile(r"(?i)\b(?:cifrat\w*|crittograf\w*|aes[-_\s]?\d*|tls|mtls|encrypted)\b")
+_RE_CADENZA = re.compile(
+    r"(?i)\b(giornalier\w*|quotidian\w*|settimanal\w*|mensil\w*|bimestral\w*|trimestral\w*|semestral\w*|annual\w*|orari[ao]|continu[ao])\b"
+)
 
 _TEMI_SICUREZZA: dict[str, frozenset[str]] = {
     "autenticazione": frozenset({
@@ -140,27 +187,70 @@ def _testo_pulito_segnali(testo: str) -> str:
     return _RE_FONTE_CIT.sub(" ", testo or "")
 
 
+def _normalizza_numero(val: str) -> str:
+    s = val.replace(",", ".").strip()
+    try:
+        f = float(s)
+        return str(int(f)) if f.is_integer() else f"{f:g}"
+    except ValueError:
+        return s
+
+
 def _segnali_passo(p: dict) -> dict:
     raw = _testo_pulito_segnali(p.get("testo") or "")
     sez = p.get("sezione") or ""
     tot = f"{sez} {raw}"
+    tot_low = tot.lower()
     sigle = {m.group(1).upper() for m in _RE_SIGLA.finditer(tot)}
-    tokens = {t for t in _RE_TOKEN.findall(tot.lower()) if t not in _STOPWORD and not t.isdigit()}
+    tokens = {t for t in _RE_TOKEN.findall(tot_low) if t not in _STOPWORD and not t.isdigit()}
     grandezze: list[tuple[str, str, str]] = []
     for m in _RE_GRANDEZZA.finditer(raw):
         unita = (m.group(3) or m.group(1) or "").lower()
         gruppo = _GRUPPO_UNITA.get(unita)
         if gruppo:
-            grandezze.append((gruppo, m.group(2).replace(",", "."), unita))
+            unita_can = _UNITA_CANONICA.get(unita, unita)
+            grandezze.append((gruppo, _normalizza_numero(m.group(2)), unita_can))
     temi = {nome for nome, kw in _TEMI_SICUREZZA.items() if tokens & kw}
     norm_testo = re.sub(r"\s+", " ", raw.strip().lower())
+    negativi = {etichetta for etichetta, pat in _SEGNALI_CONTRASTO_REGEX if pat.search(tot_low)}
+    protocolli = {re.sub(r"[\s_-]+", "", m.group(0).lower()) for m in _RE_PROTOCOLLO.finditer(tot_low)}
+    cadenze = {m.group(1).lower()[:6] for m in _RE_CADENZA.finditer(tot_low)}
     return {
         "sigle": sigle,
         "tokens": tokens,
         "grandezze": grandezze,
         "temi": temi,
         "norm": norm_testo,
+        "negativi": negativi,
+        "protocolli": protocolli,
+        "cadenze": cadenze,
+        "ha_mfa": bool(_RE_MFA.search(tot_low)),
+        "ha_password": bool(_RE_PASSWORD.search(tot_low)),
+        "ha_cifratura": bool(_RE_CIFRATURA.search(tot_low)),
     }
+
+
+def _ha_contrasto_semantico(sa: dict, sb: dict) -> bool:
+    """Rileva segnali deterministici di possibile tensione semantica tra due passi:
+    negazioni/debolezze/deroghe asimmetriche, MFA vs sola password, cifratura vs chiaro,
+    cadenze o protocolli discordanti."""
+    if sa["negativi"] ^ sb["negativi"]:
+        return True
+    if (sa["ha_mfa"] and sb["ha_password"] and not sb["ha_mfa"]) or (
+        sb["ha_mfa"] and sa["ha_password"] and not sa["ha_mfa"]
+    ):
+        return True
+    if (sa["ha_cifratura"] and "in_chiaro" in sb["negativi"]) or (
+        sb["ha_cifratura"] and "in_chiaro" in sa["negativi"]
+    ):
+        return True
+    if sa["cadenze"] and sb["cadenze"] and not (sa["cadenze"] <= sb["cadenze"] or sb["cadenze"] <= sa["cadenze"]):
+        return True
+    if sa["protocolli"] and sb["protocolli"] and not (
+        sa["protocolli"] <= sb["protocolli"] or sb["protocolli"] <= sa["protocolli"]
+    ):
+        return True
+    return False
 
 
 def seleziona_coppie_candidate(
@@ -170,7 +260,8 @@ def seleziona_coppie_candidate(
 ) -> list[dict]:
     """Selezione 100% deterministica (0 chiamate LLM) di coppie candidate tra documenti/sorgenti
     distinti, ordinata per rilevanza (sigle, grandezze numeriche confrontabili, temi di sicurezza,
-    termini condivisi), deduplicata simmetricamente e limitata a `max_coppie`."""
+    termini condivisi), con filtro anti-ridondanza su coppie banalmente coerenti, deduplicazione
+    simmetrica e tetto rigoroso `max_coppie`."""
     if not blocchi_a or not blocchi_b or max_coppie <= 0:
         return []
 
@@ -202,38 +293,65 @@ def seleziona_coppie_candidate(
                 continue
             visti_simmetrici.add(chiave)
 
+            sigle_com = sa["sigle"] & sb["sigle"]
+            temi_com = sa["temi"] & sb["temi"]
+            tok_com = sa["tokens"] & sb["tokens"]
+            gruppi_a = {g for g, _, _ in sa["grandezze"]}
+            gruppi_b = {g for g, _, _ in sb["grandezze"]}
+            gruppi_com = gruppi_a & gruppi_b
+            contrasto = _ha_contrasto_semantico(sa, sb)
+
+            val_a = {(g, v, u) for g, v, u in sa["grandezze"] if g in gruppi_com}
+            val_b = {(g, v, u) for g, v, u in sb["grandezze"] if g in gruppi_com}
+            valori_coerenti = bool(gruppi_com) and (val_a <= val_b or val_b <= val_a)
+            valori_diversi = bool(gruppi_com) and not valori_coerenti
+            prot_coerenti = bool(sa["protocolli"] and sb["protocolli"]) and (
+                sa["protocolli"] <= sb["protocolli"] or sb["protocolli"] <= sa["protocolli"]
+            )
+
+            # Controllo deterministico di coerenza banale: se i valori numerici o i protocolli
+            # coincidono esattamente senza alcun contrasto semantico asimmetrico, evita chiamate LLM
+            # ridondanti.
+            if valori_coerenti and not contrasto:
+                continue
+            if prot_coerenti and not valori_diversi and not contrasto:
+                continue
+
             punteggio = 0.0
             motivi: list[str] = []
 
-            sigle_com = sa["sigle"] & sb["sigle"]
             if sigle_com:
                 punteggio += 14.0 * len(sigle_com)
                 motivi.append("sigle:" + ",".join(sorted(sigle_com)[:4]))
 
-            gruppi_a = {g for g, _, _ in sa["grandezze"]}
-            gruppi_b = {g for g, _, _ in sb["grandezze"]}
-            gruppi_com = gruppi_a & gruppi_b
-            if gruppi_com:
+            # Grandezze confrontabili pesano solo se i due passi condividono almeno un aggancio tematico/lessicale
+            if gruppi_com and (sigle_com or temi_com or tok_com):
                 punteggio += 10.0 * len(gruppi_com)
-                val_a = {(g, v) for g, v, _ in sa["grandezze"] if g in gruppi_com}
-                val_b = {(g, v) for g, v, _ in sb["grandezze"] if g in gruppi_com}
-                if val_a != val_b:
-                    punteggio += 6.0
+                if valori_diversi:
+                    punteggio += 8.0
                     motivi.append("valori_diversi:" + ",".join(sorted(gruppi_com)))
                 else:
                     motivi.append("grandezze:" + ",".join(sorted(gruppi_com)))
 
-            temi_com = sa["temi"] & sb["temi"]
             if temi_com:
                 punteggio += 8.0 * len(temi_com)
                 motivi.append("temi:" + ",".join(sorted(temi_com)))
 
-            tok_com = sa["tokens"] & sb["tokens"]
+            if contrasto and (sigle_com or temi_com or len(tok_com) >= 2):
+                punteggio += 10.0
+                motivi.append("contrasto_semantico")
+
             if len(tok_com) >= 2:
                 punteggio += min(10.0, 2.5 * len(tok_com))
                 motivi.append("termini:" + ",".join(sorted(tok_com)[:5]))
-            elif len(tok_com) == 1 and (sigle_com or gruppi_com or temi_com):
+            elif len(tok_com) == 1 and (sigle_com or (gruppi_com and valori_diversi) or temi_com):
                 punteggio += 2.0
+
+            # Senza sigle condivise, senza valori numerici diversi e senza contrasto semantico,
+            # evita coppie deboli tra sezioni e paragrafi introduttivi generici.
+            if not sigle_com and not valori_diversi and not contrasto:
+                if not (len(temi_com) >= 2 or (temi_com and len(tok_com) >= 3)):
+                    continue
 
             if punteggio < 5.0:
                 continue
@@ -267,8 +385,43 @@ def _normalizza_per_span(testo: str) -> str:
     return t
 
 
+def _normalizza_alnum(t_norm: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", t_norm)).strip()
+
+
+def _contiene_con_confini(ago: str, pagliaio: str) -> bool:
+    if not ago or not pagliaio:
+        return False
+    pref = r"(?<!\w)" if (ago[0].isalnum() or ago[0] == "_") else ""
+    suff = r"(?!\w)" if (ago[-1].isalnum() or ago[-1] == "_") else ""
+    return bool(re.search(f"{pref}{re.escape(ago)}{suff}", pagliaio))
+
+
+_RE_SEPARATORE_SPAN_TABELLA = re.compile(r"(?:\.{2,}|…|\||:|;|—|–|\s+-\s+|\(|\))")
+
+
+def _righe_dati_tabella_md(testo: str) -> list[str]:
+    righe: list[str] = []
+    for riga in (testo or "").splitlines():
+        s = riga.strip()
+        if not s.startswith("|") or s.count("|") < 2:
+            continue
+        celle = [c.strip() for c in s.strip("|").split("|")]
+        if celle and all(re.fullmatch(r":?-{2,}:?", c) for c in celle if c):
+            continue
+        righe.append(s)
+    return righe
+
+
 def span_presente_nel_passo(span: str, testo_passo: str) -> bool:
-    """Verifica deterministica anti-invenzione: `span` deve esistere davvero nel testo del passo."""
+    """Verifica deterministica anti-invenzione: `span` deve esistere davvero nel testo del passo.
+
+    1. Prima verifica il match contiguo (normalizzato + fallback solo punteggiatura).
+    2. Se non trova una sottostringa contigua ma `testo_passo` contiene righe tabellari Markdown
+       (`| ... |`), spezza `span` sui separatori (`...`, `…`, `|`, `:`, `;`, ecc.) in almeno 2
+       segmenti significativi e accetta lo span SOLO se tutti i segmenti compaiono nella medesima
+       riga della tabella (mai mescolando celle di righe diverse).
+    """
     s_norm = _normalizza_per_span(span)
     t_norm = _normalizza_per_span(testo_passo)
     if len(s_norm) < 4 or not t_norm:
@@ -276,11 +429,34 @@ def span_presente_nel_passo(span: str, testo_passo: str) -> bool:
     if s_norm in t_norm:
         return True
     # Fallback tollerante solo su punteggiatura interna (mai parole inventate)
-    s_alnum = re.sub(r"[^\w\s]", " ", s_norm)
-    s_alnum = re.sub(r"\s+", " ", s_alnum).strip()
-    t_alnum = re.sub(r"[^\w\s]", " ", t_norm)
-    t_alnum = re.sub(r"\s+", " ", t_alnum).strip()
-    return len(s_alnum) >= 4 and s_alnum in t_alnum
+    s_alnum = _normalizza_alnum(s_norm)
+    t_alnum = _normalizza_alnum(t_norm)
+    if len(s_alnum) >= 4 and s_alnum in t_alnum:
+        return True
+
+    # Fallback strutturato per-riga su tabelle Markdown (azzera falsi degrado su tabelle larghe
+    # senza mai accettare valori inventati o combinazioni di righe diverse).
+    righe_tab = _righe_dati_tabella_md(testo_passo)
+    if not righe_tab:
+        return False
+    pezzi_raw = _RE_SEPARATORE_SPAN_TABELLA.split(span or "")
+    segmenti: list[tuple[str, str]] = []
+    for p in pezzi_raw:
+        sn = _normalizza_per_span(p)
+        if len(sn) >= 2:
+            segmenti.append((sn, _normalizza_alnum(sn)))
+    if len(segmenti) < 2:
+        return False
+
+    for riga in righe_tab:
+        r_norm = _normalizza_per_span(riga)
+        r_alnum = _normalizza_alnum(r_norm)
+        if all(
+            _contiene_con_confini(sn, r_norm) or (len(sa) >= 2 and _contiene_con_confini(sa, r_alnum))
+            for sn, sa in segmenti
+        ):
+            return True
+    return False
 
 
 def _formatta_passo_prompt(etichetta: str, p: dict, ripiego_id: str) -> str:

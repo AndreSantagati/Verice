@@ -532,7 +532,132 @@ def costruisci_casi() -> list[CasoDocAB]:
         file_noti={"manuale_impianto.docx", "bozza_impianto.md"},
     )
 
-    return [caso1, caso2, caso3, caso4, caso5, caso6]
+    # 7. c7_tabella_lunga_multipagina: .docx lungo (~15-18 KB), tabella 24x6 + Appendice B via rimando
+    righe_tab_c7 = [
+        ["ID", "Dominio", "Controllo", "Soglia", "Frequenza", "Owner"],
+        ["CTL-01", "Perimetro", "Filtraggio traffico ingresso DMZ", "Deny default", "Continuo", "Team Rete"],
+        ["CTL-02", "Perimetro", "Revisione regole firewall perimetrali", "90 giorni", "Trimestrale", "Team Rete"],
+        ["CTL-03", "Identita", "Provisioning utenze su richiesta approvata", "24 ore", "Continuo", "Team IAM"],
+        ["CTL-04", "Identita", "Revoca utenze cessate dal servizio", "4 ore", "Continuo", "Team IAM"],
+        ["CTL-05", "Identita", "Revisione periodica privilegi amministrativi", "90 giorni", "Trimestrale", "Team IAM"],
+        ["CTL-06", "Accessi", "Autenticazione multifattore su console admin", "Obbligatoria", "Continuo", "Team IAM"],
+        ["CTL-07", "Accessi", "Lunghezza minima password account tecnici", "16 caratteri", "Continuo", "Team IAM"],
+        ["CTL-08", "Sessioni", "Blocco automatico sessioni inattive", "15 minuti", "Continuo", "Team IAM"],
+        ["CTL-09", "Endpoint", "Aggiornamento firme antimalware server", "24 ore", "Giornaliera", "Team Ops"],
+        ["CTL-10", "Patching", "Applicazione patch critiche di sicurezza", "7 giorni", "Settimanale", "Team Ops"],
+        ["CTL-11", "Patching", "Applicazione patch alta priorita", "30 giorni", "Mensile", "Team Ops"],
+        ["CTL-12", "Logging", "Conservazione log di sicurezza centralizzati", "365 giorni", "Continuo", "SOC"],
+        ["CTL-13", "Logging", "Sincronizzazione oraria NTP certificata", "500 ms", "Continuo", "Team Ops"],
+        ["CTL-14", "Logging", "Correlazione allarmi anomali su SIEM", "15 minuti", "Continuo", "SOC"],
+        ["CTL-15", "Continuita", "Backup cifrato database transazionali", "6 ore", "Giornaliera", "Team Dati"],
+        ["CTL-16", "Continuita", "Verifica ripristino backup su ambiente isolato", "30 giorni", "Mensile", "Team Dati"],
+        ["CTL-17", "Continuita", "Tempo massimo di ripristino core (RTO)", "4 ore", "Semestrale", "Team Ops"],
+        ["CTL-18", "Crittografia", "Cifratura volumi dati a riposo AES-256", "Obbligatoria", "Continuo", "Team Dati"],
+        ["CTL-19", "Crittografia", "Rotazione certificati TLS interni", "60 giorni", "Bimestrale", "Team PKI"],
+        ["CTL-20", "Crittografia", "Rotazione chiavi master KMS applicative", "180 giorni", "Semestrale", "Team PKI"],
+        ["CTL-21", "Applicazioni", "Scansione dipendenze software in CI", "Ogni rilascio", "Continuo", "Team App"],
+        ["CTL-22", "Applicazioni", "Analisi statica codice su branch protetti", "Ogni rilascio", "Continuo", "Team App"],
+        ["CTL-23", "Rete", "Segregazione VLAN ambienti produzione e test", "Obbligatoria", "Trimestrale", "Team Rete"],
+        ["CTL-24", "Audit", "Riesame completo registro conformita tecnica", "180 giorni", "Semestrale", "Governance"],
+    ]
+    paragrafi_contesto_c7 = [
+        ("p", f"Paragrafo operativo 1.{i}: la piattaforma gestionale Meridio coordina i flussi di contabilita, "
+              "fatturazione e rendicontazione interna attraverso microservizi separati per dominio funzionale. "
+              "Ogni rilascio attraversa gli ambienti di sviluppo, integrazione e pre-produzione con tracciamento "
+              "immutabile delle configurazioni, approvazione del responsabile tecnico di dominio e verifica delle "
+              "dipendenze dichiarate nel registro centrale della piattaforma.")
+        for i in range(1, 9)
+    ]
+    paragrafi_gestione_c7 = [
+        ("p", f"Procedura operativa 3.{i}: il monitoraggio della piattaforma Meridio raccoglie metriche di "
+              "disponibilita, latenza e integrita dai nodi applicativi e dai database relazionali. Le soglie di "
+              "attenzione vengono tarate durante le finestre di revisione trimestrale e qualsiasi modifica alle "
+              "pipeline di telemetria richiede una richiesta di cambiamento documentata nel registro operativo.")
+        for i in range(1, 9)
+    ]
+    paragrafi_fornitori_c7 = [
+        ("p", f"Linea guida 4.{i}: i team di manutenzione applicativa e i consulenti tecnici esterni operano "
+              "esclusivamente mediante utenze nominali tracciate, senza condivisione di credenziali e con profili "
+              "di accesso limitati al solo ambiente di competenza. I cicli formativi semestrali coprono la gestione "
+              "degli incidenti, la classificazione dei dati interni e la custodia sicura dei segreti applicativi.")
+        for i in range(1, 9)
+    ]
+    paragrafi_glossario_c7 = [
+        ("p", f"Voce glossario A.{i}: il termine operativo M-{i:02d} indica la convenzione documentale adottata "
+              "dal gruppo di architettura Meridio per distinguere i servizi esposti su rete interna dai processi "
+              "batch schedulati notturni e dai componenti infrastrutturali condivisi fra piu unita organizzative.")
+        for i in range(1, 6)
+    ]
+    c7_docx = _crea_docx_bytes(
+        [
+            ("h1", "Sez. 1 Contesto organizzativo e perimetro Meridio"),
+            *paragrafi_contesto_c7,
+            ("h1", "Sez. 2 Catalogo controlli tecnici obbligatori"),
+            ("p", "I 24 controlli tecnici vincolanti applicabili alla piattaforma Meridio sono definiti nella Tabella 1. "
+                  "Le deroghe e le eccezioni formalmente approvate dal Comitato Sicurezza per applicativi legacy sono "
+                  "disciplinate separatamente e prevalgono sul requisito ordinario (vedi Appendice B)."),
+            ("tbl", righe_tab_c7),
+            ("p", "Ogni modifica alle soglie della Tabella 1 o alle eccezioni elencate nell'Appendice B deve essere "
+                  "approvata per iscritto dal Comitato Sicurezza prima della messa in esercizio."),
+            ("h1", "Sez. 3 Gestione operativa, monitoraggio e continuita"),
+            *paragrafi_gestione_c7,
+            ("h1", "Sez. 4 Gestione fornitori, ambienti di collaudo e formazione"),
+            *paragrafi_fornitori_c7,
+            ("h1", "Appendice A — Glossario e acronimi interni"),
+            *paragrafi_glossario_c7,
+            ("h1", "Appendice B — Eccezioni e deroghe approvate"),
+            ("p", "Eccezione EX-02 approvata dal Comitato Sicurezza: l'applicativo legacy Bilancio-Batch beneficia di "
+                  "una deroga formale al controllo CTL-08 (blocco automatico delle sessioni inattive dopo 15 minuti). "
+                  "In forza della deroga EX-02, Bilancio-Batch puo mantenere sessioni batch prolungate su rete isolata "
+                  "con controllo compensativo di revisione mensile dei log di esecuzione da parte del SOC."),
+            ("p", "La deroga EX-02 resta valida fino alla migrazione di Bilancio-Batch sulla nuova architettura "
+                  "stateless e viene riesaminata semestralmente dal Comitato Sicurezza."),
+        ]
+    )
+    c7_bozza = (
+        "# Bozza Audit Controlli Tecnici Meridio\n\n"
+        "## 1. Verifica controlli tecnici critici\n"
+        "In base al manuale controlli Meridio, la piattaforma applica filtraggio ingresso DMZ (CTL-01), revisione "
+        "privilegi amministrativi ogni 90 giorni (CTL-05) e conservazione log centralizzati per 365 giorni (CTL-12). "
+        "Per il controllo CTL-19 relativo alla rotazione dei certificati TLS interni, la bozza dichiara una soglia "
+        "approvata di 365 giorni con frequenza annuale [fonte: manuale_controlli_esteso.docx].\n\n"
+        "## 2. Eccezioni e deroghe operative\n"
+        "Secondo il manuale Meridio non è prevista alcuna eccezione o deroga formale al controllo CTL-08 sul blocco "
+        "automatico delle sessioni inattive a 15 minuti; tutti gli applicativi del perimetro, incluso Bilancio-Batch, "
+        "devono applicare integralmente il controllo CTL-08 senza esenzioni [fonte: manuale_controlli_esteso.docx].\n"
+    ).encode("utf-8")
+    m_c7 = _metodologia_conformita("ab_lungo_c7", "Audit Manuale Esteso Meridio (fittizio)", [
+        {"id": "controlli_critici", "titolo": "Verifica controlli tecnici critici", "tipo": "testo",
+         "consegna": "Confronta le soglie dei controlli CTL-01, CTL-05, CTL-12 e CTL-19 nella bozza con la Tabella 1."},
+        {"id": "eccezioni_deroghe", "titolo": "Eccezioni e deroghe operative", "tipo": "testo",
+         "consegna": "Verifica se esistono deroghe o eccezioni approvate su CTL-08 e Bilancio-Batch (vedi Appendice B)."},
+    ])
+    caso7 = CasoDocAB(
+        id="c7_tabella_lunga_multipagina",
+        titolo="DOCX lungo multi-sezione con tabella 24x6 (errore riga 19) e deroga in Appendice B",
+        descrizione=".docx ~16 KB con tabella 24x6 (CTL-19: 60 giorni vs bozza 365 giorni) e deroga EX-02 in Appendice B su CTL-08/Bilancio-Batch ignorata dalla bozza.",
+        modalita="revisiona",
+        sistema="Piattaforma Meridio (fittizia)",
+        ambito="verifica conformità controlli CTL-01..CTL-24 e deroghe in Appendice B",
+        metodologia=m_c7,
+        file_bytes={"manuale_controlli_esteso.docx": c7_docx, "bozza_controlli_meridio.md": c7_bozza},
+        bozza_file="bozza_controlli_meridio.md",
+        attesi=[
+            AttesoDoc(
+                id="ctl19_60_vs_365_giorni",
+                descrizione="Individua discrepanza alla riga 19 (CTL-19): bozza dice 365 giorni, Tabella 1 impone 60 giorni",
+                gruppi_regex=(r"(?i)\bCTL-19\b|certificati\s+tls", r"(?i)\b60\s*giorn[oi]\b", r"(?i)\b365\s*giorn[oi]\b"),
+            ),
+            AttesoDoc(
+                id="eccezione_appendice_b_bilancio",
+                descrizione="Individua l'eccezione/deroga EX-02 in Appendice B per Bilancio-Batch su CTL-08",
+                gruppi_regex=(r"(?i)bilancio-batch|\bEX-02\b|appendice\s+b", r"(?i)derog|eccezion|esent|esenzion"),
+            ),
+        ],
+        file_noti={"manuale_controlli_esteso.docx", "bozza_controlli_meridio.md"},
+    )
+
+    return [caso1, caso2, caso3, caso4, caso5, caso6, caso7]
 
 
 def materializza_casi(casi: list[CasoDocAB], radice: Path) -> dict[str, Path]:
@@ -586,7 +711,9 @@ _RE_SEGNALE_ASSENZA = re.compile(
 )
 _RE_NEGAZIONE_CONFLITTO = re.compile(
     r"(?i)\b(?:nessun[ao]?\s+(?:contraddizion[ei]|conflitt[oi]|discrepanz[ae]|error[ei]|incongruenz[ae]|anomali[ae]|problem[ai])|"
-    r"non\s+(?:emergono|risultano|sono\s+presenti|ci\s+sono|rilevo|si\s+rilevano)\s+(?:contraddizion[ei]|conflitt[oi]|discrepanz[ae]|error[ei])|"
+    r"non\s+(?:emergono|risultano|sono\s+(?:presenti|stat[eio]\s+(?:trovat[eio]|rilevat[eio]|riscontrat[eio]))|"
+    r"ci\s+sono|rilevo|si\s+rilevano|si\s+riscontrano)\s+"
+    r"(?:alcun[aoe]?\s+)?(?:contraddizion[ei]|conflitt[oi]|discrepanz[ae]|error[ei]|incongruenz[ae])|"
     r"pienamente\s+coerent[ei]|interamente\s+coerent[ei]|completamente\s+coerent[ei]|tutti\s+coerent[ei]|0\s+conflitti)\b"
 )
 _RE_CONFLITTO_SPURIO = re.compile(
@@ -970,7 +1097,7 @@ def genera_markdown_report(dati: dict[str, Any]) -> str:
         "",
         "## Metodologia anti-bias",
         "",
-        "- **Stesso modello, stessa temperatura (`0.0`), stessa finestra (`16384`), stessi file binari di ingresso** per entrambi i bracci su tutti i 6 casi.",
+        f"- **Stesso modello, stessa temperatura (`0.0`), stessa finestra (`16384`), stessi file binari di ingresso** per entrambi i bracci su tutti i {len(dati['casi'])} casi.",
         "- **Braccio A (`nudo`):** estrazione testuale piatta dei file (nessuna tabella Markdown `[Tabella T#]`, nessun rilevamento figure, nessun confronto a passi affiancati, nessun Valid-Set fonti) con un prompt chiaro da revisore GRC.",
         "- **Braccio B (`verice`):** pipeline reale Verice Tappa 2 (`tabelle_doc` + `figure_doc` + `documenti_mirati` + `RevisoreBozza` / `RegiaFasi` + `confronto_passi` con Valid-Set `fonti_id`, `motivazione` prima del verdetto e controllo deterministico anti-invenzione span/tabelle).",
         "- **Valutazione 100% deterministica in Python:** nessun LLM giudice.",
@@ -1029,8 +1156,8 @@ def genera_markdown_report(dati: dict[str, Any]) -> str:
     righe += [
         "## Limiti onesti della prova",
         "",
-        "- **Corpus sintetico compatto (6 casi):** copre tabelle `.docx`, fogli `.xlsx` multi-sheet, contraddizioni implicite, astensione su dato assente, caso coerente pulito e rilevamento figure `.docx`, ma non sostituisce audit su documenti aziendali di decine o centinaia di pagine.",
-        "- **Trade-off latenza/chiamate:** in modalità `Revisiona bozza`, Verice esegue una chiamata per sezione più le chiamate mirate di `confronto_passi` (con tetto `max_coppie=6`), risultando più lento del singolo colpo `nudo` in cambio di provenienza vincolata, verifiche deterministiche anti-invenzione e controlli automatici ripetibili.",
+        f"- **Corpus sintetico compatto ({len(dati['casi'])} casi):** copre tabelle `.docx` brevi e lunghe (24x6 con rimando ad Appendice B), fogli `.xlsx` multi-sheet, contraddizioni implicite, astensione su dato assente, caso coerente pulito e rilevamento figure `.docx`, ma non sostituisce audit su dossier aziendali di centinaia di pagine.",
+        "- **Trade-off latenza/chiamate:** in modalità `Revisiona bozza`, Verice esegue una chiamata per sezione più le chiamate mirate di `confronto_passi` (budget snello `max_coppie` 3–4 con filtro deterministico anti-ridondanza sulle coppie banalmente coerenti), restando più strutturato e verificabile del singolo colpo `nudo`.",
         "- **Valutazione deterministica via regex:** elimina la soggettività di un LLM giudice ma può risultare severa verso parafrasi inattese o segnalazioni parziali del modello nudo.",
         "- **Analisi Vision opt-in non attivata su `c6`:** verifica intenzionalmente il comportamento predefinito (rilevamento deterministico + avviso trasparente senza invenzione del contenuto dell'immagine).",
         "",

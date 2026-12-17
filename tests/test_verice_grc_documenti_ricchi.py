@@ -1015,3 +1015,107 @@ def test_manifest_grc_accetta_csv_e_xlsx():
         c for c in manifest["modulo"]["campi"][1]["gestione"]["corsie"] if c["tipo"] == "genera"
     )
     assert ".csv" in corsia_gen["accetta"] and ".xlsx" in corsia_gen["accetta"]
+
+
+# ---------- 8. Tappa 2D: Span per-riga su tabelle, filtro coerenza banale e budget snello ----------
+
+def test_span_per_riga_tabella_accetta_stessa_riga_e_rifiuta_righe_incrociate():
+    from verice.vestiti.grc import confronto_passi as CP
+
+    tabella_md = (
+        "[Tabella T2 · Foglio Controlli]\n"
+        "| ID_Controllo | Asset | Descrizione | Stato_Attuale |\n"
+        "| --- | --- | --- | --- |\n"
+        "| CTR-10 | AS-01 | Protezione WAF perimetrale | IMPLEMENTATO |\n"
+        "| CTR-11 | AS-02 | Cifratura backup offline | NON_IMPLEMENTATO |\n"
+        "| CTR-12 | AS-03 | Monitoraggio SIEM continuo | IMPLEMENTATO |\n"
+    )
+    # Stessa riga con ellissi o separatori -> accettato (azzera falsi degrado su tabelle larghe)
+    assert CP.span_presente_nel_passo("CTR-11 ... NON_IMPLEMENTATO", tabella_md) is True
+    assert CP.span_presente_nel_passo("CTR-11: Cifratura backup offline | NON_IMPLEMENTATO", tabella_md) is True
+    assert CP.span_presente_nel_passo("CTR-11; NON_IMPLEMENTATO", tabella_md) is True
+    # Mescolanza di 2 righe diverse (CTR-10 è IMPLEMENTATO, NON_IMPLEMENTATO è su CTR-11) -> RIFIUTATO!
+    assert CP.span_presente_nel_passo("CTR-10 ... NON_IMPLEMENTATO", tabella_md) is False
+    assert CP.span_presente_nel_passo("CTR-12: NON_IMPLEMENTATO", tabella_md) is False
+    # Valore inventato assente da ogni riga -> RIFIUTATO!
+    assert CP.span_presente_nel_passo("CTR-11 ... PARZIALE_99", tabella_md) is False
+
+
+def test_seleziona_coppie_scarta_coerenza_banale_ma_tiene_conflitti_numerici_e_semantici():
+    from verice.vestiti.grc import confronto_passi as CP
+
+    blocchi_bozza = [
+        {"id": "bz1", "id_breve": "BZ1", "file": "bozza.md", "sezione": "Parametri coerenti",
+         "testo": "Il portale applica timeout sessione di 15 minuti e lunghezza minima password di 12 caratteri."},
+        {"id": "bz2", "id_breve": "BZ2", "file": "bozza.md", "sezione": "Protocolli coerenti",
+         "testo": "Il Portale Web usa TLS 1.3 attivo e la API Interna usa mTLS attivo."},
+        {"id": "bz3", "id_breve": "BZ3", "file": "bozza.md", "sezione": "Soglia errata",
+         "testo": "La rotazione delle chiavi API avviene ogni 365 giorni."},
+        {"id": "bz4", "id_breve": "BZ4", "file": "bozza.md", "sezione": "Accesso debole",
+         "testo": "Gli amministratori accedono con nome utente e password statica."},
+    ]
+    blocchi_doc = [
+        {"id": "d1", "id_breve": "T1", "file": "spec.docx", "sezione": "Tabella T1", "tipo_blocco": "tabella",
+         "testo": "[Tabella T1]\n| Controllo | Valore |\n| --- | --- |\n| Timeout sessione | 15 minuti |\n| Password minima | 12 caratteri |"},
+        {"id": "d2", "id_breve": "T2", "file": "rete.csv", "sezione": "Tabella T2", "tipo_blocco": "tabella",
+         "testo": "[Tabella T2]\n| Servizio | Protocollo | Stato |\n| --- | --- | --- |\n| Portale Web | TLS 1.3 | Attivo |\n| API Interna | mTLS | Attivo |"},
+        {"id": "d3", "id_breve": "T3", "file": "sla.docx", "sezione": "Tabella T3", "tipo_blocco": "tabella",
+         "testo": "[Tabella T3]\n| Parametro | Soglia |\n| --- | --- |\n| Rotazione chiavi API | 90 giorni |"},
+        {"id": "d4", "id_breve": "B1", "file": "policy.docx", "sezione": "Accessi",
+         "testo": "Tutti gli accessi amministrativi richiedono autenticazione a due fattori (MFA) obbligatoria."},
+    ]
+
+    coppie = CP.seleziona_coppie_candidate(blocchi_bozza, blocchi_doc, max_coppie=6)
+    id_coppie = [(c["passo_a"]["id_breve"], c["passo_b"]["id_breve"]) for c in coppie]
+    # Le coppie banalmente coerenti (BZ1-T1 e BZ2-T2) vengono scartate
+    assert ("BZ1", "T1") not in id_coppie
+    assert ("BZ2", "T2") not in id_coppie
+    # I veri candidati a conflitto (365g vs 90g, password statica vs MFA) restano selezionati
+    assert ("BZ3", "T3") in id_coppie
+    assert ("BZ4", "B1") in id_coppie
+
+
+def test_revisore_bozza_budget_max_coppie_snello_e_istruzioni_sobrissime():
+    assert RFA.MAX_COPPIE_REVISIONE == 3
+    assert RFA.MAX_COPPIE_REVISIONE_GRANDE == 4
+
+    met = D.valida(METODOLOGIA_CONFORMITA)
+    chiama_finto = lambda sis, ute, schema=None: {
+        "testo": json.dumps({"rilievi": [], "giudizio": "Coerente."}),
+        "token_out": 20, "token_in": 100, "tempo": 0.01,
+    }
+    rev_piccolo = RFA.RevisoreBozza(
+        chiama_finto, {"doc1.md": "Testo breve."}, "bozza.md", "## Requisiti applicabili\nTesto.",
+        met, "Sistema", "Ambito", documenti_testo={"doc1.md": "## Sez 1\nTesto breve di controllo."},
+    )
+    assert rev_piccolo.max_coppie_confronto == 3
+
+    rev_grande = RFA.RevisoreBozza(
+        chiama_finto,
+        {"d1.md": "A", "d2.md": "B", "d3.md": "C"},
+        "bozza.md",
+        "## Requisiti applicabili\nTesto.",
+        met,
+        "Sistema",
+        "Ambito",
+        documenti_testo={
+            "d1.md": "## S1\nContenuto primo documento.",
+            "d2.md": "## S2\nContenuto secondo documento.",
+            "d3.md": "## S3\nContenuto terzo documento.",
+        },
+    )
+    assert rev_grande.max_coppie_confronto == 4
+
+    # Verifica che il prompt di revisione sia sobrio su tipo='errore'
+    prompt_catturati = []
+    def chiama_cattura(sis, ute, schema=None):
+        prompt_catturati.append(ute)
+        return {"testo": json.dumps({"rilievi": [], "giudizio": "Coerente."}), "token_out": 15, "token_in": 80, "tempo": 0.01}
+
+    rev_p = RFA.RevisoreBozza(
+        chiama_cattura, {"doc1.md": "Timeout 15 minuti."}, "bozza.md", "## Requisiti applicabili\nTimeout 15 minuti.",
+        met, "Sistema", "Ambito", documenti_testo={"doc1.md": "## Sez 1\nTimeout 15 minuti."},
+    )
+    rev_p.esegui()
+    assert prompt_catturati
+    assert "MAI per parafrasi equivalenti" in prompt_catturati[0]

@@ -36,7 +36,7 @@ RADICE_PUBBLICA = ("README.md", "README.it.md", "LICENSE", ".gitignore", ".gitat
 CARTELLE = ("src/verice", "src/regia", "scripts", ".github/workflows", "docs/misure")
 FILE = ("src/lexical.py", "tests/conftest.py", "tests/test_regia.py", "tests/test_regia_intera.py",
         "tests/test_lexical.py", "tests/test_genera_catalogo.py", "tests/test_prova_fase1.py",
-        "tests/test_benchmark_ab_sicurezza.py",
+        "tests/test_benchmark_ab_sicurezza.py", "tests/test_benchmark_ab_documenti.py",
         "avvia_verice.sh", "avvia_verice.bat", "avvia_verice.command",
         REQUISITI, "requirements-dev.txt", "docs/GUIDA.md") + tuple(RILASCIO + f for f in RADICE_PUBBLICA)
 # Solo nella repo di sviluppo: il diario tecnico, che non si esporta ma si controlla lo stesso.

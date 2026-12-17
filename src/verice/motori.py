@@ -13,6 +13,7 @@ misurati durante lo sviluppo: il prompt troncato dalla finestra e la
 risposta tagliata dal limite di generazione (`finish_reason` = `length`, P2).
 """
 import json
+import math
 import re
 import socket
 import threading
@@ -497,17 +498,61 @@ def _errore_strumenti_non_supportati(errore: str, tipo: str) -> bool:
             and any(p in err for p in ("support", "jinja", "unrecognized", "unknown", "not implemented", "invalid")))
 
 
+SOGLIA_TOKEN_INCERTO = 0.35
+
+_ERRORI_SCHEMA_ESCLUSI = (
+    "context", "n_ctx", "too long", "overflow", "exceed", "max_tokens", "not found",
+    "no such model", "loaded", "out of memory", "oom", "timeout", "timed out",
+)
+_TERMINI_SCHEMA = ("response_format", "json_schema", "schema", "structured", "grammar")
+_SEGNI_SCHEMA_NON_SUPPORTATO = (
+    "not support", "unsupported", "unknown", "unrecognized", "invalid", "not implemented",
+    "not allowed", "unexpected", "must be", "only", "does not accept", "cannot use",
+)
+
+
+def _errore_schema_non_supportato(errore: str) -> bool:
+    """True solo quando HTTP 400 indica mancato supporto a response_format/json_schema (mai context overflow o modello assente)."""
+    err = (errore or "").lower()
+    if any(e in err for e in _ERRORI_SCHEMA_ESCLUSI):
+        return False
+    return any(t in err for t in _TERMINI_SCHEMA) and any(s in err for s in _SEGNI_SCHEMA_NON_SUPPORTATO)
+
+
+def _errore_logprobs_non_supportati(errore: str) -> bool:
+    err = (errore or "").lower()
+    if any(e in err for e in _ERRORI_SCHEMA_ESCLUSI):
+        return False
+    return "logprob" in err and any(s in err for s in _SEGNI_SCHEMA_NON_SUPPORTATO)
+
+
+def _calcola_confidenza(logprob_valori: list[float], soglia: float = SOGLIA_TOKEN_INCERTO) -> dict:
+    """Riepilogo statistico dai logprob dei token emessi, o {'disponibile': False}."""
+    if not logprob_valori:
+        return {"disponibile": False}
+    probs = [math.exp(min(0.0, lp)) for lp in logprob_valori]
+    return {
+        "disponibile": True,
+        "media": round(sum(probs) / len(probs), 4),
+        "minima": round(min(probs), 4),
+        "token_incerti": sum(1 for p in probs if p < soglia),
+        "token_totali": len(probs),
+    }
+
+
 def chat_stream(motore: Motore, modello: str, messaggi: list[dict], *,
                 temperatura: float = 0.3, max_token: int = 4096, tetto_finestra: int = 32768,
                 client: httpx.Client | None = None, timeout: float = 900,
-                schema: dict | None = None, finestra: int | None = None, traccia=None,
+                schema: dict | None = None, schema_json: dict | None = None,
+                logprobs: bool = False, finestra: int | None = None, traccia=None,
                 keep_alive: str | int | None = None, tools: list[dict] | None = None,
                 ragionamento: bool = False):
     """Generatore di eventi della risposta in streaming.
 
-    `schema` (JSON Schema) vincola la decodifica: `format` di Ollama,
-    `response_format` delle API OpenAI. `finestra` fissa num_ctx di Ollama invece
-    di dimensionarlo sul prompt: la regia del modo rapporto manda sempre lo stesso
+    `schema` / `schema_json` (JSON Schema) vincola la decodifica: `format` di Ollama,
+    `response_format` delle API OpenAI (con fallback automatico su HTTP 400 di mancato supporto).
+    `logprobs`: se True richiede i logprob dei token sui backend OpenAI-compat e calcola `confidenza` in `fine`.
+    `finestra` fissa num_ctx di Ollama invece di dimensionarlo sul prompt: la regia del modo rapporto manda sempre lo stesso
     prefisso, e un num_ctx che cambia fra le chiamate fa ricaricare il modello e
     butta la cache. `traccia` è il callback `trace` di httpcore: il modo rapporto lo usa
     per avere il socket e chiuderlo quando l'utente annulla. `keep_alive` (solo Ollama):
@@ -524,19 +569,22 @@ def chat_stream(motore: Motore, modello: str, messaggi: list[dict], *,
     Ollama e parti `image_url` per le API OpenAI. Se il server rifiuta le immagini: ImmaginiNonSupportate.
 
     Eventi: {"tipo": "testo", "testo": str} ... poi
-    {"tipo": "fine", "motivo", "token_letti", "token_generati", "finestra", "avvisi"}.
+    {"tipo": "fine", "motivo", "token_letti", "token_generati", "finestra", "avvisi", ...}.
     """
     verifica_locale(motore.url)
+    schema_eff = schema_json if schema_json is not None else schema
+    nome_schema = "verice_slot" if schema_json is not None else "passo"
     proprio = client is None
     client = client or _client_locale(httpx.Timeout(timeout, connect=5))
     try:
         if motore.tipo == "ollama":
             ka = keep_alive if keep_alive is not None else getattr(motore, "keep_alive", None)
             yield from _stream_ollama(client, motore, modello, messaggi, temperatura,
-                                      max_token, tetto_finestra, schema, finestra, traccia, ka, tools, ragionamento)
+                                      max_token, tetto_finestra, schema_eff, finestra, traccia, ka, tools,
+                                      ragionamento, logprobs=logprobs)
         else:
-            yield from _stream_openai(client, motore, modello, messaggi, temperatura, max_token, schema, traccia,
-                                      tools, ragionamento)
+            yield from _stream_openai(client, motore, modello, messaggi, temperatura, max_token, schema_eff, traccia,
+                                      tools, ragionamento, logprobs=logprobs, nome_schema=nome_schema)
     finally:
         if proprio:
             client.close()
@@ -547,7 +595,7 @@ def _estensioni(traccia):
 
 
 def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, tetto, schema=None, finestra=None,
-                   traccia=None, keep_alive=None, tools=None, ragionamento=False):
+                   traccia=None, keep_alive=None, tools=None, ragionamento=False, *, logprobs: bool = False):
     finestra = finestra or finestra_per(messaggi, max_token, tetto)
     corpo = {"model": modello, "messages": _messaggi_ollama(messaggi), "stream": True,
              # Ragionamento spento salvo richiesta esplicita della Chat: con 32k token gemma 4 e
@@ -560,6 +608,7 @@ def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, te
         corpo["keep_alive"] = keep_alive
     if tools:
         corpo["tools"] = tools
+    inizio = time.monotonic()
     while True:
         with client.stream("POST", f"{motore.url}/api/chat", json=corpo, extensions=_estensioni(traccia)) as r:
             if _reindirizzamento(r):
@@ -622,19 +671,46 @@ def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, te
                     letti = dato.get("prompt_eval_count") or 0
                     generati = dato.get("eval_count") or 0
                     _registra_velocita(modello, dato)
-                    yield {"tipo": "fine", "motivo": motivo, "token_letti": letti,
-                           "token_generati": generati, "finestra": finestra,
-                           "avvisi": avvisi_fine(messaggi, motivo, letti, generati, max_token, finestra,
-                                                 solo_ragionamento=ragionamento_visto and not testo_visto
-                                                 and not chiamate),
-                           **extra()}
+                    elapsed = max(0.0, time.monotonic() - inizio)
+                    tot_ns = dato.get("total_duration")
+                    durata_ms = (round(tot_ns / 1e6, 1)
+                                 if isinstance(tot_ns, (int, float)) and not isinstance(tot_ns, bool) and tot_ns > 0
+                                 else round(elapsed * 1000, 1))
+                    ev_ns = dato.get("eval_duration")
+                    if generati > 0 and isinstance(ev_ns, (int, float)) and not isinstance(ev_ns, bool) and ev_ns > 0:
+                        tok_s = round(generati / (ev_ns / 1e9), 2)
+                    elif generati > 0 and elapsed > 0:
+                        tok_s = round(generati / elapsed, 2)
+                    else:
+                        tok_s = None
+                    fine = {"tipo": "fine", "motivo": motivo, "token_letti": letti,
+                            "token_generati": generati, "finestra": finestra,
+                            "prompt_tokens": letti, "eval_tokens": generati,
+                            "durata_ms": durata_ms, "tok_s": tok_s,
+                            "avvisi": avvisi_fine(messaggi, motivo, letti, generati, max_token, finestra,
+                                                  solo_ragionamento=ragionamento_visto and not testo_visto
+                                                  and not chiamate),
+                            **extra()}
+                    if "prompt_cache_hit" in dato:
+                        fine["prompt_cache_hit"] = bool(dato["prompt_cache_hit"])
+                    if schema:
+                        fine["schema_fallback"] = False
+                    if logprobs:
+                        fine["confidenza"] = {"disponibile": False}
+                    yield fine
                     return
             # Flusso chiuso senza l'evento finale: la risposta può essere incompleta.
             if separa is not None:
                 yield from _eventi_separati(separa.chiudi(), {})
-            yield {"tipo": "fine", "motivo": "interrotta", "token_letti": 0, "token_generati": 0,
-                   "finestra": finestra,
-                   "avvisi": ["Il server ha chiuso il flusso prima della fine: risposta forse incompleta."], **extra()}
+            fine = {"tipo": "fine", "motivo": "interrotta", "token_letti": 0, "token_generati": 0,
+                    "finestra": finestra, "prompt_tokens": 0, "eval_tokens": 0,
+                    "durata_ms": round(max(0.0, time.monotonic() - inizio) * 1000, 1), "tok_s": None,
+                    "avvisi": ["Il server ha chiuso il flusso prima della fine: risposta forse incompleta."], **extra()}
+            if schema:
+                fine["schema_fallback"] = False
+            if logprobs:
+                fine["confidenza"] = {"disponibile": False}
+            yield fine
             return
 
 
@@ -651,97 +727,127 @@ def _testo_errore(errore: str) -> str:
 
 
 def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, schema=None, traccia=None, tools=None,
-                   ragionamento=False):
+                   ragionamento=False, *, logprobs: bool = False, nome_schema: str = "passo"):
     corpo = {"model": modello, "messages": _messaggi_openai(messaggi), "stream": True,
              "temperature": temperatura, "max_tokens": max_token,
              "stream_options": {"include_usage": True}}
     if schema:
         corpo["response_format"] = {"type": "json_schema",
-                                    "json_schema": {"name": "passo", "strict": True, "schema": schema}}
+                                    "json_schema": {"name": nome_schema, "strict": True, "schema": schema}}
+    if logprobs:
+        corpo["logprobs"] = True
     if tools:
         corpo["tools"] = tools
-    motivo, letti, generati, finito = None, 0, 0, False
-    testo_visto = ragionamento_visto = False
-    parziali: dict[int, dict] = {}           # chiamate a strumenti, per indice: gli argomenti arrivano a pezzi
-    ultimo_senza_indice: dict = {"id": None, "indice": -1}
-    separa = _SeparaPensiero() if ragionamento else None
-    with client.stream("POST", f"{motore.url}/v1/chat/completions", json=corpo,
-                       extensions=_estensioni(traccia)) as r:
-        if _reindirizzamento(r):
-            raise RuntimeError(f"{motore.nome}: reindirizzamento (HTTP {r.status_code}) rifiutato: Verice parla solo "
-                               "con l'indirizzo configurato.")
-        if r.status_code >= 400 and _con_immagini(messaggi):
-            errore = r.read().decode("utf-8", "replace")
-            if _errore_immagini(errore):
-                raise ImmaginiNonSupportate(_messaggio_immagini(modello, _testo_errore(errore)))
-        if r.status_code >= 400 and tools:
-            errore = r.read().decode("utf-8", "replace")
-            # Errori espliciti di mancato supporto a tools/template (es. llama-server senza --jinja).
-            if _errore_strumenti_non_supportati(errore, "openai"):
-                raise StrumentiNonSupportati(f"{motore.nome}: {modello} non supporta gli strumenti "
-                                             f"(HTTP {r.status_code}: {errore[:200]})")
-        if r.status_code >= 400:
-            raise RuntimeError(f"{motore.nome}: HTTP {r.status_code}: {r.read()[:300]!r}")
-        for riga in r.iter_lines():
-            if not riga.startswith("data:"):
-                continue
-            carico = riga[5:].strip()
-            if not carico:
-                continue                      # keepalive
-            if carico == "[DONE]":
-                finito = True
-                break
-            dato = json.loads(carico)
-            if dato.get("error"):
-                errore = dato["error"]
-                testo_err = str(errore.get("message", errore) if isinstance(errore, dict) else errore)
-                if _con_immagini(messaggi) and _errore_immagini(testo_err):
-                    raise ImmaginiNonSupportate(_messaggio_immagini(modello, testo_err))
-                raise RuntimeError(f"{motore.nome}: {testo_err}")
-            if dato.get("usage"):
-                letti = dato["usage"].get("prompt_tokens") or 0
-                generati = dato["usage"].get("completion_tokens") or 0
-            for scelta in dato.get("choices") or []:
-                delta = scelta.get("delta") or {}
-                pezzo = delta.get("content") or ""
-                for i, c in enumerate(delta.get("tool_calls") or []):
-                    if not isinstance(c, dict):
-                        continue
-                    idx_raw = c.get("index")
-                    if isinstance(idx_raw, int) and not isinstance(idx_raw, bool):
-                        indice = idx_raw
-                    else:
-                        cid = c.get("id")
-                        if cid and cid != ultimo_senza_indice["id"]:
-                            indice = max(parziali, default=-1) + 1
-                            ultimo_senza_indice.update(id=cid, indice=indice)
-                        elif ultimo_senza_indice["indice"] >= 0 and i == 0:
-                            indice = ultimo_senza_indice["indice"]
+    schema_fallback = False
+    inizio = time.monotonic()
+    while True:
+        motivo, letti, generati, finito = None, 0, 0, False
+        testo_visto = ragionamento_visto = False
+        parziali: dict[int, dict] = {}           # chiamate a strumenti, per indice: gli argomenti arrivano a pezzi
+        ultimo_senza_indice: dict = {"id": None, "indice": -1}
+        separa = _SeparaPensiero() if ragionamento else None
+        logprob_valori: list[float] = []
+        tok_s_server: float | None = None
+        prompt_cache_hit: bool | None = None
+        with client.stream("POST", f"{motore.url}/v1/chat/completions", json=corpo,
+                           extensions=_estensioni(traccia)) as r:
+            if _reindirizzamento(r):
+                raise RuntimeError(f"{motore.nome}: reindirizzamento (HTTP {r.status_code}) rifiutato: Verice parla solo "
+                                   "con l'indirizzo configurato.")
+            if r.status_code >= 400:
+                errore_bytes = r.read()
+                errore = errore_bytes.decode("utf-8", "replace")
+                if _con_immagini(messaggi) and _errore_immagini(errore):
+                    raise ImmaginiNonSupportate(_messaggio_immagini(modello, _testo_errore(errore)))
+                if tools and _errore_strumenti_non_supportati(errore, "openai"):
+                    raise StrumentiNonSupportati(f"{motore.nome}: {modello} non supporta gli strumenti "
+                                                 f"(HTTP {r.status_code}: {errore[:200]})")
+                if r.status_code == 400 and "response_format" in corpo and _errore_schema_non_supportato(errore):
+                    corpo.pop("response_format")
+                    schema_fallback = True
+                    continue
+                if r.status_code == 400 and "logprobs" in corpo and _errore_logprobs_non_supportati(errore):
+                    corpo.pop("logprobs")
+                    continue
+                raise RuntimeError(f"{motore.nome}: HTTP {r.status_code}: {errore_bytes[:300]!r}")
+            for riga in r.iter_lines():
+                if not riga.startswith("data:"):
+                    continue
+                carico = riga[5:].strip()
+                if not carico:
+                    continue                      # keepalive
+                if carico == "[DONE]":
+                    finito = True
+                    break
+                dato = json.loads(carico)
+                if dato.get("error"):
+                    errore = dato["error"]
+                    testo_err = str(errore.get("message", errore) if isinstance(errore, dict) else errore)
+                    if _con_immagini(messaggi) and _errore_immagini(testo_err):
+                        raise ImmaginiNonSupportate(_messaggio_immagini(modello, testo_err))
+                    raise RuntimeError(f"{motore.nome}: {testo_err}")
+                if isinstance(dato.get("usage"), dict):
+                    usage = dato["usage"]
+                    letti = usage.get("prompt_tokens") or letti
+                    generati = usage.get("completion_tokens") or generati
+                    dettagli = usage.get("prompt_tokens_details")
+                    if isinstance(dettagli, dict) and isinstance(dettagli.get("cached_tokens"), int):
+                        prompt_cache_hit = dettagli["cached_tokens"] > 0
+                if isinstance(dato.get("timings"), dict):
+                    timings = dato["timings"]
+                    pps = timings.get("predicted_per_second")
+                    if isinstance(pps, (int, float)) and not isinstance(pps, bool) and pps > 0:
+                        tok_s_server = round(float(pps), 2)
+                    if isinstance(timings.get("cache_n"), int):
+                        prompt_cache_hit = timings["cache_n"] > 0
+                for scelta in dato.get("choices") or []:
+                    delta = scelta.get("delta") or {}
+                    pezzo = delta.get("content") or ""
+                    if logprobs and isinstance(scelta.get("logprobs"), dict):
+                        for voce_lp in scelta["logprobs"].get("content") or []:
+                            if isinstance(voce_lp, dict):
+                                lp_val = voce_lp.get("logprob")
+                                if isinstance(lp_val, (int, float)) and not isinstance(lp_val, bool) and math.isfinite(lp_val):
+                                    logprob_valori.append(float(lp_val))
+                    for i, c in enumerate(delta.get("tool_calls") or []):
+                        if not isinstance(c, dict):
+                            continue
+                        idx_raw = c.get("index")
+                        if isinstance(idx_raw, int) and not isinstance(idx_raw, bool):
+                            indice = idx_raw
                         else:
-                            indice = i
-                    voce = parziali.setdefault(indice, {"name": "", "arguments": ""})
-                    f = c.get("function") if isinstance(c.get("function"), dict) else {}
-                    nome_delta = str(f.get("name") or "")
-                    if nome_delta and nome_delta != voce["name"]:
-                        voce["name"] += nome_delta
-                    args = f.get("arguments")
-                    voce["arguments"] += json.dumps(args) if isinstance(args, dict) else (
-                        str(args) if args is not None else "")
-                if separa is not None:
-                    pensiero = delta.get("reasoning_content") or delta.get("reasoning")
-                    if isinstance(pensiero, str) and pensiero:
-                        ragionamento_visto = True
-                        yield {"tipo": "pensiero", "testo": pensiero}
-                    visti = {"testo": testo_visto, "pensiero": ragionamento_visto}
-                    yield from _eventi_separati(separa.pezzo(pezzo if isinstance(pezzo, str) else ""), visti)
-                    testo_visto, ragionamento_visto = visti["testo"], visti["pensiero"]
-                elif pezzo:
-                    testo_visto = True
-                    yield {"tipo": "testo", "testo": pezzo}
-                elif delta.get("reasoning_content") or delta.get("reasoning"):
-                    ragionamento_visto = True   # llama.cpp: reasoning_content; LM Studio: anche reasoning
-                if scelta.get("finish_reason"):
-                    motivo = scelta["finish_reason"]
+                            cid = c.get("id")
+                            if cid and cid != ultimo_senza_indice["id"]:
+                                indice = max(parziali, default=-1) + 1
+                                ultimo_senza_indice.update(id=cid, indice=indice)
+                            elif ultimo_senza_indice["indice"] >= 0 and i == 0:
+                                indice = ultimo_senza_indice["indice"]
+                            else:
+                                indice = i
+                        voce = parziali.setdefault(indice, {"name": "", "arguments": ""})
+                        f = c.get("function") if isinstance(c.get("function"), dict) else {}
+                        nome_delta = str(f.get("name") or "")
+                        if nome_delta and nome_delta != voce["name"]:
+                            voce["name"] += nome_delta
+                        args = f.get("arguments")
+                        voce["arguments"] += json.dumps(args) if isinstance(args, dict) else (
+                            str(args) if args is not None else "")
+                    if separa is not None:
+                        pensiero = delta.get("reasoning_content") or delta.get("reasoning")
+                        if isinstance(pensiero, str) and pensiero:
+                            ragionamento_visto = True
+                            yield {"tipo": "pensiero", "testo": pensiero}
+                        visti = {"testo": testo_visto, "pensiero": ragionamento_visto}
+                        yield from _eventi_separati(separa.pezzo(pezzo if isinstance(pezzo, str) else ""), visti)
+                        testo_visto, ragionamento_visto = visti["testo"], visti["pensiero"]
+                    elif pezzo:
+                        testo_visto = True
+                        yield {"tipo": "testo", "testo": pezzo}
+                    elif delta.get("reasoning_content") or delta.get("reasoning"):
+                        ragionamento_visto = True   # llama.cpp: reasoning_content; LM Studio: anche reasoning
+                    if scelta.get("finish_reason"):
+                        motivo = scelta["finish_reason"]
+        break
     if separa is not None:
         visti = {"testo": testo_visto, "pensiero": ragionamento_visto}
         yield from _eventi_separati(separa.chiudi(), visti)
@@ -752,8 +858,18 @@ def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, sc
         # Connessione chiusa senza finish_reason né [DONE]: non spacciarla per una fine normale.
         motivo = "interrotta"
         avvisi.append("Il server ha chiuso il flusso prima della fine: risposta forse incompleta.")
+    elapsed = max(0.0, time.monotonic() - inizio)
+    durata_ms = round(elapsed * 1000, 1)
+    tok_s = tok_s_server if tok_s_server is not None else (round(generati / elapsed, 2) if generati > 0 and elapsed > 0 else None)
     fine = {"tipo": "fine", "motivo": motivo or "stop", "token_letti": letti, "token_generati": generati,
-            "finestra": None, "avvisi": avvisi}
+            "finestra": None, "prompt_tokens": letti, "eval_tokens": generati,
+            "durata_ms": durata_ms, "tok_s": tok_s, "avvisi": avvisi}
+    if prompt_cache_hit is not None:
+        fine["prompt_cache_hit"] = prompt_cache_hit
+    if schema:
+        fine["schema_fallback"] = schema_fallback
+    if logprobs:
+        fine["confidenza"] = _calcola_confidenza(logprob_valori)
     if tools:
         fine["tool_calls"] = [{"name": v["name"], "arguments": _argomenti(v["arguments"])}
                               for _, v in sorted(parziali.items())]
@@ -783,12 +899,19 @@ def estrai_json(testo: str, chiave: str | None = None) -> dict | None:
     return None
 
 
-def chat_completa(motore, modello, messaggi, tools: list[dict] | None = None, **kw) -> tuple[str, dict]:
+def chat_completa(motore, modello, messaggi, tools: list[dict] | None = None, *,
+                  schema_json: dict | None = None, logprobs: bool = False, **kw) -> tuple[str, dict]:
     """Versione non in streaming: (testo, evento di fine). Con `tools` l'evento di fine porta
-    `tool_calls` (vedi chat_stream); un server che li rifiuta solleva StrumentiNonSupportati."""
+    `tool_calls` (vedi chat_stream); un server che li rifiuta solleva StrumentiNonSupportati.
+    `schema_json` attiva structured output vincolato (con fallback automatico su HTTP 400 OpenAI-compat);
+    `logprobs` raccoglie la confidenza statistica dei token dove il backend la espone."""
     parti, fine = [], {}
     if tools:
         kw["tools"] = tools
+    if schema_json is not None:
+        kw["schema_json"] = schema_json
+    if logprobs:
+        kw["logprobs"] = True
     for ev in chat_stream(motore, modello, messaggi, **kw):
         if ev["tipo"] == "testo":
             parti.append(ev["testo"])

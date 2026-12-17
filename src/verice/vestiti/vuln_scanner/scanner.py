@@ -35,6 +35,7 @@ from ...motori import AVVISO_RISPOSTA_TAGLIATA, chat_completa, estrai_json
 from .._sicurezza import adattatori_motori as AM
 from .._sicurezza import correlatore as CO
 from .._sicurezza import grafo_fatti as GF
+from .._sicurezza import sintesi_vincolata as SV
 from . import motore_scan as MS
 
 VERSIONE_SCHEMA_RISULTATI = 1
@@ -286,7 +287,7 @@ def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, t
         yield {"tipo": "fine", "avvisi": list(s.avvisi), "dettagli": {"etichetta": nome, "finding": 0}}
         return
 
-    passo, sid, esiti, digest, sintesi = 1, None, [], None, None
+    passo, sid, esiti, digest, sintesi, sintesi_md, telemetria_ia = 1, None, [], None, None, "", None
     if g is not None:
         if chiesti and s.radice:
             passo, passi = 2, passi + 1
@@ -369,29 +370,24 @@ def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, t
             passo += 1
             yield {"tipo": "stato", "passo": passo, "passi": passi,
                    "testo": f"{nome} · Il modello scrive la sintesi sui fatti raccolti…"}
-            ids = digest["id_fatti_validi"] + digest["id_catene_validi"]
-            kw |= {"schema": schema_sintesi(ids), "max_token": MAX_TOKEN_SINTESI}
-            try:
-                risposta, fine_modello = chat_completa(motore, modello, [
-                    {"role": "system", "content": PROMPT_SINTESI},
-                    {"role": "user", "content": "<<<" + MS.neutralizza(CO.testo_digest(digest)) + ">>>"}], **kw)
-                avvisi_modello += [a for a in (fine_modello or {}).get("avvisi") or []
-                                   if a != AVVISO_RISPOSTA_TAGLIATA and a not in avvisi_modello]
-                sintesi = leggi_sintesi(risposta, digest, g.maschera)
-                causa = "" if sintesi else "risposta non nel formato richiesto"
-            except Exception as e:  # noqa: BLE001 — fail-safe: fatti e catene restano
-                causa = f"{type(e).__name__}: {e}"[:200]
-            if causa:
-                avvisi_grafo.append(f"Il modello non ha scritto la sintesi ({causa}): fatti e catene restano completi.")
-            elif sintesi["verifica"]["non_supportati"]:
-                avvisi_grafo.append("La sintesi del modello cita riferimenti che non hanno una ricevuta: "
-                                    + ", ".join(x["riferimento"] for x in sintesi["verifica"]["non_supportati"][:10])
-                                    + ". Sono segnati nel testo: non trattarli come fatti.")
+            ris_sintesi = SV.esegui_sintesi_vincolata(
+                motore, modello, digest, maschera=g.maschera, chat=chat_completa,
+                max_token=SV.MAX_TOKEN_SINTESI, temperatura=0.0, timeout=TIMEOUT,
+                finestra=finestra, traccia=traccia,
+            )
+            sintesi = ris_sintesi["sintesi"]
+            sintesi_md = ris_sintesi["markdown"]
+            telemetria_ia = ris_sintesi["telemetria_ia"]
+            for a in ris_sintesi["avvisi"]:
+                if a not in avvisi_grafo:
+                    avvisi_grafo.append(a)
     elif analisi == "solo_regole":
         passi = passo + 1
     else:                                   # Con IA ma le regole non hanno trovato niente da rivedere
         revisione["non_necessaria"] = True
         passi = passo + (1 if g is not None else 2)
+    if g is not None and telemetria_ia is None:
+        telemetria_ia = SV.telemetria_non_necessaria(modello if analisi == "con_ia" else None)
     yield {"tipo": "stato", "testo": f"{nome} · Scrivo il rapporto…", "passo": passi, "passi": passi}
 
     avvisi = list(s.avvisi) + avvisi_grafo
@@ -419,7 +415,8 @@ def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, t
         usati = _motori_per_rapporto(esiti, s.finding)
         parziale = s.troncato_per_tetto or any(e["stato"] in ("errore", "timeout") for e in esiti)
         g.chiudi_scansione(sid, usati, "parziale" if parziale else "completa")
-        esito["grafo"] = {"motori": usati, "catene": g.catene(sid), "sintesi": sintesi}
+        esito["grafo"] = {"motori": usati, "catene": g.catene(sid), "sintesi": sintesi,
+                          "sintesi_md": sintesi_md, "telemetria_ia": telemetria_ia}
     yield {"tipo": "testo", "testo": riepilogo_chat(esito)}
     fine = {"tipo": "fine", "avvisi": avvisi,
             "dettagli": {"etichetta": nome, "ambito": ambito, "analisi": analisi, "finding": len(s.finding),
@@ -427,8 +424,11 @@ def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, t
             "artefatti": [{"nome": "report_vuln_scan.md", "contenuto": rapporto_md(esito)},
                           {"nome": "risultati_vuln_scan.json", "contenuto": json.dumps(esito, ensure_ascii=False, indent=2)}]}
     if g is not None:
+        extra_grafo = {"sintesi": sintesi, "telemetria_ia": telemetria_ia}
+        if sintesi_md:
+            extra_grafo["sintesi_md"] = sintesi_md
         fine["artefatti"].append({"nome": "grafo_sicurezza.json", "contenuto": json.dumps(
-            g.esporta(sid) | {"sintesi": sintesi}, ensure_ascii=False, indent=2)})
+            g.esporta(sid) | extra_grafo, ensure_ascii=False, indent=2)})
     if finestra and revisione["eseguita"]:
         fine["num_ctx"] = finestra
     yield fine
@@ -551,7 +551,9 @@ def _chat_grafo(grafo: dict | None) -> list[str]:
     if not grafo:
         return []
     righe = []
-    if grafo["sintesi"]:
+    if grafo.get("sintesi_md"):
+        righe += ["", "**Sintesi sui fatti raccolti**", "", grafo["sintesi_md"]]
+    elif grafo.get("sintesi"):
         righe += ["", "**Sintesi del modello sui fatti raccolti**", "", *_righe_sintesi(grafo["sintesi"])]
     if grafo["catene"]:
         righe += ["", "**Catene di rischio** (calcolate, senza modello)", "",
@@ -651,7 +653,9 @@ def rapporto_md(esito: dict) -> str:
     if grafo := esito.get("grafo"):
         righe += ["## Grafo dei fatti", "", f"**Motori** — {riga_motori(grafo['motori'])}", ""]
         righe += ["### Catene di rischio", ""] + (_righe_catene(grafo["catene"], passi=True) or ["Nessuna catena trovata."]) + [""]
-        if grafo["sintesi"]:
+        if grafo.get("sintesi_md"):
+            righe += ["### Sintesi sui fatti raccolti", "", grafo["sintesi_md"], ""]
+        elif grafo.get("sintesi"):
             righe += ["### Sintesi del modello", "", *_righe_sintesi(grafo["sintesi"]), ""]
         righe += ["Gli estratti con la loro impronta SHA-256 stanno in `grafo_sicurezza.json`.", ""]
     righe += ["## Materiale analizzato", ""]

@@ -703,9 +703,12 @@ def test_la_sintesi_riceve_solo_il_digest_e_le_invenzioni_si_annotano(tmp_path, 
                          "priorita": [{"id": "F99", "perche": "inventato", "azione": "niente"},
                                       {"id": "F1", "perche": "vero", "azione": "togli eval"}]})
     ev, file, g = _esegui(tmp_path, f"PATH: {progetto}")
-    r, = m.richieste_sintesi
+    assert len(m.richieste_sintesi) == 2                                         # tentativo 1 + 1 retry mirato (Fase 2)
+    r = m.richieste_sintesi[0]
     ids = {f["id"] for f in g["fatti"]} | {c["id"] for c in g["catene"]}
-    assert set(r["schema"]["properties"]["priorita"]["items"]["properties"]["id"]["enum"]) <= ids
+    schema = r.get("schema_json") or r["schema"]
+    prop_id = schema["properties"]["priorita"]["items"]["properties"]
+    assert set((prop_id.get("id_rif") or prop_id["id"])["enum"]) <= ids
     utente = r["messaggi"][1]["content"]
     assert utente.startswith("<<<") and "F1" in utente and not [s for s in SEGRETI[:3] if s in utente]
     assert g["sintesi"]["verifica"]["promossa"] is False

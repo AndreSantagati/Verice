@@ -68,8 +68,8 @@
               "etichetta_testo": "Descrizione",
               "segnaposto": "es. Valutazione a quattro fasi: beni, scenari di minaccia, valutazione con probabilità e impatto su tre livelli, trattamento.",
               "etichetta_file": "Documento (facoltativo)",
-              "accetta": ".pdf,.docx,.md,.markdown,.txt",
-              "aiuto_file": "PDF, Word, Markdown o testo, al massimo 10 MB.",
+              "accetta": ".pdf,.docx,.csv,.xlsx,.md,.markdown,.txt",
+              "aiuto_file": "PDF, Word, Excel, CSV, Markdown o testo, al massimo 10 MB.",
               "bottone": "Analizza e prepara bozza",
               "annulla": "Annulla",
               "riepilogo": "Bozza pronta: controlla e salva",
@@ -117,8 +117,8 @@
     ],
     "file": {
       "etichetta": "Documenti",
-      "accetta": ".pdf,.docx,.md,.markdown,.txt",
-      "nota": "PDF, Word, Markdown o testo. Restano su questo computer."
+      "accetta": ".pdf,.docx,.csv,.xlsx,.md,.markdown,.txt",
+      "nota": "PDF, Word, Excel, CSV, Markdown o testo. Restano su questo computer."
     }
   },
   "contesto_progetto": true,

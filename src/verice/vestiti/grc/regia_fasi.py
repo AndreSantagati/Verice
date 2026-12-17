@@ -30,6 +30,7 @@ from regia.rischio import RIF, ErroreRegia, Regia, pulisci_sezione
 
 from ... import documenti_mirati as DM
 from ... import indice_progetto as IP
+from . import confronto_passi as CP
 from . import definizioni as D
 from . import riferimento as RF
 
@@ -993,12 +994,51 @@ class RevisoreBozza(_Base):
     VERSIONE = "revisione-2"
 
     def __init__(self, chiama, pagine, bozza_nome, bozza_testo, definizione, sistema, ambito, riferimento=None,
-                 budget=None, **kw):
+                 budget=None, *, max_coppie_confronto: int = CP.MAX_COPPIE_PREDEFINITO,
+                 doppia_direzione: bool = False, **kw):
         super().__init__(chiama, pagine, definizione, sistema, ambito, riferimento, budget, **kw)
         self.bozza_nome, self.bozza = bozza_nome, bozza_testo
+        self.max_coppie_confronto = max_coppie_confronto
+        self.doppia_direzione = doppia_direzione
         self._blocchi_per_id: dict[str, dict] = {}
         self.SISTEMA = self.SISTEMA.replace("una fase alla volta", "per rivedere la bozza di un analista, una "
                                                                     "sezione alla volta")
+
+    def _confronta_bozza_e_documenti(self) -> dict:
+        vuoto = {"conflitti": [], "coppie_valutate": 0, "confermati": 0, "da_verificare": 0,
+                 "da_verificare_visivo": False}
+        if self.max_coppie_confronto <= 0 or not (self.bozza or "").strip():
+            return vuoto
+        ind_bozza = _costruisci_indice_documenti({self.bozza_nome: self.bozza})
+        blocchi_bozza = []
+        for idx, n in enumerate(ind_bozza.get("nodi") or (), 1):
+            blocchi_bozza.append(dict(n) | {"id_breve": f"BZ{idx}"})
+        blocchi_prod = []
+        for idx, n in enumerate(self.indice_doc.get("nodi") or (), 1):
+            id_b = str(n.get("id_provenienza") or f"B{idx}").upper()
+            blocchi_prod.append(dict(n) | {"id_breve": id_b})
+        if not blocchi_bozza or not blocchi_prod:
+            return vuoto
+
+        def _chiama_confronto(sistema, utente, schema=None):
+            self._controlla_budget()
+            r = self.chiama(sistema, utente, schema=schema)
+            traccia = {k: v for k, v in r.items() if k != "testo"} | {
+                "fase": "confronto", "tentativo": 0, "esito": "ok",
+            }
+            self.tracce.append(traccia)
+            return r
+
+        try:
+            return CP.esegui_confronto_passi(
+                blocchi_bozza,
+                blocchi_prod,
+                _chiama_confronto,
+                max_coppie=self.max_coppie_confronto,
+                doppia_direzione=self.doppia_direzione,
+            )
+        except (ErroreRegia, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+            return vuoto
 
     def regola(self, titolo: str) -> str:
         for f in self.d.get("fasi") or []:
@@ -1143,11 +1183,29 @@ class RevisoreBozza(_Base):
                     ]
                 r["problema"], r["correzione"] = self.cita(r["problema"]), self.cita(r["correzione"])
             s["giudizio"] = self.cita(s["giudizio"])
-        telemetria = self.telemetria_ia()
+        res_confronto = (
+            self._confronta_bozza_e_documenti()
+            if not budget else
+            {"conflitti": [], "coppie_valutate": 0, "confermati": 0, "da_verificare": 0, "da_verificare_visivo": False}
+        )
+        if res_confronto.get("da_verificare_visivo"):
+            self._da_verificare_visivo = True
+        telemetria = self.telemetria_ia() | {
+            "conflitti_rilevati": len(res_confronto["conflitti"]),
+            "conflitti_confermati": res_confronto["confermati"],
+            "conflitti_da_verificare": res_confronto["da_verificare"],
+            "coppie_confronto_valutate": res_confronto["coppie_valutate"],
+        }
         revisione = {"formato": 1, "tipo": "revisione_bozza", "metodologia": {"id": self.d["id"], "nome": self.d["nome"],
                                                                             "con_matrice": self.con_matrice},
                      "bozza": self.bozza_nome, "sistema": self.sistema_nome, "stato": stato, "motivi_parziale": motivi,
-                     "controlli": controlli, "sezioni": sezioni, "riferimento": bool(self.riferimento),
+                     "controlli": controlli, "sezioni": sezioni, "conflitti": res_confronto["conflitti"],
+                     "confronto_passi": {
+                         "coppie_valutate": res_confronto["coppie_valutate"],
+                         "confermati": res_confronto["confermati"],
+                         "da_verificare": res_confronto["da_verificare"],
+                     },
+                     "riferimento": bool(self.riferimento),
                      "telemetria_ia": telemetria}
         return self.monta(revisione), {"braccio": "revisione-bozza", "versione": self.VERSIONE,
                                        "metodologia": self.d["id"], "stato": stato, "motivi_parziale": motivi,
@@ -1182,6 +1240,27 @@ class RevisoreBozza(_Base):
                 parti.append("Nessun rilievo.")
             for r in s["rilievi"]:
                 parti.append(f"- **{r['tipo'].capitalize()}.** {r['problema']}\n  **Correzione:** {r['correzione']}")
+        conflitti = rev.get("conflitti") or []
+        if conflitti:
+            parti += ["", "## Conflitti tra bozza e documenti", ""]
+            for cf in conflitti:
+                etichetta_stato = "Confermato" if cf.get("stato") == "confermata" else "Da verificare"
+                note_extra = []
+                if cf.get("da_verificare_visivo"):
+                    note_extra.append("estratto visivo da verificare")
+                if cf.get("motivo_degrado"):
+                    note_extra.append(cf["motivo_degrado"])
+                coda = f" ({'; '.join(note_extra)})" if note_extra else ""
+                parti.append(
+                    f"- **{cf['id']} — {etichetta_stato}** (`[{cf['id_a']}]` {cf['file_a']} vs "
+                    f"`[{cf['id_b']}]` {cf['file_b']}){coda}: {cf['motivazione']}"
+                )
+                if cf.get("span_a"):
+                    stato_a = "" if cf.get("span_a_verificato", True) else " [non riscontrato]"
+                    parti.append(f"  - **Bozza `[{cf['id_a']}]`:** «{cf['span_a']}»{stato_a}")
+                if cf.get("span_b"):
+                    stato_b = "" if cf.get("span_b_verificato", True) else " [non riscontrato]"
+                    parti.append(f"  - **Documento `[{cf['id_b']}]`:** «{cf['span_b']}»{stato_b}")
         tel = rev.get("telemetria_ia") or {}
         if (tel.get("confidenza") or {}).get("confidenza_bassa"):
             parti += ["", "> ⚠ Confidenza modello bassa su una o più sezioni (logprobs): verifica i rilievi con attenzione."]

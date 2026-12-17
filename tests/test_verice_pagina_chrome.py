@@ -1974,7 +1974,7 @@ def test_nuova_metodologia_tre_corsie_crea_con_ia_matrice_chiusa_e_salvataggio(p
     assert schede == {"piede": ["＋ Nuova metodologia"],
                       "schede": [["Crea con IA", "true"], ["Modello pronto", "false"], ["Importa", "false"]],
                       "titolo": "Crea da documento o descrizione (con IA)", "bottone": "Analizza e prepara bozza",
-                      "accetta": ".pdf,.docx,.md,.markdown,.txt"}
+                      "accetta": ".pdf,.docx,.csv,.xlsx,.md,.markdown,.txt"}
     _scene_temi(pagina, "crea con IA")
     analisi = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
       $("#gn-avvia").click(); await aspetta(() => $("#gestione .gestione-errore").textContent);
@@ -2168,7 +2168,7 @@ def test_scegli_file_in_italiano_nel_modulo_principale(pagina):
       visibili: [...document.querySelectorAll("input[type=file]")].filter((i) => i.checkVisibility()).length }))()"""))
     assert prima == {"etichetta": "Documenti", "bottone": "Scegli file", "nome": "Nessun file scelto", "nascosto": True,
                      "gruppo": ["group", "m-file-etichetta"], "nomeAccessibile": "m-file-etichetta m-file-scegli",
-                     "descrizione": "m-file-nome", "multipli": True, "accetta": ".pdf,.docx,.md,.markdown,.txt",
+                     "descrizione": "m-file-nome", "multipli": True, "accetta": ".pdf,.docx,.csv,.xlsx,.md,.markdown,.txt",
                      "visibili": 0}
     _scene_temi(pagina, "modulo senza file")
     dopo = json.loads(pagina.valuta("""(() => {

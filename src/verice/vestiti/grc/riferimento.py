@@ -80,10 +80,52 @@ def carica(cartella_dati: Path, mid: str) -> dict | None:
     return indice | {"avvisi": []}
 
 
-def passaggi(indice: dict | None, domanda: str, budget: int = 3500) -> str:
-    """I passaggi più pertinenti alla domanda (indice dei titoli + BM25 + rimandi), entro `budget` caratteri.
-    Stringa vuota senza indice."""
+def passaggi_dettagliati(
+    indice: dict | None,
+    domanda: str,
+    budget: int = 3500,
+    *,
+    funzione_embedding=None,
+    cache_embedding=None,
+    modello_embed: str = "embed-locale",
+) -> dict:
+    """Passaggi pertinenti + metadati di recupero (`modalita_recupero`, `selezionati`, `rimandi_aggiunti`)."""
     if not indice:
-        return ""
-    sel = IP.seleziona_contesto(indice, "riferimento", domanda, budget)
-    return f"{NOTA_DATI}\n{sel['testo']}" if sel["testo"] else ""
+        return {"testo": "", "modalita_recupero": "bm25_1salto", "selezionati": [], "rimandi_aggiunti": []}
+    sel = IP.seleziona_contesto(
+        indice,
+        "riferimento",
+        domanda,
+        budget,
+        funzione_embedding=funzione_embedding,
+        cache_embedding=cache_embedding,
+        modello_embed=modello_embed,
+    )
+    testo = f"{NOTA_DATI}\n{sel['testo']}" if sel["testo"] else ""
+    return {
+        "testo": testo,
+        "modalita_recupero": sel.get("modalita_recupero") or "bm25_1salto",
+        "selezionati": list(sel.get("selezionati") or ()),
+        "rimandi_aggiunti": list(sel.get("rimandi_aggiunti") or ()),
+    }
+
+
+def passaggi(
+    indice: dict | None,
+    domanda: str,
+    budget: int = 3500,
+    *,
+    funzione_embedding=None,
+    cache_embedding=None,
+    modello_embed: str = "embed-locale",
+) -> str:
+    """I passaggi più pertinenti alla domanda (indice dei titoli + BM25/RRF + rimandi), entro `budget` caratteri.
+    Stringa vuota senza indice."""
+    return passaggi_dettagliati(
+        indice,
+        domanda,
+        budget,
+        funzione_embedding=funzione_embedding,
+        cache_embedding=cache_embedding,
+        modello_embed=modello_embed,
+    )["testo"]

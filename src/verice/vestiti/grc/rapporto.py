@@ -48,6 +48,9 @@ from pathlib import Path
 
 import httpx
 
+from ... import allegati as AL
+from ... import figure_doc as FD
+from ... import motori as M
 from ...conversazioni import adesso
 from ...motori import Motore, Scaricamento, _client_locale, chat_stream, token_minimi
 from ...artefatti import Artefatti
@@ -63,7 +66,7 @@ METODOLOGIE = Path(__file__).parent / "metodologie"
 # I dati della regia del banco A per la NIST (colonne della Table I-5 ed estratto): la NIST integrata
 # (`definizioni.PREDEFINITA`) li usa così come sono, e i banchi li caricano con questo id.
 METODOLOGIA_BANCO = "nist-sp800-30r1"
-ESTENSIONI = (".md", ".markdown", ".txt", ".pdf", ".docx")
+ESTENSIONI = (".md", ".markdown", ".txt", ".pdf", ".docx", ".csv", ".xlsx")
 MAX_BYTE_FILE = 50 * 1024 * 1024
 MAX_BYTE_TOTALI = 200 * 1024 * 1024
 MAX_FILE = 40
@@ -271,11 +274,96 @@ def _con_python_docx(percorso: Path) -> str:
     return "\n\n".join(righe)
 
 
-def in_markdown(percorso: Path, annulla: threading.Event | None = None) -> tuple[str, str]:
-    """(testo Markdown, come è stato convertito)."""
+_RE_FIGURA_NEL_TESTO = re.compile(r"\[Figura\s+(IMG\d+)\b", re.IGNORECASE)
+
+
+def rileva_figure_documento(percorso: Path, testo_estratto: str = "") -> dict:
+    """Rilevamento deterministico delle figure (.docx/.pdf) e degli eventuali estratti visivi [Figura IMG#]."""
     est = percorso.suffix.lower()
+    dati = percorso.read_bytes()
+    info = {
+        "figure_rilevate": 0,
+        "pagine_con_figure": [],
+        "pagine_scansionate": [],
+        "avvisi": [],
+    }
+    if est == ".docx":
+        ris = FD.rileva_figure_docx(percorso.name, dati)
+        info["figure_rilevate"] = int(ris.get("figure_rilevate") or 0)
+        info["avvisi"] = [f"{percorso.name}: {a}" for a in (ris.get("avvisi") or [])]
+    elif est == ".pdf":
+        ris = FD.rileva_figure_pdf(percorso.name, dati)
+        info["figure_rilevate"] = int(ris.get("figure_rilevate") or 0)
+        info["pagine_con_figure"] = list(ris.get("pagine_con_figure") or [])
+        info["pagine_scansionate"] = list(ris.get("pagine_scansionate") or [])
+        info["avvisi"] = [f"{percorso.name}: {a}" for a in (ris.get("avvisi") or [])]
+    img_ids = list(dict.fromkeys(m.group(1).upper() for m in _RE_FIGURA_NEL_TESTO.finditer(testo_estratto or "")))
+    return {
+        "file": percorso.name,
+        "figure_rilevate": max(info["figure_rilevate"], len(img_ids)),
+        "pagine_con_figure": info["pagine_con_figure"],
+        "pagine_scansionate": info["pagine_scansionate"],
+        "figure_analizzate": len(img_ids),
+        "estratti_visivi": img_ids,
+        "da_verificare_visivo": bool(img_ids),
+        "avvisi": info["avvisi"],
+    }
+
+
+def in_markdown(
+    percorso: Path,
+    annulla: threading.Event | None = None,
+    *,
+    includi_struttura: bool = False,
+) -> tuple[str, str]:
+    """(testo Markdown, come è stato convertito). Con `includi_struttura=True` usa l'estrazione
+    strutturata Tappa 2A preservando `[Tabella T#]` e blocchi atomici."""
+    est = percorso.suffix.lower()
+    dati = percorso.read_bytes()
     if est in (".md", ".markdown", ".txt"):
-        return _testo_semplice(percorso.read_bytes()), "testo"
+        return _testo_semplice(dati), "testo"
+    if est == ".csv":
+        if includi_struttura:
+            try:
+                estr = AL.estrai_allegato(
+                    percorso.name,
+                    dati,
+                    max_caratteri=None,
+                    max_byte_testo=MAX_BYTE_FILE,
+                    max_byte_documento=MAX_BYTE_FILE,
+                    includi_struttura=True,
+                )
+            except AL.ErroreAllegato as e:
+                raise ErroreRapporto(f"{percorso.name}: {e}") from None
+            return estr["testo"], "csv-strutturato"
+        return _testo_semplice(dati), "testo"
+    if est == ".xlsx":
+        try:
+            estr = AL.estrai_allegato(
+                percorso.name,
+                dati,
+                max_caratteri=None,
+                max_byte_testo=MAX_BYTE_FILE,
+                max_byte_documento=MAX_BYTE_FILE,
+                includi_struttura=True,
+            )
+        except AL.ErroreAllegato as e:
+            raise ErroreRapporto(f"{percorso.name}: {e}") from None
+        return estr["testo"], "xlsx-strutturato"
+    if includi_struttura and est in (".pdf", ".docx"):
+        try:
+            estr = AL.estrai_allegato(
+                percorso.name,
+                dati,
+                max_caratteri=None,
+                max_byte_testo=MAX_BYTE_FILE,
+                max_byte_documento=MAX_BYTE_FILE,
+                numera_pagine=True,
+                includi_struttura=True,
+            )
+        except AL.ErroreAllegato as e:
+            raise ErroreRapporto(f"{percorso.name}: {e}") from None
+        return estr["testo"], "docx-strutturato" if est == ".docx" else "pdf-strutturato"
     md = _con_docling(percorso, annulla)
     if md is not None:
         return md, "docling"
@@ -373,7 +461,7 @@ def in_pagine(nome: str, testo: str, massimo: int = MAX_CARATTERI_PAGINA) -> dic
 
 def chiamante(motore: Motore, modello: str, annulla: threading.Event, *, finestra: int = FINESTRA,
               max_token: int = MAX_TOKEN, timeout: float = TIMEOUT_CHIAMATA, stream=chat_stream, registra=None,
-              temperatura: float = 0.2):
+              temperatura: float = 0.2, logprobs: bool = False, usa_schema_json: bool = False):
     """La funzione `chiama(sistema, utente, schema=None)` che la regia si aspetta.
 
     I guasti del server diventano RuntimeError, che la regia trasforma in un
@@ -405,20 +493,43 @@ def chiamante(motore: Motore, modello: str, annulla: threading.Event, *, finestr
         # shutdown() + close() del socket (Scaricamento._chiudi): shutdown sblocca la recv su macOS
         # e Linux, close() su Windows (misurato il 4/12 sul PC, Python 3.14.5).
         controllo = Scaricamento()
-        eventi = stream(motore, modello, messaggi, temperatura=temperatura, max_token=max_token, client=client,
-                        tetto_finestra=finestra, finestra=finestra, schema=schema, timeout=timeout,
-                        traccia=controllo.traccia)
+        usa_completa = usa_schema_json and stream is chat_stream
+        eventi = None
+        if not usa_completa:
+            extra_kw = {"schema_json": schema, "logprobs": logprobs} if (usa_schema_json or logprobs) else {}
+            eventi = stream(motore, modello, messaggi, temperatura=temperatura, max_token=max_token, client=client,
+                            tetto_finestra=finestra, finestra=finestra, schema=schema, timeout=timeout,
+                            traccia=controllo.traccia, **extra_kw)
         registra(controllo.annulla)
         if annulla.is_set():
             controllo.annulla()     # annullato fra il controllo iniziale e registra(): si chiude da qui
         try:
-            for ev in eventi:
+            if usa_completa:
+                testo_c, fine = M.chat_completa(
+                    motore,
+                    modello,
+                    messaggi,
+                    temperatura=temperatura,
+                    max_token=max_token,
+                    client=client,
+                    tetto_finestra=finestra,
+                    finestra=finestra,
+                    schema_json=schema,
+                    logprobs=logprobs,
+                    timeout=timeout,
+                    traccia=controllo.traccia,
+                )
                 if annulla.is_set():
                     raise Annullato()
-                if ev["tipo"] == "testo":
-                    parti.append(ev["testo"])
-                else:
-                    fine = ev
+                parti.append(testo_c)
+            else:
+                for ev in eventi:
+                    if annulla.is_set():
+                        raise Annullato()
+                    if ev["tipo"] == "testo":
+                        parti.append(ev["testo"])
+                    else:
+                        fine = ev
         except Annullato:
             raise
         except Exception as e:
@@ -429,7 +540,8 @@ def chiamante(motore: Motore, modello: str, annulla: threading.Event, *, finestr
             raise
         finally:
             registra(None)
-            eventi.close()          # chiude la connessione: il server smette di generare
+            if eventi is not None:
+                eventi.close()      # chiude la connessione: il server smette di generare
             client.close()
         motivo = fine.get("motivo")
         letti, scritti = fine.get("token_letti") or 0, fine.get("token_generati") or 0
@@ -441,8 +553,16 @@ def chiamante(motore: Motore, modello: str, annulla: threading.Event, *, finestr
         if motore.tipo == "ollama" and letti + scritti >= finestra:
             raise RuntimeError(f"Ollama: {letti} token letti + {scritti} scritti ≥ num_ctx {finestra}: "
                                "prompt o risposta probabilmente troncati")
-        return {"testo": "".join(parti), "fine": motivo, "token_in": letti or None, "token_out": scritti or None,
-                "schema_imposto": bool(schema), "secondi": round(time.monotonic() - inizio, 2)}
+        esito = {"testo": "".join(parti), "fine": motivo, "token_in": letti or None, "token_out": scritti or None,
+                 "schema_imposto": bool(schema), "secondi": round(time.monotonic() - inizio, 2)}
+        if usa_schema_json or logprobs or "schema_fallback" in fine or "confidenza" in fine:
+            esito["schema_fallback"] = bool(fine.get("schema_fallback", False))
+            esito["schema_vincolato"] = bool(schema) and not esito["schema_fallback"]
+            if isinstance(fine.get("confidenza"), dict):
+                esito["confidenza"] = fine["confidenza"]
+            if fine.get("avvisi"):
+                esito["avvisi"] = list(fine["avvisi"])
+        return esito
     return chiama
 
 
@@ -475,6 +595,11 @@ def _intestazione(info: dict, lavoro: "Lavoro") -> str:
     convertiti = {n: c for n, c in lavoro.conversioni.items() if c != "testo"}
     if convertiti:
         righe += ["", "Documenti convertiti: " + "; ".join(f"{n} ({c})" for n, c in convertiti.items())]
+    avvisi_fig = (lavoro.figure_info or {}).get("avvisi") or []
+    if avvisi_fig:
+        righe.append("")
+        for av in avvisi_fig:
+            righe.append(f"> ⚠ {av}")
     if info.get("braccio") == "regia-fasi":
         senza = not D.con_matrice(lavoro.definizione or {})
         nota = ("Il documento è stato scritto fase per fase. Le citazioni [fonte: …] sono frasi letterali dei tuoi "
@@ -506,6 +631,11 @@ def _intestazione_revisione(info: dict, lavoro: "Lavoro") -> str:
     if info.get("stato") != "verificato":
         righe += ["", "> ⚠ Alcune sezioni non sono state riviste dal modello:"]
         righe += [f"> - {m}" for m in info.get("motivi_parziale") or []]
+    avvisi_fig = (lavoro.figure_info or {}).get("avvisi") or []
+    if avvisi_fig:
+        righe.append("")
+        for av in avvisi_fig:
+            righe.append(f"> ⚠ {av}")
     cosa = ("valutazioni rispetto alla matrice" if D.con_matrice(lavoro.definizione or {})
             else "stati delle verifiche")
     righe += ["", f"I controlli automatici (sezioni, {cosa}, riferimenti) li ha fatti il "
@@ -577,6 +707,15 @@ class Lavoro:
         self.file: dict[str, int] = {}
         self.conversioni: dict[str, str] = {}
         self.pagine: dict[str, str] = {}
+        self.documenti_testo: dict[str, str] = {}
+        self.figure_info: dict = {
+            "figure_rilevate": 0,
+            "figure_analizzate": 0,
+            "estratti_visivi": [],
+            "da_verificare_visivo": False,
+            "avvisi": [],
+            "dettagli": [],
+        }
         self.risultato: dict | None = None
         self.annulla = threading.Event()
         self.regia = None
@@ -612,7 +751,8 @@ class Lavoro:
 class Rapporti:
     """I lavori in memoria; rapporti e diari su disco in <dati>/rapporti/<id>/."""
 
-    def __init__(self, cartella: Path, archivio, regia=None, stream=chat_stream, regia_metodologia=None):
+    def __init__(self, cartella: Path, archivio, regia=None, stream=chat_stream, regia_metodologia=None, *,
+                 funzione_embedding=None, cache_embedding=None, modello_embed: str = "embed-locale"):
         self.cartella_dati = Path(cartella)
         self.cartella = Path(cartella) / "rapporti"
         self.archivio = archivio
@@ -620,9 +760,18 @@ class Rapporti:
         self._regia = regia            # per le prove: una classe compatibile con RegiaIntera (solo NIST)
         self._regia_metodologia = regia_metodologia     # per le prove: le altre metodologie
         self._stream = stream          # per le prove: un server di modelli finto
+        self._funzione_embedding = funzione_embedding
+        self._cache_embedding = cache_embedding
+        self._modello_embed = modello_embed
         self.lavori: dict[str, Lavoro] = {}
         self._lock = threading.Lock()
-        self.generatore = Generatore(stream, occupato=lambda: self._attivo() is not None)
+        self.generatore = Generatore(
+            stream,
+            occupato=lambda: self._attivo() is not None,
+            funzione_embedding=funzione_embedding,
+            cache_embedding=cache_embedding,
+            modello_embed=modello_embed,
+        )
 
     def _attivo(self) -> Lavoro | None:
         return next((l for l in self.lavori.values() if l.stato in ("conversione", "in_corso")), None)
@@ -752,17 +901,46 @@ class Rapporti:
     def _converti(self, l: Lavoro) -> dict[str, str]:
         """Le pagine dei documenti del prodotto. In «revisiona» la bozza resta fuori (si cita il prodotto,
         non la bozza) e il suo testo va in `l.testo_bozza`."""
+        usa_struttura = (l.modalita == "revisiona") or (l.metodologia != D.PREDEFINITA)
         pagine = {}
+        tot_figure = 0
+        tot_analizzate = 0
+        estratti_visivi: list[str] = []
+        avvisi_fig: list[str] = []
+        dettagli_fig: list[dict] = []
         for nome in list(l.file):
             if l.annulla.is_set():
                 raise Annullato()
             l.fase = f"conversione di {nome}"
-            md, come = in_markdown(l.cartella / "documenti" / nome, l.annulla)
+            percorso = l.cartella / "documenti" / nome
+            md, come = in_markdown(percorso, l.annulla, includi_struttura=usa_struttura)
             l.conversioni[nome] = come
             if nome == l.bozza_file:
                 l.testo_bozza = md.replace("\r\n", "\n")
                 continue
+            md_norm = md.replace("\r\n", "\n")
+            l.documenti_testo[nome] = md_norm
+            if usa_struttura:
+                finfo = rileva_figure_documento(percorso, md_norm)
+                tot_figure += finfo["figure_rilevate"]
+                tot_analizzate += finfo["figure_analizzate"]
+                for img_id in finfo["estratti_visivi"]:
+                    if img_id not in estratti_visivi:
+                        estratti_visivi.append(img_id)
+                for av in finfo["avvisi"]:
+                    if av not in avvisi_fig:
+                        avvisi_fig.append(av)
+                if finfo["figure_rilevate"] or finfo["estratti_visivi"] or finfo["pagine_scansionate"]:
+                    dettagli_fig.append(finfo)
             pagine |= in_pagine(nome, md)
+        l.figure_info = {
+            "figure_rilevate": tot_figure,
+            "figure_analizzate": tot_analizzate,
+            "estratti_visivi": estratti_visivi,
+            "da_verificare_visivo": bool(estratti_visivi),
+            "avvisi": avvisi_fig,
+            "dettagli": dettagli_fig,
+        }
         if not pagine:
             raise ErroreRapporto("i documenti non contengono testo leggibile")
         if l.modalita == "revisiona" and not l.testo_bozza.strip():
@@ -781,22 +959,38 @@ class Rapporti:
             l.pagine = self._converti(l)
             if l.annulla.is_set():
                 raise Annullato()
-            chiama = chiamante(l.motore, l.modello, l.annulla, stream=self._stream, registra=registra)
             riferimento = RF.carica(self.cartella_dati, l.metodologia) if l.metodologia not in D.RISERVATI else None
             if l.modalita == "revisiona" or (l.definizione.get("fasi") and l.metodologia != D.PREDEFINITA):
                 from .regia_fasi import RegiaFasi, RevisoreBozza
+                chiama = chiamante(
+                    l.motore,
+                    l.modello,
+                    l.annulla,
+                    stream=self._stream,
+                    registra=registra,
+                    logprobs=True,
+                    usa_schema_json=True,
+                )
                 l.fase, l.stato = "", "in_corso"
+                extra_fasi = {
+                    "documenti_testo": l.documenti_testo,
+                    "figure_info": l.figure_info,
+                    "funzione_embedding": self._funzione_embedding,
+                    "cache_embedding": self._cache_embedding,
+                    "modello_embed": self._modello_embed,
+                }
                 if l.modalita == "revisiona":
                     l.regia = RevisoreBozza(chiama, l.pagine, l.bozza_file, l.testo_bozza, l.definizione, l.sistema,
-                                            l.ambito, riferimento, budget={"secondi": SECONDI_REGIA})
+                                            l.ambito, riferimento, budget={"secondi": SECONDI_REGIA}, **extra_fasi)
                 else:
                     l.regia = RegiaFasi(chiama, l.pagine, l.definizione, l.sistema, l.ambito, riferimento,
-                                        budget={"secondi": SECONDI_REGIA})
-                if not l.regia.frasi:
+                                        budget={"secondi": SECONDI_REGIA}, **extra_fasi)
+                if not l.regia.frasi and not getattr(l.regia, "blocchi_disponibili", False):
                     raise ErroreRapporto("nei documenti non ci sono frasi citabili (testo vuoto o solo tabelle e codice)")
                 testo, info = l.regia.esegui()
                 l.risultato, finale = info, "completato"
                 return
+            chiama = chiamante(l.motore, l.modello, l.annulla, stream=self._stream, registra=registra)
             if l.metodologia == D.PREDEFINITA:
                 # NIST: la regia del banco A con i suoi dati e la sua richiesta, invariate.
                 metodologia, estratto = carica_metodologia(METODOLOGIA_BANCO)
@@ -811,7 +1005,14 @@ class Rapporti:
                 if riferimento:
                     # Senza fasi: i passaggi del documento di riferimento più vicini all'ambito, una volta
                     # nell'estratto (che va in ogni prompt della regia).
-                    estratto += "\n\n" + RF.passaggi(riferimento, f"{l.ambito} {l.definizione['descrizione']}", 3000)
+                    estratto += "\n\n" + RF.passaggi(
+                        riferimento,
+                        f"{l.ambito} {l.definizione['descrizione']}",
+                        3000,
+                        funzione_embedding=self._funzione_embedding,
+                        cache_embedding=self._cache_embedding,
+                        modello_embed=self._modello_embed,
+                    )
                 testo_richiesta = D.richiesta(l.definizione, l.sistema, l.ambito)
                 if self._regia_metodologia is None:
                     from .regia_metodologia import RegiaMetodologia
@@ -856,6 +1057,28 @@ class Rapporti:
                     artefatti, avvisi = Artefatti(self.cartella_dati).salva(l.conversazione, [
                         {"nome": f"revisione-{l.id[:8]}.md", "contenuto": corpo},
                         {"nome": f"revisione-{l.id[:8]}.json", "contenuto": dati}])
+                elif info.get("braccio") == "regia-fasi" and info.get("telemetria_ia") is not None:
+                    dati_rap = json.dumps(
+                        {
+                            "formato": 1,
+                            "tipo": "rapporto_fasi",
+                            "metodologia": l.metodologia,
+                            "sistema": l.sistema,
+                            "stato": info.get("stato"),
+                            "motivi_parziale": info.get("motivi_parziale") or [],
+                            "fasi": info.get("fasi") or [],
+                            "stato_compatto": info.get("stato_compatto") or {},
+                            "telemetria_ia": info["telemetria_ia"],
+                            "speso": info.get("speso"),
+                        },
+                        ensure_ascii=False,
+                        indent=1,
+                        default=_serializza,
+                    )
+                    _scrivi_atomico(l.cartella / "rapporto.json", dati_rap)
+                for av_fig in (l.figure_info or {}).get("avvisi") or []:
+                    if av_fig not in avvisi:
+                        avvisi.append(av_fig)
             except (OSError, ValueError, KeyError) as e:
                 stato, l.errore = "fallito", f"rapporto pronto ma non salvato su disco: {e}"
         elif stato == "annullato":
@@ -877,8 +1100,11 @@ class Rapporti:
                       "metodologia": l.metodologia, "metodologia_definizione": l.definizione,
                       "modalita": l.modalita, "bozza": l.bozza_file,
                       "file": l.file, "conversioni": l.conversioni,
+                      "figure": l.figure_info,
                       "pagine": {n: len(t) for n, t in l.pagine.items()},
                       "regia": dict(info), "tracce": l.regia.tracce if l.regia is not None else []}
+            if isinstance(info.get("telemetria_ia"), dict):
+                diario["telemetria_ia"] = info["telemetria_ia"]
             _scrivi_atomico(l.cartella / "diario.json",
                             json.dumps(diario, ensure_ascii=False, indent=1, default=_serializza))
         except (OSError, TypeError, ValueError) as e:

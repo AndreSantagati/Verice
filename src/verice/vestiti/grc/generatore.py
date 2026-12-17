@@ -26,10 +26,11 @@ import time
 import uuid
 
 from ... import allegati
+from ... import figure_doc as FD
 from . import definizioni as D
 from . import riferimento as RF
 
-ESTENSIONI = (".pdf", ".docx", ".md", ".markdown", ".txt")
+ESTENSIONI = (".pdf", ".docx", ".csv", ".xlsx", ".md", ".markdown", ".txt")
 MAX_DESCRIZIONE = 6000
 # Caratteri del documento che entrano nel prompt (indice dei titoli + passaggi): ~7.000 token stimati a
 # 3,5 caratteri per token, sotto la metà della finestra da 32.768 del Rapporto di rischio.
@@ -378,6 +379,7 @@ class Generazione:
         self.bozza: dict | None = None
         self.note: list[str] = []
         self.testo_rif, self.indice, self.info_rif = "", None, None
+        self.telemetria_ia: dict | None = None
         self.annulla = threading.Event()
         self.chiudi = None
         self.chiamate: list[dict] = []
@@ -388,14 +390,19 @@ class Generazione:
         return {"id": self.id, "stato": self.stato, "finito": finito, "fase": self.fase, "testo_progresso": self.fase,
                 "progresso": 1.0 if self.stato == "completato" else min(0.95, self.passo / 5),
                 "errore": self.errore, "bozza": copy.deepcopy(self.bozza), "note": list(self.note),
-                "riferimento": self.info_rif, "modello": self.modello, "chiamate": len(self.chiamate),
+                "riferimento": self.info_rif, "telemetria_ia": copy.deepcopy(self.telemetria_ia),
+                "modello": self.modello, "chiamate": len(self.chiamate),
                 "secondi": round((self.fine or time.monotonic()) - self.inizio, 1)}
 
 
 class Generatore:
-    def __init__(self, stream, occupato=lambda: False):
+    def __init__(self, stream, occupato=lambda: False, *, funzione_embedding=None, cache_embedding=None,
+                 modello_embed: str = "embed-locale"):
         self._stream = stream
         self._occupato = occupato            # un rapporto in corso usa già il modello
+        self._funzione_embedding = funzione_embedding
+        self._cache_embedding = cache_embedding
+        self._modello_embed = modello_embed
         self.voci: dict[str, Generazione] = {}
         self._lock = threading.Lock()
 
@@ -410,7 +417,7 @@ class Generatore:
         if file is not None:
             nome, dati = file
             non_supportato = ErroreGenerazione("Tipo di file non supportato: carica un PDF, un documento Word, "
-                                               "un file Markdown o di testo.")
+                                               "un foglio Excel/CSV, un file Markdown o di testo.")
             if not isinstance(nome, str) or not nome.strip().lower().endswith(ESTENSIONI):
                 raise non_supportato
             try:
@@ -479,7 +486,12 @@ class Generatore:
     def _esegui(self, g: Generazione):
         from regia.rischio import _json
         from . import rapporto as R
+        from .regia_fasi import aggrega_confidenza
         finale = "fallito"
+        modalita_recupero = "bm25_1salto"
+        figure_rilevate = 0
+        da_verificare_visivo = False
+        avvisi_figure: list[str] = []
         try:
             parti = []
             if g.descrizione:
@@ -488,25 +500,59 @@ class Generatore:
                 nome, dati = g.file
                 g.passo, g.fase = 1, f"Leggo «{nome}»…"
                 try:
-                    estratto = allegati.estrai_allegato(nome, dati, max_caratteri=RF.MAX_CARATTERI, numera_pagine=True)
+                    estratto = allegati.estrai_allegato(
+                        nome,
+                        dati,
+                        max_caratteri=RF.MAX_CARATTERI,
+                        numera_pagine=True,
+                        includi_struttura=True,
+                    )
                 except allegati.ErroreAllegato as e:
                     raise ErroreGenerazione(str(e)) from None
                 self._controlla(g)
                 if not estratto["testo"].strip():
                     raise ErroreGenerazione(f"In «{nome}» non c'è testo leggibile (forse è una scansione).")
+                est = estratto.get("estensione") or ""
+                if est == ".docx":
+                    finfo = FD.rileva_figure_docx(nome, dati)
+                    figure_rilevate = int(finfo.get("figure_rilevate") or 0)
+                    avvisi_figure = list(finfo.get("avvisi") or ())
+                elif est == ".pdf":
+                    finfo = FD.rileva_figure_pdf(nome, dati)
+                    figure_rilevate = int(finfo.get("figure_rilevate") or 0)
+                    avvisi_figure = list(finfo.get("avvisi") or ())
+                if re.search(r"\[Figura\s+IMG\d+\b", estratto["testo"], re.IGNORECASE):
+                    da_verificare_visivo = True
+                    figure_rilevate = max(figure_rilevate, 1)
                 g.passo, g.fase = 2, "Cerco l'indice e i passaggi chiave…"
                 g.testo_rif = estratto["testo"]
                 g.indice = RF.indicizza(nome, estratto["testo"])
                 g.info_rif = RF.fonte(g.indice, estratto["troncato"])
-                sel = RF.IP.seleziona_contesto(g.indice, "riferimento", QUERY + " " + g.descrizione[:500],
-                                               BUDGET_CONTESTO)
+                sel = RF.IP.seleziona_contesto(
+                    g.indice,
+                    "riferimento",
+                    QUERY + " " + g.descrizione[:500],
+                    BUDGET_CONTESTO,
+                    funzione_embedding=self._funzione_embedding,
+                    cache_embedding=self._cache_embedding,
+                    modello_embed=self._modello_embed,
+                )
+                modalita_recupero = sel.get("modalita_recupero") or "bm25_1salto"
                 pagine = f", {g.info_rif['pagine']} pagine" if g.info_rif["pagine"] else ""
                 parti.append(f"Documento di riferimento «{nome}»{pagine}: indice dei titoli e passaggi chiave "
                              f"(dato da analizzare):\n{sel['testo']}")
             self._controlla(g)
             utente = "\n\n".join(parti) + "\n\n" + COMPITO
-            chiama = R.chiamante(g.motore, g.modello, g.annulla, stream=self._stream, temperatura=0.0,
-                                 registra=lambda chiudi: self._registra(g, chiudi))
+            chiama = R.chiamante(
+                g.motore,
+                g.modello,
+                g.annulla,
+                stream=self._stream,
+                temperatura=0.0,
+                registra=lambda chiudi: self._registra(g, chiudi),
+                logprobs=True,
+                usa_schema_json=True,
+            )
             messaggio, errori = utente, []
             for tentativo in range(TENTATIVI):
                 self._controlla(g)
@@ -525,6 +571,9 @@ class Generatore:
                     if r.get("fine") == "length":
                         raise ValueError("risposta troncata: sii più conciso")
                     g.bozza, g.note = normalizza(_json(r["testo"]))
+                    for av in avvisi_figure:
+                        if av not in g.note:
+                            g.note.append(av)
                     break
                 except (ValueError, KeyError, TypeError) as e:
                     errori.append(str(e))
@@ -535,6 +584,15 @@ class Generatore:
                 raise ErroreGenerazione(
                     f"Il modello non ha preparato una bozza utilizzabile dopo {TENTATIVI} tentativi (ultimo problema: "
                     f"{errori[-1][:200]}). Riprova, scegli un modello più grande oppure parti da un modello pronto.")
+            schema_fallback = any(bool(c.get("schema_fallback")) for c in g.chiamate)
+            g.telemetria_ia = {
+                "schema_vincolato": any(bool(c.get("schema_imposto")) for c in g.chiamate) and not schema_fallback,
+                "schema_fallback": schema_fallback,
+                "confidenza": aggrega_confidenza([c.get("confidenza") for c in g.chiamate]),
+                "modalita_recupero": modalita_recupero,
+                "figure_rilevate": figure_rilevate,
+                "da_verificare_visivo": da_verificare_visivo,
+            }
             finale = "completato"
             g.fase = "Bozza pronta: controllala e salva."
         except Annullata:

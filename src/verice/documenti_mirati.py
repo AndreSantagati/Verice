@@ -607,11 +607,11 @@ def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict]) ->
 
     # Verifica leggera sui valori numerici esplicitamente associati a una tabella citata nella frase
     for frase in re.split(r"(?<=[.!?])\s+|\n+", testo or ""):
-        tags_tab = [
+        tags_tab = list(dict.fromkeys(
             m.group(1).upper()
             for m in _RE_TAG_STRUTT.finditer(frase)
             if m.group(1).upper().startswith("T") and m.group(1).upper() in mappa
-        ]
+        ))
         if len(tags_tab) != 1:
             continue
         tid = tags_tab[0]

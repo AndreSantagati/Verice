@@ -206,7 +206,9 @@ def test_crea_documento_senza_matrice_con_verifiche_a_stati(tmp_path):
     assert not any("STIME" in x["messaggi"][0]["content"] or "livelli di rischio" in x["messaggi"][0]["content"]
                    for x in registro)
     voce = registro[2]["schema"]["properties"]["voci"]["items"]["properties"]
-    assert set(voce) == {"nome", "collegati", "stato", "motivazione"} and voce["stato"]["enum"] == STATI
+    assert set(voce) == {"nome", "collegati", "motivazione", "fonti_id", "stato"}
+    assert list(voce).index("motivazione") < list(voce).index("stato")
+    assert set(STATI) <= set(voce["stato"]["enum"])
     assert "Stati ammessi, uno per voce: Conforme; Parzialmente conforme;" in registro[2]["messaggi"][1]["content"]
     assert "'stato' = 'Quasi conforme' non è ammesso; stati ammessi: Conforme" in registro[3]["messaggi"][1]["content"]
     stato = json.loads(registro[-1]["messaggi"][1]["content"].split("(JSON compatto): ")[1].split("\n")[0])

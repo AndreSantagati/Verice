@@ -1004,9 +1004,12 @@ def test_crea_documento_fase_per_fase_con_stato_compatto_e_riferimento(tmp_path,
                                              "livello": atteso}]
     # Passaggi del documento di riferimento in ogni fase, solo se la metodologia ne ha uno.
     assert all((RIF.NOTA_DATI in u and "ZETA-9" in u) == con_riferimento for u in utenti)
-    # Schema della valutazione: solo le stime, il livello no.
+    # Schema della valutazione: motivazione + fonti_id (Valid-Set) prima delle stime, il livello no.
     voce = registro[2]["schema"]["properties"]["voci"]["items"]["properties"]
-    assert set(voce) == {"nome", "collegati", "probabilita", "impatto", "motivazione"}
+    assert set(voce) == {"nome", "collegati", "motivazione", "fonti_id", "probabilita", "impatto"}
+    chiavi_voce = list(voce)
+    assert chiavi_voce.index("motivazione") < chiavi_voce.index("probabilita")
+    assert chiavi_voce.index("motivazione") < chiavi_voce.index("impatto")
     testo = c.get(f"/api/vestiti/grc/lavori/{lid}/scarica").text
     assert testo.startswith("**Rapporto completo** — Esempio — analisi a fasi (fittizia)") and "fase per fase" in testo
     for k, f in enumerate(d["fasi"], 1):

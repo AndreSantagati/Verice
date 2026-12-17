@@ -747,14 +747,115 @@ def _costante(nodo, valore) -> bool:
         isinstance(nodo, ast.Constant) and nodo.value == valore
 
 
-def _stringa_dinamica(nodo) -> bool:
-    """Testo costruito incollando valori: f-string con campi, «+» o «%» con un testo, .format()."""
+def _e_segnaposto_qmark(nodo) -> bool:
+    """Vero per «"?"», «["?"]», «("?",)»."""
+    if isinstance(nodo, ast.Constant) and nodo.value == "?":
+        return True
+    if isinstance(nodo, (ast.List, ast.Tuple)) and len(nodo.elts) == 1:
+        return isinstance(nodo.elts[0], ast.Constant) and nodo.elts[0].value == "?"
+    return False
+
+
+def _e_placeholder_join(nodo) -> bool:
+    """Vero per espressioni deterministiche di soli placeholder SQLite:
+    `",".join("?" * n)`, `", ".join(["?"] * n)`, `",".join("?" for _ in xs)`."""
+    if not (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "join"
+            and len(nodo.args) == 1 and not nodo.keywords):
+        return False
+    sep = nodo.func.value
+    if not (isinstance(sep, ast.Constant) and isinstance(sep.value, str) and re.fullmatch(r"\s*,\s*", sep.value)):
+        return False
+    arg = nodo.args[0]
+    if isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Mult):
+        return _e_segnaposto_qmark(arg.left) or _e_segnaposto_qmark(arg.right)
+    if isinstance(arg, ast.GeneratorExp):
+        return isinstance(arg.elt, ast.Constant) and arg.elt.value == "?"
+    return False
+
+
+def _e_valore_sql_sicuro(nodo, sicuri: set[str]) -> bool:
+    """Vero solo per costanti numeriche, placeholder SQLite (`?`) o nomi provatamente tali nello scope."""
+    if isinstance(nodo, ast.Constant):
+        return (isinstance(nodo.value, int) and not isinstance(nodo.value, bool)) or (
+            isinstance(nodo.value, str) and bool(re.fullmatch(r"[?,\s]+", nodo.value))
+        )
+    if _e_placeholder_join(nodo):
+        return True
+    return isinstance(nodo, ast.Name) and nodo.id in sicuri
+
+
+def _nomi_sql_sicuri_in_corpo(istruzioni: list, esclusi: set[str]) -> tuple[set[str], set[str]]:
+    """(sicuri, sporchi) fra le assegnazioni dirette di uno scope: un nome è sicuro solo se tutte
+    le sue assegnazioni sono costanti intere o join di placeholder `?` e non è un parametro."""
+    sicuri: set[str] = set()
+    sporchi: set[str] = set(esclusi)
+
+    def visita(nodi):
+        for n in nodi:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(n, ast.Assign):
+                val_ok = _e_valore_sql_sicuro(n.value, set())
+                for t in n.targets:
+                    if isinstance(t, ast.Name):
+                        if val_ok and t.id not in sporchi:
+                            sicuri.add(t.id)
+                        else:
+                            sporchi.add(t.id)
+                            sicuri.discard(t.id)
+            elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.value is not None:
+                if _e_valore_sql_sicuro(n.value, set()) and n.target.id not in sporchi:
+                    sicuri.add(n.target.id)
+                else:
+                    sporchi.add(n.target.id)
+                    sicuri.discard(n.target.id)
+            elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name):
+                sporchi.add(n.target.id)
+                sicuri.discard(n.target.id)
+            for figlio in ast.iter_child_nodes(n):
+                if isinstance(figlio, ast.stmt):
+                    visita([figlio])
+
+    visita(istruzioni)
+    return sicuri - sporchi, sporchi
+
+
+def _mappa_sql_sicuri(albero) -> dict[int, set[str]]:
+    """Mappa id(nodo Call) → insieme di variabili provatamente sicure in quel punto dell'AST."""
+    mappa: dict[int, set[str]] = {}
+    mod_sicuri, _ = _nomi_sql_sicuri_in_corpo(getattr(albero, "body", []), set())
+
+    def cammina(nodo, ereditati: set[str]):
+        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            params = {a.arg for a in (*nodo.args.posonlyargs, *nodo.args.args, *nodo.args.kwonlyargs)}
+            if nodo.args.vararg:
+                params.add(nodo.args.vararg.arg)
+            if nodo.args.kwarg:
+                params.add(nodo.args.kwarg.arg)
+            loc_sicuri, loc_sporchi = _nomi_sql_sicuri_in_corpo(nodo.body, params)
+            correnti = (ereditati - loc_sporchi) | loc_sicuri
+            for figlio in nodo.body:
+                cammina(figlio, correnti)
+            return
+        if isinstance(nodo, ast.Call):
+            mappa[id(nodo)] = ereditati
+        for figlio in ast.iter_child_nodes(nodo):
+            cammina(figlio, ereditati)
+
+    for stmt in getattr(albero, "body", []):
+        cammina(stmt, mod_sicuri)
+    return mappa
+
+
+def _stringa_dinamica(nodo, sicuri: set[str] | None = None) -> bool:
+    """Testo costruito incollando valori: f-string con campi non provatamente sicuri, «+»/«%», .format()."""
     if isinstance(nodo, ast.JoinedStr):
-        return any(isinstance(v, ast.FormattedValue) for v in nodo.values)
+        sic = sicuri or set()
+        return any(isinstance(v, ast.FormattedValue) and not _e_valore_sql_sicuro(v.value, sic) for v in nodo.values)
     if isinstance(nodo, ast.BinOp) and isinstance(nodo.op, (ast.Add, ast.Mod)):
         lati = (nodo.left, nodo.right)
         return any(isinstance(x, ast.Constant) and isinstance(x.value, str) for x in lati) or \
-            any(_stringa_dinamica(x) for x in lati)
+            any(_stringa_dinamica(x, sicuri) for x in lati)
     if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "format":
         return isinstance(nodo.func.value, ast.Constant) and isinstance(nodo.func.value.value, str)
     return False
@@ -818,7 +919,7 @@ _TUTTE = {"0.0.0.0", "::", ""}
 
 def controlli_python(albero) -> list[tuple[str, int]]:
     """[(controllo, riga)] trovati nell'albero."""
-    alias, trovati = _alias(albero), []
+    alias, trovati, sql_sicuri = _alias(albero), [], _mappa_sql_sicuri(albero)
     for n in ast.walk(albero):
         if isinstance(n, ast.Assign):
             for t in n.targets:
@@ -840,7 +941,8 @@ def controlli_python(albero) -> list[tuple[str, int]]:
         if nome in ("os.system", "os.popen", "commands.getoutput"):
             trovati.append(("os_system", n.lineno))
         if (attr in ("execute", "executemany", "executescript", "raw", "mogrify") or
-                nome in ("sqlalchemy.text", "sqlalchemy.sql.text")) and n.args and _stringa_dinamica(n.args[0]):
+                nome in ("sqlalchemy.text", "sqlalchemy.sql.text")) and n.args \
+                and _stringa_dinamica(n.args[0], sql_sicuri.get(id(n))):
             trovati.append(("sql_costruita", n.lineno))
         if nome in _DESERIALIZZA or nome.endswith(".read_pickle"):
             trovati.append(("pickle_loads", n.lineno))

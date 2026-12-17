@@ -3057,3 +3057,155 @@ def test_primo_avvio_standard_tre_opzioni_senza_gergo_ne_trabocchi(pc_nuovo, pag
     assert finto.avviati == [esito["opzioni"][1]["modello"]] * 2
     finto.finisci.set()
     assert errori == [], errori
+
+
+def test_console_grafo_sicurezza_filtri_ricevute_xss_avanzata_e_layout(pagina, monkeypatch):
+    """Fase 3A: modulo verice_grafo_sicurezza.js senza errori console, apertura pannello «Esplora grafo
+    sicurezza» (live e dopo ricarica), filtri severità e multi-motore, espansione ricevute, catene
+    verificabile + ipotesi, resistenza XSS, telemetria IA nascosta in Standard e visibile in Avanzata,
+    zero trabocchi a 1280/900/520 px in Chiaro e Scuro."""
+    from verice.vestiti._sicurezza import adattatori_motori as AM
+    from verice.vestiti.vuln_scanner import scanner as SC
+
+    monkeypatch.setattr(AM, "rileva_motori_locali", lambda con_versione=True: {
+        "bandit": {"disponibile": True, "versione": "1.9.4", "motivo": ""},
+        "semgrep": {"disponibile": False, "versione": None, "motivo": "non installato"},
+        "trivy": {"disponibile": False, "versione": None, "motivo": "non installato"},
+    })
+
+    xss = "<img src=x onerror='window.__xss_grafo=1'>"
+    bandit_json = json.dumps({
+        "errors": [], "generated_at": "2026-12-17T11:00:00Z", "metrics": {},
+        "results": [{
+            "code": "4     eval(dato)\n", "col_offset": 4, "filename": "app.py",
+            "issue_confidence": "HIGH", "issue_cwe": {"id": 78}, "issue_severity": "HIGH",
+            "issue_text": f"Eval pericoloso {xss}", "line_number": 4, "line_range": [4],
+            "test_id": "B307", "test_name": "blacklist",
+        }],
+    })
+    trivy_json = json.dumps({
+        "SchemaVersion": 2, "ArtifactName": ".", "ArtifactType": "filesystem",
+        "Results": [{
+            "Target": "requirements.txt", "Class": "lang-pkgs", "Type": "pip",
+            "Vulnerabilities": [{
+                "VulnerabilityID": "CVE-2023-30861", "PkgName": "flask", "InstalledVersion": "0.12",
+                "FixedVersion": "2.3.2", "Severity": "CRITICAL",
+                "Title": f"Flask cookie {xss}", "CweIDs": ["CWE-539"],
+            }],
+        }],
+    })
+    nmap_txt = (
+        "Starting Nmap 7.94 ( https://nmap.org )\n"
+        "Nmap scan report for app.esempio.local (10.0.0.5)\n"
+        "PORT     STATE SERVICE VERSION\n"
+        "5000/tcp open  http    Werkzeug httpd 0.16.0\n"
+        "8443/tcp open  http    nginx 1.24\n"
+    )
+    codice_py = (
+        "from flask import Flask\n"
+        "app = Flask(__name__)\n"
+        "def f(dato):\n"
+        "    eval(dato)\n"
+        f"# {xss}\n"
+        'app.run(host="0.0.0.0", port=5000, debug=True)\n'
+    )
+    prompt_demo = (
+        f"```python file=app.py\n{codice_py}```\n"
+        f"```json\n{bandit_json}\n```\n"
+        f"```json\n{trivy_json}\n```\n"
+        f"```\n{nmap_txt}```"
+    )
+
+    def chat_finta(motore, modello, messaggi, **kw):
+        if "revisioni" in (kw.get("schema") or {}).get("properties", {}):
+            voci = json.loads(messaggi[1]["content"][3:-3])
+            rev = [{"id": v["id"], "che_cosa_e": "codice_eseguito", "stato": "confermato",
+                    "impatto": "Rischio reale.", "fix_proposta": "Correggi."} for v in voci]
+            return json.dumps({"revisioni": rev}), {"motivo": "stop"}
+        schema = kw["schema_json"]
+        id0 = schema["properties"]["priorita"]["items"]["properties"]["id_rif"]["enum"][0]
+        risposta = {
+            "sintesi_breve": f"Rischio principale su ({id0}).",
+            "priorita": [{"id_rif": id0, "impatto": "Esecuzione non sicura.", "azione": "Correggi subito."}],
+        }
+        if "note_catene" in schema["properties"]:
+            cid = schema["properties"]["note_catene"]["items"]["properties"]["id_catena"]["enum"][0]
+            risposta["note_catene"] = [{"id_catena": cid, "scenario": "Servizio esposto collegato al codice."}]
+        return json.dumps(risposta), {
+            "motivo": "stop", "prompt_tokens": 420, "eval_tokens": 95, "durata_ms": 380.0, "tok_s": 48.2,
+            "confidenza": {"disponibile": True, "media": 0.42, "minima": 0.11, "token_incerti": 4, "token_totali": 12},
+        }
+
+    monkeypatch.setattr(SC, "chat_completa", chat_finta)
+    errori = _ricarica_con_errori(pagina)
+    assert pagina.valuta("typeof window.VericeGrafoSicurezza === 'object' && typeof window.VericeGrafoSicurezza.render === 'function'")
+
+    esito = json.loads(pagina.valuta(ASPETTA_JS + f"""(async () => {{
+      impostaAvanzata(false);
+      impostaModo("vuln_scanner");
+      await aspetta(() => document.querySelectorAll("#scelte .segmenti").length >= 3);
+      const etichetteScelte = [...document.querySelectorAll("#scelte .segmenti")].map((g) => g.getAttribute("aria-label"));
+      $("#testo").value = {json.dumps(prompt_demo)};
+      await invia();
+      await aspetta(() => document.querySelector(".gs-apri"));
+      const btn = document.querySelector(".gs-apri");
+      btn.click();
+      await aspetta(() => document.querySelector(".grafo-sicurezza-pannello"));
+      const pan = document.querySelector(".grafo-sicurezza-pannello");
+      const r = {{
+        etichetteScelte,
+        xssEseguito: !!window.__xss_grafo,
+        immaginiNelPannello: pan.querySelectorAll("img").length,
+        fattiTotali: pan.querySelectorAll(".gs-fatto").length,
+        multiTotali: pan.querySelectorAll(".gs-fatto.gs-multi").length,
+        haVerificabile: !!pan.querySelector(".gs-cert-ok"),
+        haIpotesi: !!pan.querySelector(".gs-cert-ipotesi"),
+        telemetriaVisibileStandard: getComputedStyle(pan.querySelector(".gs-telemetria")).display !== "none",
+      }};
+      // Filtro Solo multi-motore
+      const chkMulti = pan.querySelector("[data-filtro-multi]");
+      chkMulti.click();
+      r.fattiSoloMulti = pan.querySelectorAll(".gs-fatto:not([hidden])").length;
+      chkMulti.click();
+      // Filtro severità critica
+      pan.querySelector('[data-sev="critica"]').click();
+      r.fattiCritica = pan.querySelectorAll(".gs-fatto:not([hidden])").length;
+      pan.querySelector('[data-sev="tutte"]').click();
+      // Espansione ricevute sul primo fatto
+      const primo = pan.querySelector(".gs-fatto summary");
+      primo.click();
+      const sha = pan.querySelector(".gs-fatto .gs-sha");
+      r.ricevutaEspansa = !!pan.querySelector(".gs-fatto[open] pre code");
+      r.shaLunghezzaTitle = sha ? (sha.title || "").length : 0;
+      // Modalità avanzata mostra telemetria IA e avviso confidenza bassa
+      impostaAvanzata(true);
+      r.telemetriaVisibileAvanzata = getComputedStyle(pan.querySelector(".gs-telemetria")).display !== "none";
+      r.testoTelemetria = pan.querySelector(".gs-telemetria").innerText;
+      return JSON.stringify(r);
+    }})()"""))
+
+    assert "Motori" in esito["etichetteScelte"], esito
+    assert esito["xssEseguito"] is False and esito["immaginiNelPannello"] == 0, esito
+    assert esito["fattiTotali"] >= 4 and esito["multiTotali"] >= 1, esito
+    assert esito["fattiSoloMulti"] == esito["multiTotali"] and esito["fattiSoloMulti"] < esito["fattiTotali"], esito
+    assert esito["fattiCritica"] >= 1 and esito["fattiCritica"] < esito["fattiTotali"], esito
+    assert esito["ricevutaEspansa"] is True and esito["shaLunghezzaTitle"] == 64, esito
+    assert esito["haVerificabile"] is True and esito["haIpotesi"] is True, esito
+    assert esito["telemetriaVisibileStandard"] is False and esito["telemetriaVisibileAvanzata"] is True, esito
+    assert "vincolata" in esito["testoTelemetria"] and "48" in esito["testoTelemetria"] and "bassa" in esito["testoTelemetria"].lower(), esito
+
+    # Layout responsive senza trabocchi a 1280, 900, 520 px in Chiaro e Scuro (con pannello aperto e ricevuta espansa)
+    _senza_trabocchi_nei_due_temi(pagina, ".grafo-sicurezza-pannello, .grafo-sicurezza-pannello > *, .gs-fatto, .gs-catena")
+
+    # Anche ricaricando la conversazione salvata il pulsante «Esplora grafo sicurezza» ricompare e apre il pannello
+    errori += _ricarica_con_errori(pagina)
+    dopo_reload = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      const prima = document.querySelector("#elenco .voce");
+      if (prima) prima.click();
+      await aspetta(() => document.querySelector(".gs-apri"));
+      document.querySelector(".gs-apri").click();
+      await aspetta(() => document.querySelector(".grafo-sicurezza-pannello"));
+      return JSON.stringify({ fatti: document.querySelectorAll(".grafo-sicurezza-pannello .gs-fatto").length });
+    })()"""))
+    assert dopo_reload["fatti"] == esito["fattiTotali"]
+    assert errori == [], errori

@@ -41,6 +41,7 @@ from . import motore_scan as MS
 VERSIONE_SCHEMA_RISULTATI = 1
 NOMI_AMBITO = {"auto": "Auto", "codice": "Codice", "configurazioni": "Configurazioni", "output_tool": "Output di strumenti"}
 NOMI_ANALISI = {"con_ia": "Con IA", "solo_regole": "Solo regole"}
+NOMI_MOTORI = {"nativo": "Solo nativo", "tutti": "Includi motori locali"}
 STATI_REVISIONE = ("confermato", "probabile_falso_positivo", "da_verificare")
 NOMI_STATO = {"confermato": "confermato", "probabile_falso_positivo": "probabile falso positivo",
               "da_verificare": "da verificare", None: "non rivisto"}
@@ -268,6 +269,7 @@ def esegui(motore, modello: str, testo: str, opzioni: dict, libreria, *, num_ctx
 def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, traccia, g, annullato, avvisi_grafo):
     ambito = opzioni.get("ambito") if opzioni.get("ambito") in MS.AMBITI else "auto"
     analisi = opzioni.get("analisi") if opzioni.get("analisi") in NOMI_ANALISI else "con_ia"
+    motori_opt = opzioni.get("motori") if opzioni.get("motori") in NOMI_MOTORI else "nativo"
     nome = etichetta(ambito, analisi)
     finestra = num_ctx if getattr(motore, "tipo", None) == "ollama" else None
     inizio = orologio()
@@ -276,6 +278,8 @@ def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, t
     chiesti, ignoti = None, []
     if g is not None:
         chiesti, testo, ignoti = AM.leggi_direttiva(testo)
+        if chiesti is None and motori_opt == "tutti":
+            chiesti = list(AM.MOTORI)
     yield {"tipo": "stato", "testo": f"{nome} · Leggo e controllo il materiale…", "passo": 1, "passi": passi}
     try:
         s = MS.scansiona(testo, ambito, libreria)
@@ -372,7 +376,7 @@ def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, t
                    "testo": f"{nome} · Il modello scrive la sintesi sui fatti raccolti…"}
             ris_sintesi = SV.esegui_sintesi_vincolata(
                 motore, modello, digest, maschera=g.maschera, chat=chat_completa,
-                max_token=SV.MAX_TOKEN_SINTESI, temperatura=0.0, timeout=TIMEOUT,
+                max_token=SV.calcola_max_token_sintesi(digest), temperatura=0.0, timeout=TIMEOUT,
                 finestra=finestra, traccia=traccia,
             )
             sintesi = ris_sintesi["sintesi"]

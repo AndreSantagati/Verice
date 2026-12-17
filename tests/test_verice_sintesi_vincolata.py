@@ -471,7 +471,7 @@ def test_vuln_scanner_con_ia_telemetria_sketch_e_avvisi_troncamento(tmp_path, mo
     artefatti = {a["nome"]: a["contenuto"] for a in ev[-1]["artefatti"]}
     grafo_json = json.loads(artefatti["grafo_sicurezza.json"])
     assert len(chiamate_sintesi) == 1
-    assert chiamate_sintesi[0]["max_token"] <= 450
+    assert 420 <= chiamate_sintesi[0]["max_token"] <= 720
     assert chiamate_sintesi[0]["logprobs"] is True
     tel = grafo_json["telemetria_ia"]
     assert tel["modalita_sintesi"] == "vincolata"
@@ -487,3 +487,20 @@ def test_vuln_scanner_con_ia_telemetria_sketch_e_avvisi_troncamento(tmp_path, mo
     # Avvisi di troncamento propagati in ev[-1]["avvisi"]
     assert motori.AVVISO_PROMPT_TRONCATO in ev[-1]["avvisi"]
     assert motori.AVVISO_RISPOSTA_TAGLIATA in ev[-1]["avvisi"]
+
+
+# ── 7. Fase 3A: budget token dinamico ────────────────────────────────────────
+
+def test_calcola_max_token_sintesi_dinamico_con_e_senza_catene(libreria):
+    d_senza = _costruisci_digest(libreria, con_catene=False)
+    d_con = _costruisci_digest(libreria, con_catene=True)
+    assert not d_senza["id_catene_validi"] and d_con["id_catene_validi"]
+    t_senza = SV.calcola_max_token_sintesi(d_senza)
+    t_con = SV.calcola_max_token_sintesi(d_con)
+    assert 420 <= t_senza <= 520
+    assert t_con > t_senza and 520 < t_con <= 720
+    # Con 5 fatti e 5 catene il tetto resta contenuto entro 720 token
+    d_pieno = {"id_fatti_validi": [f"F{i}" for i in range(1, 10)], "id_catene_validi": [f"C{i}" for i in range(1, 7)]}
+    assert 680 <= SV.calcola_max_token_sintesi(d_pieno) <= 720
+    d_solo_5_fatti = {"id_fatti_validi": [f"F{i}" for i in range(1, 10)], "id_catene_validi": []}
+    assert 420 <= SV.calcola_max_token_sintesi(d_solo_5_fatti) <= 520

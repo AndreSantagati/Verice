@@ -277,7 +277,7 @@ def test_server_pagina_senza_risorse_esterne(tmp_path):
     assert "Verice" in html
     riferimenti = re.findall(r'(?:src|href)="([^"]*)"', html)
     assert sorted(riferimenti) == ["/static/icona.svg", "/static/manifest.webmanifest", "/static/verice.css",
-                                   "/static/verice.js"]
+                                   "/static/verice.js", "/static/verice_grafo_sicurezza.js"]
     tutto = html + "".join(c.get(r).text for r in riferimenti)
     for esterno in ("@import", "cdn.", "googleapis", "url(http", "//fonts."):
         assert esterno not in tutto

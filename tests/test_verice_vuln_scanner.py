@@ -554,7 +554,7 @@ def test_dal_server_con_artefatti_scaricabili(tmp_path, modello, opzioni, etiche
     m = modello()
     c = _app(tmp_path)
     voce = next(v for v in c.get("/api/vestiti").json()["vestiti"] if v["id"] == "vuln_scanner")
-    assert voce["categoria"] == "Cybersecurity" and [o["id"] for o in voce["opzioni_messaggio"]] == ["ambito", "analisi"]
+    assert voce["categoria"] == "Cybersecurity" and [o["id"] for o in voce["opzioni_messaggio"]] == ["ambito", "analisi", "motori"]
     cid = c.post("/api/conversazioni", json={"modo": "vuln_scanner"}).json()["id"]
     corpo = {"conversazione": cid, "testo": f"```python\n{VULNERABILE}```", "modo": "vuln_scanner"}
     if opzioni:

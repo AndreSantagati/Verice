@@ -15,6 +15,7 @@ configurazioni | output_tool, «analisi» con_ia | solo_regole.
 from pathlib import Path
 
 from .. import annullato_di, traccia_di
+from .._sicurezza import adattatori_motori as AM
 from ...artefatti import id_valido
 from . import motore_scan, scanner
 
@@ -27,6 +28,21 @@ class VulnScanner:
     def __init__(self, libreria, cartella_dati=None):
         self.libreria = libreria
         self.cartella_dati = cartella_dati
+
+    def motori_locali(self) -> list[dict]:
+        """Disponibilità locale dei motori deterministici (verice + bandit/semgrep/trivy), offline."""
+        rilevati = AM.rileva_motori_locali(con_versione=True)
+        voci = [{"nome": AM.NATIVO, "disponibile": True, "versione": None, "nativo": True, "motivo": ""}]
+        for nome in AM.MOTORI:
+            info_m = rilevati.get(nome) or {}
+            voci.append({
+                "nome": nome,
+                "disponibile": bool(info_m.get("disponibile")),
+                "versione": info_m.get("versione") if isinstance(info_m.get("versione"), str) else None,
+                "nativo": False,
+                "motivo": str(info_m.get("motivo") or ""),
+            })
+        return voci
 
     def _percorso_grafo(self, conversazione) -> str | Path:
         """Il database dei fatti sta accanto agli artefatti della conversazione: chi la elimina elimina

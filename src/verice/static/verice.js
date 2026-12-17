@@ -338,6 +338,24 @@ function disegnaScelte() {
     }
     el.appendChild(g);
   }
+  if (v.id === "vuln_scanner") aggiornaSuggerimentoMotoriSicurezza(el);
+}
+
+function _testoMotoriSicurezza(dati) {
+  const esterni = ((dati && dati.motori) || []).filter((m) => !m.nativo);
+  const ok = esterni.filter((m) => m.disponibile).map((m) => m.versione ? `${m.nome} ${m.versione}` : m.nome);
+  return ok.length ? `Motori locali disponibili: ${ok.join(", ")}.` : "Nessun motore esterno (bandit, semgrep, trivy) rilevato al momento.";
+}
+
+function aggiornaSuggerimentoMotoriSicurezza(el) {
+  const btn = el && el.querySelector('[data-scelta="tutti"]');
+  if (!btn) return;
+  const applica = (dati) => { if (btn.isConnected) btn.title = `${btn.title ? btn.title + " " : ""}${_testoMotoriSicurezza(dati)}`.trim(); };
+  if (stato.motoriSicurezza) { applica(stato.motoriSicurezza); return; }
+  if (stato.motoriSicurezzaInCorso) return;
+  stato.motoriSicurezzaInCorso = true;
+  api("/api/sicurezza/motori").then((d) => { stato.motoriSicurezza = d; applica(d); }).catch(() => {})
+    .finally(() => { stato.motoriSicurezzaInCorso = false; });
 }
 
 function aggiornaNotaModello() {
@@ -1763,7 +1781,50 @@ function bolla(m) {
         s.onclick = () => scaricaConStato(s, () => scaricaFile(`/api/artefatti/${encodeURIComponent(cid)}/${encodeURIComponent(a.id)}`, a.nome), "⬇ " + a.nome);
         box.appendChild(s);
       }
+      const grafoArt = m.artefatti.find((a) => a.nome === "grafo_sicurezza.json");
+      let contenitoreGrafo = null;
+      if (grafoArt && cid && window.VericeGrafoSicurezza) {
+        const apri = document.createElement("button");
+        apri.type = "button";
+        apri.className = "bottone secondario gs-apri";
+        apri.textContent = "Esplora grafo sicurezza";
+        apri.setAttribute("aria-expanded", "false");
+        contenitoreGrafo = document.createElement("div");
+        contenitoreGrafo.className = "gs-contenitore";
+        contenitoreGrafo.hidden = true;
+        let caricato = false;
+        apri.onclick = async () => {
+          if (caricato) {
+            contenitoreGrafo.hidden = !contenitoreGrafo.hidden;
+            const aperto = !contenitoreGrafo.hidden;
+            apri.setAttribute("aria-expanded", String(aperto));
+            apri.textContent = aperto ? "Nascondi grafo sicurezza" : "Esplora grafo sicurezza";
+            return;
+          }
+          apri.disabled = true;
+          apri.textContent = "Carico grafo…";
+          try {
+            const resp = await fetch(`/api/artefatti/${encodeURIComponent(cid)}/${encodeURIComponent(grafoArt.id)}`,
+              { headers: { "X-Verice": "1" } });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const dati = await resp.json();
+            window.VericeGrafoSicurezza.render(contenitoreGrafo, dati);
+            caricato = true;
+            contenitoreGrafo.hidden = false;
+            apri.setAttribute("aria-expanded", "true");
+            apri.textContent = "Nascondi grafo sicurezza";
+          } catch (e) {
+            contenitoreGrafo.textContent = "Impossibile caricare il grafo di sicurezza.";
+            contenitoreGrafo.hidden = false;
+            apri.textContent = "Esplora grafo sicurezza";
+          } finally {
+            apri.disabled = false;
+          }
+        };
+        box.appendChild(apri);
+      }
       d.appendChild(box);
+      if (contenitoreGrafo) d.appendChild(contenitoreGrafo);
     }
     const lid = lavoroDi(m);
     if (lid && m.dettagli.stato === "completato" && modo) {

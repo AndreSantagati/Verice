@@ -143,6 +143,7 @@ _log = logging.getLogger(__name__)
 STATICI = Path(__file__).parent / "static"
 # Gli unici file serviti da /static/: la pagina li carica da qui, nessuna risorsa esterna.
 FILE_STATICI = {"verice.css": "text/css; charset=utf-8", "verice.js": "text/javascript; charset=utf-8",
+                "verice_grafo_sicurezza.js": "text/javascript; charset=utf-8",
                 # Identità della finestra dedicata (python -m verice): icona e manifest, anch'essi solo locali.
                 "icona.svg": "image/svg+xml", "manifest.webmanifest": "application/manifest+json; charset=utf-8"}
 HEADER_APP = "x-verice"
@@ -1241,6 +1242,30 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         return FileResponse(percorso, media_type=mime,
                             headers={"Content-Disposition": f'attachment; filename="{nome}"',
                                      "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+    cache_motori_sicurezza: dict = {"scadenza": 0.0, "dati": None}
+    lock_motori_sicurezza = threading.Lock()
+
+    def _motivo_sicuro(testo: str) -> str:
+        t = re.sub(r"(?:/[^\s'\"]+|[A-Za-z]:\\[^\s'\"]+)", "<percorso>", str(testo or "")).strip()
+        return t[:160]
+
+    @app.get("/api/sicurezza/motori")
+    def sicurezza_motori():
+        """Disponibilità locale dei motori di sicurezza (verice + bandit/semgrep/trivy), offline e senza percorsi."""
+        adesso = time.monotonic()
+        with lock_motori_sicurezza:
+            if cache_motori_sicurezza["dati"] is not None and adesso < cache_motori_sicurezza["scadenza"]:
+                return cache_motori_sicurezza["dati"]
+        voce_v = registro.vestiti.get("vuln_scanner")
+        istanza = voce_v.istanza if voce_v is not None else None
+        grezzi = istanza.motori_locali() if istanza is not None and hasattr(istanza, "motori_locali") else []
+        voci = [{**m, "motivo": _motivo_sicuro(m.get("motivo") or "")} for m in grezzi]
+        risultato = {"motori": voci}
+        with lock_motori_sicurezza:
+            cache_motori_sicurezza["dati"] = risultato
+            cache_motori_sicurezza["scadenza"] = time.monotonic() + 60.0
+        return risultato
 
     # ---------- progetti: cartelle di chat con istruzioni e file comuni ----------
 

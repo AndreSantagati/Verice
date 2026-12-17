@@ -1035,3 +1035,91 @@ def test_verifica_sintesi_casi_limite_e_ipotesi_non_spacciata_per_confermata(gra
     f1 = grafo.fatti(sid)[0]
     cat_vuota = CO._catena_esposizione([f1], [f1], [])
     assert cat_vuota["certezza"] == "ipotesi"
+
+
+# ── 8. Fase 3A: falsi positivi SQLite, endpoint motori e opzione UI ──────────
+
+def test_sql_costruita_ignora_placeholder_sqlite_ma_cattura_sqli_vera(libreria):
+    codice_sicuro = """
+VERSIONE_SCHEMA = 1
+def leggi(db, ids, origini):
+    db.execute(f"PRAGMA user_version = {VERSIONE_SCHEMA}")
+    segni = ",".join("?" * len(ids))
+    db.execute(f"SELECT * FROM fatti WHERE id IN ({segni})", ids)
+    segni2 = ", ".join(["?"] * len(origini))
+    db.execute(f"SELECT * FROM fatti WHERE origine IN ({segni2})", origini)
+    segni3 = ",".join("?" for _ in ids)
+    db.execute(f"SELECT * FROM fatti WHERE id IN ({segni3})", ids)
+"""
+    s_ok = MS.scansiona(f"```python\n{codice_sicuro}```", "codice", libreria)
+    assert not [f for f in s_ok.finding if f["regola"] == "py_sql_costruita"], s_ok.finding
+
+    codice_vuln = """
+def leggi_insicuro(db, utente, ids):
+    segni = ",".join("?" * len(ids))
+    db.execute(f"SELECT * FROM utenti WHERE nome = '{utente}'")
+    db.execute(f"SELECT * FROM utenti WHERE id IN ({segni}) AND nome = '{utente}'", ids)
+    dinamico = ",".join(ids)
+    db.execute(f"SELECT * FROM utenti WHERE id IN ({dinamico})")
+"""
+    s_ko = MS.scansiona(f"```python\n{codice_vuln}```", "codice", libreria)
+    righe_sqli = sorted(f["riga"] for f in s_ko.finding if f["regola"] == "py_sql_costruita")
+    assert righe_sqli == [4, 5, 7], righe_sqli
+
+
+def test_endpoint_api_sicurezza_motori_offline_senza_leak(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        AM, "rileva_motori_locali",
+        lambda con_versione=True: {
+            "bandit": {"disponibile": True, "versione": "1.9.4", "motivo": ""},
+            "semgrep": {"disponibile": False, "versione": None, "motivo": "non installato"},
+            "trivy": {"disponibile": False, "versione": None, "motivo": "/Users/utente/privato/trivy non ammesso"},
+        },
+    )
+    app = crea_app(tmp_path / "dati", scopri_motori=lambda: [OLLAMA], docker=False,
+                   rileva_hardware=lambda: {"sistema": "Linux", "cpu": "x", "thread": 8, "ram_gib": 16.0,
+                                            "ram_libera_gib": 8.0, "gpu": [], "memoria_unificata": False,
+                                            "disco_libero_gib": 100.0},
+                   info=lambda m, n: {}, rileva_kv=lambda: {"tipo": "f16"})
+    c = TestClient(app, base_url="http://127.0.0.1:7870", headers={"X-Verice": "1"})
+    r = c.get("/api/sicurezza/motori")
+    assert r.status_code == 200
+    dati = r.json()
+    per_nome = {m["nome"]: m for m in dati["motori"]}
+    assert list(per_nome) == ["verice", "bandit", "semgrep", "trivy"]
+    assert per_nome["verice"]["disponibile"] is True and per_nome["verice"]["nativo"] is True
+    assert per_nome["bandit"]["disponibile"] is True and per_nome["bandit"]["versione"] == "1.9.4"
+    assert per_nome["semgrep"]["disponibile"] is False and per_nome["semgrep"]["versione"] is None
+    assert "/Users/utente/privato" not in r.text
+
+
+def test_opzione_ui_motori_e_precedenza_direttiva_testuale(tmp_path, progetto, comandi, modello):
+    modello()
+    c = comandi(presenti=("bandit",), risposte={
+        "bandit": (0, json.dumps(_bandit(str((progetto / "src" / "app.py").resolve()))), ""),
+    })
+    # Default (nativo): nessun motore esterno eseguito
+    _, _, g0 = _esegui(tmp_path, f"PATH: {progetto}", analisi="solo_regole")
+    assert c.chiamate == []
+    assert next(m for m in g0["motori"] if m["nome"] == "bandit")["stato"] == "non_richiesto"
+    # Opzione UI motori="tutti": esegue bandit senza bisogno di scrivere MOTORI: nel testo
+    _, _, g1 = _esegui(tmp_path, f"PATH: {progetto}", analisi="solo_regole", motori="tutti")
+    assert len(c.chiamate) >= 1
+    assert next(m for m in g1["motori"] if m["nome"] == "bandit")["stato"] == "ok"
+    # Direttiva testuale MOTORI: nessuno prevale sull'opzione UI motori="tutti"
+    c.chiamate.clear()
+    _, _, g2 = _esegui(tmp_path, f"MOTORI: nessuno\nPATH: {progetto}", analisi="solo_regole", motori="tutti")
+    assert c.chiamate == []
+    assert next(m for m in g2["motori"] if m["nome"] == "bandit")["stato"] == "non_richiesto"
+
+
+def test_compatibilita_python_311_server_e_fase3a():
+    radice = Path(AM.__file__).resolve().parents[4]
+    for rel in (
+        "src/verice/server.py",
+        "src/verice/vestiti/_sicurezza/sintesi_vincolata.py",
+        "src/verice/vestiti/vuln_scanner/motore_scan.py",
+        "src/verice/vestiti/vuln_scanner/scanner.py",
+    ):
+        p = radice / rel
+        ast.parse(p.read_text(encoding="utf-8"), filename=str(p), feature_version=(3, 11))

@@ -18,27 +18,31 @@ tests/             pytest: unità, lanciatori, interfaccia su Chromium headless,
 locale; tutto il resto sono vestiti (plugin).
 - `__main__.py`: avvio (`python -m verice` da `src/`), porta libera a partire da 7870,
   finestra dedicata con un browser Chromium già installato, chiusura ordinata.
-- `server.py`: FastAPI. Pagina, API `/api/…`, chat in streaming (Server-Sent Events),
-  finestra di contesto a gradini (8k, 16k, 32k, solo Ollama).
-- `motori.py`: Ollama (API propria `/api/chat`), LM Studio e `llama-server` (API compatibile
-  OpenAI); streaming, ragionamento, immagini, strumenti.
-- `locale.py`: le garanzie di località (vedi sotto) e la cartella dei dati.
+- `server.py` e `rotte/`: FastAPI modulare (`src/verice/rotte/`: `sistema`, `modelli`,
+  `conversazioni`, `progetti`, `lavori`, `grc`, `chat`, più `_contesto.py` e `_schemi.py`),
+  senza importare alcun vestito.
+- `motori.py`: Ollama (`/api/chat`), LM Studio e `llama-server` (OpenAI-compat); streaming,
+  ragionamento, immagini, `schema_json` (con fallback), `logprobs`/confidenza e hook audit.
+- `registratore_llm.py`: LLM Recorder SQLite locale (`audit_llm.sqlite`, `0o600`, max 500 voci)
+  con soli metadati, SHA-256 del prompt e anteprime mascherate (solo Modalità Avanzata).
+- `locale.py`: garanzie di località (vedi sotto) e cartella dei dati.
 - `hardware.py`: legge RAM, GPU e memoria unificata; sceglie il modello per ogni compito.
 - `conversazioni.py`, `progetti.py`, `indice_progetto.py`, `memoria_chat.py`, `allegati.py`,
-  `artefatti.py`, `titoli.py`, `impostazioni.py`: archivio, Progetti (cartella in sola
-  lettura, grafo documentale, BM25), compressione delle conversazioni lunghe, allegati.
-- `catalogo_remoto.py`: catalogo pubblico dei modelli e ricerca su Hugging Face, solo con il
-  consenso dell'utente e su sua richiesta.
+  `artefatti.py`, `titoli.py`, `impostazioni.py`: archivio, Progetti (sola lettura, grafo
+  documentale, BM25), compressione delle chat lunghe, allegati.
+- `catalogo_remoto.py`: catalogo pubblico e ricerca Hugging Face, solo su consenso e clic.
 - `utilita_verifica.py`: controlli deterministici comuni a nucleo e vestiti (codice finto,
-  mascheramento dei segreti con `regole_sicurezza.json`). I vestiti importano il nucleo, mai il
+  mascheramento segreti con `regole_sicurezza.json`). I vestiti importano il nucleo, mai il
   contrario: lo controlla un test.
-- `static/`: la pagina (`index.html`, `verice.js`, `verice.css`). Nessuna risorsa esterna.
-- `vestiti/`: gli strumenti. `ai_pentester`, `pentester`, `vuln_scanner`, `codice`
-  (Programmatore, con la sandbox Docker in `codice/sandbox.py`), `grc` (Rapporto di rischio).
-- `vestiti/_sicurezza/`: il grafo dei fatti del Vulnerability Scanner. `grafo_fatti.py` tiene
-  asset, fatti e ricevute in SQLite, `adattatori_motori.py` porta alla stessa forma regole
-  native, bandit, semgrep, trivy e nmap, `correlatore.py` calcola le catene di rischio e
-  controlla che la sintesi del modello citi solo id, CVE, porte e file presenti nel grafo.
+- `static/`: `index.html`, `verice.css`, `verice.js`, `verice_markdown.js`,
+  `verice_grafo_sicurezza.js` (console «Grafo & Ricevute») e `verice_audit_llm.js` (registro
+  chiamate IA in Avanzata). Nessuna risorsa esterna.
+- `vestiti/`: `ai_pentester`, `pentester`, `vuln_scanner`, `codice` (Programmatore, sandbox
+  Docker in `codice/sandbox.py`), `grc` (Rapporto di rischio).
+- `vestiti/_sicurezza/`: grafo SQLite del Vulnerability Scanner (`grafo_fatti.py`, ricevute
+  SHA-256 mascherate), `adattatori_motori.py` (regole native, bandit, semgrep, trivy, nmap),
+  `correlatore.py` (catene multi-hop osservate/ipotesi) e `sintesi_vincolata.py` (JSON Schema
+  sul Valid-Set, prefisso KV immutabile, Sketch e fallback deterministici).
 
 **`src/regia/`.** La regia del Rapporto di rischio. Il modello non copia citazioni: indica
 frasi per numero (S42) e il codice inserisce il testo esatto; i livelli di rischio li
@@ -62,8 +66,9 @@ modelli ammessi, i punteggi di partenza con la loro fonte, i pesi dei compiti e 
   pull request. Se il controllo anti-degrado o i test non passano, la pull request prende
   l'etichetta `revisione-manuale` e non entra da sola.
 
-**`scripts/prova_fase1.py`, il banco delle misure.** Confronta tre modi di chiedere dati allo
-stesso modello locale. Protocollo, soglie e formato dei casi: [misure/README.md](misure/README.md).
+**`scripts/prova_fase1.py` e `scripts/benchmark_ab_sicurezza.py`.** Il primo misura l'estrazione
+dati ([misure/README.md](misure/README.md)); il secondo confronta su Ollama locale modello nudo
+e `vuln_scanner` su 8 casi sintetici ([misure/ab_sicurezza/REPORT_AB_SICUREZZA.md](misure/ab_sicurezza/REPORT_AB_SICUREZZA.md)).
 
 ## Modello di sicurezza
 
@@ -81,11 +86,14 @@ Verice tratta la località come un vincolo del codice, non della configurazione.
   - l'unica eccezione è `/api/sessione/chiusura` (il beacon della finestra che si chiude),
     che in cambio vuole un `Origin` identico a quello dell'app.
 - **Motori di sicurezza esterni solo su richiesta.** Lo Scanner lancia bandit, semgrep o trivy
-  già installati solo se il messaggio ha la riga `MOTORI:`. Mai una shell: programma, opzioni e
-  percorsi vengono da un elenco chiuso, le opzioni offline sono obbligatorie e il processo
-  riceve un ambiente ripulito, con i proxy su una porta locale chiusa. È una difesa a strati,
-  non un firewall. Semgrep parte solo con regole locali (`.semgrep.yml` o `.semgrep/`); a trivy
-  serve il suo archivio, da scaricare a parte con `trivy fs --download-db-only`.
+  già installati solo se l'utente seleziona *Includi motori locali* (o scrive la riga `MOTORI:`).
+  Mai una shell (`shell=False`): programma, opzioni e percorsi vengono da un elenco chiuso, le
+  opzioni offline e la disattivazione telemetria/version-check (`TRIVY_DISABLE_TELEMETRY`,
+  `SEMGREP_SEND_METRICS=off`, ecc.) sono obbligatorie e il processo riceve un ambiente ripulito
+  con cache/config isolate su directory temporanea e proxy su una porta locale chiusa. È una
+  difesa a strati, non un firewall. Semgrep parte solo con regole locali (`.semgrep.yml` o
+  `.semgrep/`); a trivy serve il suo archivio, da scaricare a parte con
+  `trivy fs --download-db-only`.
 - **Niente telemetria, niente CDN.** La pagina carica solo file di `static/`.
 - **Internet solo su richiesta.** `catalogo_remoto.py` è l'unico modulo che esce: serve il
   consenso acceso nelle impostazioni e un clic; host ammessi `raw.githubusercontent.com` e
@@ -105,7 +113,9 @@ Verice tratta la località come un vincolo del codice, non della configurazione.
 | Linux | `$XDG_DATA_HOME/verice`, o `~/.local/share/verice` |
 
 Il grafo dei fatti dello Scanner (`grafo_fatti.sqlite`, segreti nascosti) sta fra gli artefatti
-della conversazione e si cancella con lei. Conversazioni, progetti, impostazioni, artefatti e il profilo della finestra dedicata
+della conversazione e si cancella con lei. Il registro chiamate IA (`audit_llm.sqlite`, max 500
+voci, solo metadati e anteprime mascherate, svuotabile dalla Modalità Avanzata), le
+conversazioni, i progetti, le impostazioni, gli artefatti e il profilo della finestra dedicata
 (`finestra_app/`, separato dal browser personale) stanno lì. La cartella del codice resta
 pulita: si può aggiornare con `git pull` senza toccare i dati.
 

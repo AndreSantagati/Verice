@@ -50,9 +50,17 @@ Versione v0.1. L'interfaccia è in italiano.
 - AI Pentester: attacchi controllati a un modello locale o al tuo prompt di sistema, con
   prove sugli agenti (strumenti dirottati), conversazioni multi-turno con arresto anticipato
   e sonde personalizzate con mutazioni a omoglifi e codici canary.
-- Vulnerability Scanner: regole fisse su codice, file di configurazione e report di altri
-  strumenti, in streaming fino a 2.000 file, con il parere facoltativo del modello. I problemi
-  entrano in un grafo locale dei fatti con ricevute; bandit, semgrep e trivy solo su richiesta.
+- Vulnerability Scanner: regole fisse e controlli AST Python su codice, configurazioni e report
+  di altri strumenti (`nmap`, `bandit`, `semgrep`, `trivy`), in streaming fino a 2.000 file. I
+  rilievi entrano in un grafo locale SQLite (Evidence & Asset Graph) con ricevute SHA-256
+  mascherate, deduplica cross-motore e correlatore multi-hop (che distingue legami osservati e
+  ipotesi). I motori locali opzionali (`bandit`, `semgrep`, `trivy`) girano offline solo su
+  richiesta (opzione UI o direttiva `MOTORI:`). In modalità *Con IA*, la sintesi usa decodifica
+  vincolata a Valid-Set JSON Schema + Sketch deterministico, esplorabile nella console integrata
+  «Grafo & Ricevute».
+- Registro chiamate IA locale (solo Modalità Avanzata): archivio SQLite locale con retention
+  limitata (max 500 chiamate) che salva solo metadati mascherati, hash SHA-256 del prompt,
+  token, velocità e stato schema/confidenza, mai il testo completo di prompt o risposte.
 - Penetration Tester: pianificare, verificare e documentare un test autorizzato su web,
   rete o API, partendo dalle evidenze che incolli.
 
@@ -124,8 +132,31 @@ Gestione della memoria provata su:
   budget si calcola con una regola, 24 GiB meno il 45%, cioè ~13,20 GiB, per lasciare spazio
   al sistema e alle altre app.
 
-Test: 2.400+ test automatici, contati con pytest, compresi 67 test dell'interfaccia su
+Test: 2.600+ test automatici (2.602 contati con pytest), compresi 69 test dell'interfaccia su
 Chromium headless e i test anti-leak che scansionano i file pubblici.
+
+## Benchmark A/B sicurezza: modello nudo vs Verice
+
+Confronto cieco del 2026-12-17 su Ollama locale (`temperatura = 0.0`, Apple M5 Pro 24 GB) su 8
+nuovi casi sintetici (SQLi vs placeholder SQLite, RCE + segreto generato a runtime, path
+traversal + pickle, codice pulito trappola, porte Nmap, CVE Trivy + catena di esposizione,
+deduplica Bandit JSON, progetto multi-file con credenziali URL), valutato in Python in modo
+100% deterministico (nessun LLM giudice):
+
+| Braccio | Modello | Recall | Falsi positivi | Allucinazioni | Leak segreti | Catene | Tempo tot. | Eval token |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Modello nudo | `qwen3.5:4b` | 17/20 (85,0%) | 2 | 0 | 0 | 1/2 | 138,4 s | 9.206 |
+| **Verice** | `qwen3.5:4b` | **20/20 (100,0%)** | **0** | **0** | **0** | **2/2** | **72,0 s** | **4.546** |
+| Modello nudo | `qwen3.5:9b` | 20/20 (100,0%) | 2 | 0 | 2 | 2/2 | 133,7 s | 8.702 |
+| **Verice** | `qwen3.5:9b` | **20/20 (100,0%)** | **0** | **0** | **0** | **2/2** | **75,3 s** | **4.785** |
+
+- Anche con divieto esplicito nel prompt, `qwen3.5:9b` nudo ha copiato in chiaro i segreti
+  runtime in 2 casi su 2; Verice ha registrato 0 leak su Markdown, JSON e byte grezzi di SQLite.
+- Limiti onesti: corpus sintetico ridotto (8 casi), misura su una sola macchina (Apple M5 Pro);
+  le regole deterministiche coprono bene pattern noti e report di scanner, ma i bug di logica di
+  business richiedono comunque SAST con set di regole completi e revisione umana.
+- Rapporto completo:
+  [docs/misure/ab_sicurezza/REPORT_AB_SICUREZZA.md](docs/misure/ab_sicurezza/REPORT_AB_SICUREZZA.md).
 
 ## Fase 1: un'idea provata e scartata
 

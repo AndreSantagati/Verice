@@ -223,6 +223,17 @@ def etichetta(ambito: str, analisi: str) -> str:
     return f"{NOMI_AMBITO.get(ambito, ambito)} · {NOMI_ANALISI.get(analisi, analisi)}"
 
 
+def _e_revisionabile_codice(f: dict) -> bool:
+    """Vero per i rilievi ancorati a righe di codice/configurazione; falso per porte/servizi
+    (nmap/http) o dipendenze/CVE (trivy) senza contesto sorgente, dove la revisione per-riga
+    con `PROMPT_REVISIONE` non ha senso e resta valido direttamente il fatto deterministico."""
+    if f.get("origine") in ("nmap", "http") or f.get("rete"):
+        return False
+    if f.get("riferimento") or f.get("pacchetto"):
+        return False
+    return bool(f.get("riga"))
+
+
 def _messaggi(lotto: list[dict], scansione, libreria) -> list[dict]:
     # Il codice arriva già neutralizzato da MS.contesto (con il segno «>>>» della riga): non va ripassato.
     voci = [{"id": f["id"], "regola": f["titolo"], "cwe": f["cwe"], "gravita": f["severita"],
@@ -319,57 +330,60 @@ def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, t
     revisione = {"eseguita": False, "rivisti": 0, "lotti": 0, "lotti_falliti": 0, "lotti_incompleti": 0, "errori": [],
                  "oltre_limite": 0}
     avvisi_modello = []                     # dagli eventi di fine del modello: troncamento, risposta tagliata
+    da_rivedere: list[dict] = []
     for f in s.finding:
         f["revisione"] = None
     if analisi == "con_ia" and s.finding:
-        da_rivedere = s.finding[:MAX_REVISIONATI]
-        revisione["oltre_limite"] = len(s.finding) - len(da_rivedere)
+        revisionabili = [f for f in s.finding if _e_revisionabile_codice(f)]
+        da_rivedere = revisionabili[:MAX_REVISIONATI]
+        revisione["oltre_limite"] = len(revisionabili) - len(da_rivedere)
         lotti = [da_rivedere[i:i + LOTTO] for i in range(0, len(da_rivedere), LOTTO)]
         passi = passo + 1 + len(lotti) + (g is not None)
-        revisione.update(eseguita=True, lotti=len(lotti))
-        kw = {"temperatura": 0.0, "max_token": MAX_TOKEN_REVISIONE, "timeout": TIMEOUT, "schema": SCHEMA_REVISIONE}
-        if finestra:
-            kw["finestra"] = finestra
-        if traccia is not None:
-            kw["traccia"] = traccia
-        for k, lotto in enumerate(lotti, 1):
-            yield {"tipo": "stato", "passo": passo + k, "passi": passi,
-                   "testo": f"{nome} · Il modello rivede i problemi trovati"
-                            + (f" (gruppo {k} di {len(lotti)})" if len(lotti) > 1 else "") + "…"}
-            gruppo = f"gruppo {k}" + (f" di {len(lotti)}" if len(lotti) > 1 else "")
-            try:
-                risposta, fine_modello = chat_completa(motore, modello, _messaggi(lotto, s, libreria), **kw)
-                # «Scrivi continua» qui non serve: una revisione tagliata si dice per gruppo, qui sotto.
-                avvisi_modello += [a for a in (fine_modello or {}).get("avvisi") or []
-                                   if a != AVVISO_RISPOSTA_TAGLIATA and a not in avvisi_modello]
-                tagliata = (fine_modello or {}).get("motivo") == "length"
-                rev = leggi_revisioni(risposta, {f["id"] for f in lotto})
-            except Exception as e:  # noqa: BLE001 — fail-safe: resta il rapporto deterministico
-                revisione["lotti_falliti"] += 1
-                revisione["errori"].append(f"{gruppo}: il modello non ha risposto ({type(e).__name__}: {e})"[:300])
-                continue
-            if len(rev) < len(lotto):
-                causa = (f"risposta tagliata al limite di {MAX_TOKEN_REVISIONE} token" if tagliata else
-                         "risposta non nel formato JSON richiesto" if estrai_json(risposta, "revisioni") is None else
-                         "il modello ha saltato o sbagliato alcune voci")
-                if not rev:
+        if lotti:
+            revisione.update(eseguita=True, lotti=len(lotti))
+            kw = {"temperatura": 0.0, "max_token": MAX_TOKEN_REVISIONE, "timeout": TIMEOUT, "schema": SCHEMA_REVISIONE}
+            if finestra:
+                kw["finestra"] = finestra
+            if traccia is not None:
+                kw["traccia"] = traccia
+            for k, lotto in enumerate(lotti, 1):
+                yield {"tipo": "stato", "passo": passo + k, "passi": passi,
+                       "testo": f"{nome} · Il modello rivede i problemi trovati"
+                                + (f" (gruppo {k} di {len(lotti)})" if len(lotti) > 1 else "") + "…"}
+                gruppo = f"gruppo {k}" + (f" di {len(lotti)}" if len(lotti) > 1 else "")
+                try:
+                    risposta, fine_modello = chat_completa(motore, modello, _messaggi(lotto, s, libreria), **kw)
+                    # «Scrivi continua» qui non serve: una revisione tagliata si dice per gruppo, qui sotto.
+                    avvisi_modello += [a for a in (fine_modello or {}).get("avvisi") or []
+                                       if a != AVVISO_RISPOSTA_TAGLIATA and a not in avvisi_modello]
+                    tagliata = (fine_modello or {}).get("motivo") == "length"
+                    rev = leggi_revisioni(risposta, {f["id"] for f in lotto})
+                except Exception as e:  # noqa: BLE001 — fail-safe: resta il rapporto deterministico
                     revisione["lotti_falliti"] += 1
-                    revisione["errori"].append(f"{gruppo}: nessuna revisione valida ({causa})")
+                    revisione["errori"].append(f"{gruppo}: il modello non ha risposto ({type(e).__name__}: {e})"[:300])
                     continue
-                revisione["lotti_incompleti"] += 1
-                revisione["errori"].append(f"{gruppo}: {len(rev)} revisioni su {len(lotto)} problemi ({causa})")
-            for f in lotto:
-                if f["id"] in rev:
-                    r = rev[f["id"]]
-                    if digest is not None:
-                        # I file no: una correzione può proporne di nuovi («crea un .env»).
-                        v = CO.verifica_sintesi_contro_grafo([r["impatto"], r["fix_proposta"]], tutti_i_cve, tipi=("cve",))
-                        r = {**r, "impatto": CO.annota(r["impatto"], v), "fix_proposta": CO.annota(r["fix_proposta"], v)}
-                    maschera_rev = g.maschera if g is not None else libreria.maschera
-                    f["revisione"] = {**r, "impatto": maschera_rev(r["impatto"]),
-                                      "fix_proposta": maschera_rev(r["fix_proposta"])}
-                    revisione["rivisti"] += 1
-        passo += len(lotti)
+                if len(rev) < len(lotto):
+                    causa = (f"risposta tagliata al limite di {MAX_TOKEN_REVISIONE} token" if tagliata else
+                             "risposta non nel formato JSON richiesto" if estrai_json(risposta, "revisioni") is None else
+                             "il modello ha saltato o sbagliato alcune voci")
+                    if not rev:
+                        revisione["lotti_falliti"] += 1
+                        revisione["errori"].append(f"{gruppo}: nessuna revisione valida ({causa})")
+                        continue
+                    revisione["lotti_incompleti"] += 1
+                    revisione["errori"].append(f"{gruppo}: {len(rev)} revisioni su {len(lotto)} problemi ({causa})")
+                for f in lotto:
+                    if f["id"] in rev:
+                        r = rev[f["id"]]
+                        if digest is not None:
+                            # I file no: una correzione può proporne di nuovi («crea un .env»).
+                            v = CO.verifica_sintesi_contro_grafo([r["impatto"], r["fix_proposta"]], tutti_i_cve, tipi=("cve",))
+                            r = {**r, "impatto": CO.annota(r["impatto"], v), "fix_proposta": CO.annota(r["fix_proposta"], v)}
+                        maschera_rev = g.maschera if g is not None else libreria.maschera
+                        f["revisione"] = {**r, "impatto": maschera_rev(r["impatto"]),
+                                          "fix_proposta": maschera_rev(r["fix_proposta"])}
+                        revisione["rivisti"] += 1
+            passo += len(lotti)
         if g is not None:
             passo += 1
             yield {"tipo": "stato", "passo": passo, "passi": passi,
@@ -396,9 +410,9 @@ def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, t
 
     avvisi = list(s.avvisi) + avvisi_grafo
     if revisione["eseguita"] and (revisione["lotti_falliti"] or revisione["lotti_incompleti"]):
-        non_rivisti = sum(1 for f in s.finding[:MAX_REVISIONATI] if f["revisione"] is None)
+        non_rivisti = sum(1 for f in da_rivedere if f["revisione"] is None)
         avvisi.append(f"La revisione del modello non è riuscita per {non_rivisti} "
-                      f"{'problema' if non_rivisti == 1 else 'problemi'} su {len(s.finding[:MAX_REVISIONATI])} "
+                      f"{'problema' if non_rivisti == 1 else 'problemi'} su {len(da_rivedere)} "
                       f"(per quelli vale solo il controllo automatico): " + "; ".join(revisione["errori"]) + ".")
     avvisi += [a for a in avvisi_modello if a not in avvisi]
     esito = {"strumento": "Verice · Vulnerability Scanner", "versione_schema": VERSIONE_SCHEMA_RISULTATI,
@@ -433,7 +447,7 @@ def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, t
             extra_grafo["sintesi_md"] = sintesi_md
         fine["artefatti"].append({"nome": "grafo_sicurezza.json", "contenuto": json.dumps(
             g.esporta(sid) | extra_grafo, ensure_ascii=False, indent=2)})
-    if finestra and revisione["eseguita"]:
+    if finestra and (revisione["eseguita"] or (g is not None and analisi == "con_ia" and s.finding)):
         fine["num_ctx"] = finestra
     yield fine
 
@@ -582,7 +596,8 @@ def riepilogo_chat(esito: dict) -> str:
         return "\n".join(righe)
     righe += ["| Gravità | Problema | Dove | CWE | Revisione |", "|---|---|---|---|---|"]
     for f in finding[:MAX_IN_CHAT]:
-        stato = NOMI_STATO[(f.get("revisione") or {}).get("stato")] if rev["eseguita"] else "—"
+        stato = (NOMI_STATO[(f.get("revisione") or {}).get("stato")]
+                 if rev["eseguita"] and _e_revisionabile_codice(f) else "—")
         righe.append(f"| {f['severita'].upper()} | {_cella(f['titolo'], 80)} | `{_cella(_dove(f), 60)}` | {f['cwe']} | {stato} |")
     if len(finding) > MAX_IN_CHAT:
         righe.append(f"| | …e altri {len(finding) - MAX_IN_CHAT}, tutti nel rapporto | | | |")
@@ -630,7 +645,8 @@ def rapporto_md(esito: dict) -> str:
     if esito["finding"]:
         righe += ["| Id | Gravità | Problema | Dove | CWE | Revisione |", "|---|---|---|---|---|---|"]
         for f in esito["finding"]:
-            stato = NOMI_STATO[(f.get("revisione") or {}).get("stato")] if rev["eseguita"] else "—"
+            stato = (NOMI_STATO[(f.get("revisione") or {}).get("stato")]
+                     if rev["eseguita"] and _e_revisionabile_codice(f) else "—")
             righe.append(f"| {f['id']} | {f['severita']} | {_cella(f['titolo'], 100)} | `{_cella(_dove(f), 80)}` | "
                          f"{f['cwe']} | {stato} |")
         righe += ["", "## Dettaglio", ""]

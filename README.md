@@ -48,9 +48,17 @@ Version v0.1. The interface is in Italian.
 - AI Pentester: controlled attacks on a local model or on your system prompt, with agent
   (tool hijacking) tests, multi-turn conversations with early stop, and custom probes with
   homoglyph mutations and canary codes.
-- Vulnerability Scanner: fixed rules over code, configuration files and reports from other
-  tools, streaming up to 2,000 files, with an optional opinion from the model. Findings go
-  into a local fact graph with receipts; bandit, semgrep and trivy join in if you ask.
+- Vulnerability Scanner: fixed rules and Python AST checks over code, configuration files and
+  tool reports (`nmap`, `bandit`, `semgrep`, `trivy`), streaming up to 2,000 files. Findings go
+  into a local SQLite Evidence & Asset Graph with masked SHA-256 receipts, cross-engine
+  deduplication and multi-hop risk chains (distinguishing observed links from hypotheses).
+  Optional local engines (`bandit`, `semgrep`, `trivy`) run offline on request (UI option or
+  `MOTORI:`). In *Con IA* mode, synthesis uses Valid-Set JSON Schema constrained decoding and a
+  deterministic Markdown Sketch; results can be explored in the built-in «Grafo & Ricevute»
+  console.
+- Local LLM Recorder (Advanced Mode only): bounded SQLite audit log (up to 500 recent calls)
+  storing only masked metadata, prompt SHA-256 hashes, token counts, speed and schema/confidence
+  flags — never full prompt or response text.
 - Penetration Tester: planning, checking and documenting an authorised test on web,
   network or API targets, starting from the evidence you paste.
 
@@ -119,8 +127,32 @@ Memory management tested on:
   by rule as 24 GiB minus 45%, that is ~13.20 GiB, to leave room for the system and other
   apps.
 
-Tests: 2,400+ automated tests, counted with pytest, including 67 UI tests on headless
+Tests: 2,600+ automated tests (2,602 counted with pytest), including 69 UI tests on headless
 Chromium and the anti-leak tests that scan the public files.
+
+## Security A/B benchmark: bare model vs Verice
+
+Blind A/B run on 2026-12-17 against local Ollama (`temperature = 0.0`, Apple M5 Pro 24 GB) on
+8 synthetic security cases (SQLi vs safe SQLite placeholders, RCE + runtime secret, path
+traversal + pickle, clean code trap, Nmap ports, Trivy CVEs + exposure chain, Bandit JSON
+deduplication, multi-file project with DB URL credentials), evaluated 100% deterministically in
+Python (no LLM judge):
+
+| Arm | Model | Recall | False positives | Hallucinations | Secret leaks | Chains | Total time | Eval tokens |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Bare model | `qwen3.5:4b` | 17/20 (85.0%) | 2 | 0 | 0 | 1/2 | 138.4 s | 9,206 |
+| **Verice** | `qwen3.5:4b` | **20/20 (100.0%)** | **0** | **0** | **0** | **2/2** | **72.0 s** | **4,546** |
+| Bare model | `qwen3.5:9b` | 20/20 (100.0%) | 2 | 0 | 2 | 2/2 | 133.7 s | 8,702 |
+| **Verice** | `qwen3.5:9b` | **20/20 (100.0%)** | **0** | **0** | **0** | **2/2** | **75.3 s** | **4,785** |
+
+- Even with an explicit prompt forbidding secret disclosure, bare `qwen3.5:9b` copied runtime
+  secrets in plaintext in 2/2 secret cases; Verice had 0 leaks across Markdown, JSON and raw
+  SQLite bytes.
+- Honest limits: small synthetic corpus (8 cases), single machine (Apple M5 Pro); deterministic
+  rules catch known patterns and tool reports reliably, while complex business-logic flaws still
+  require broader SAST rulesets and human security review.
+- Full report (in Italian):
+  [docs/misure/ab_sicurezza/REPORT_AB_SICUREZZA.md](docs/misure/ab_sicurezza/REPORT_AB_SICUREZZA.md).
 
 ## Phase 1: an idea tested and dropped
 

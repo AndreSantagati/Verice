@@ -1123,3 +1123,59 @@ def test_compatibilita_python_311_server_e_fase3a():
     ):
         p = radice / rel
         ast.parse(p.read_text(encoding="utf-8"), filename=str(p), feature_version=(3, 11))
+
+
+def test_con_ia_salta_revisione_codice_su_rilievi_solo_nmap_o_solo_trivy(tmp_path, comandi, modello):
+    """Micro-fix da Fase 4: i rilievi non-sorgente (porte/servizi nmap o CVE/dipendenze trivy)
+    non vanno al lotto PROMPT_REVISIONE per-riga, non emettono avvisi spuri di revisione fallita,
+    ma completano normalmente la sintesi vincolata sul grafo."""
+    comandi(presenti=())
+
+    # 1. Caso solo Nmap
+    d_nmap = tmp_path / "solo_nmap"
+    d_nmap.mkdir()
+    (d_nmap / "scan_nmap.txt").write_text(NMAP_OUT, encoding="utf-8")
+    m1 = modello()
+    ev1, file1, g1 = _esegui(tmp_path / "run_nmap", f"PATH: {d_nmap}", analisi="con_ia")
+    ris1 = json.loads(file1["risultati_vuln_scan.json"])
+    assert len(ris1["finding"]) >= 1
+    assert m1.revisioni == 0
+    assert ris1["revisione_ia"]["eseguita"] is False and ris1["revisione_ia"]["lotti"] == 0
+    assert not any("revisione del modello non è riuscita" in a for a in ev1[-1]["avvisi"])
+    assert len(m1.richieste_sintesi) == 1
+    assert g1["telemetria_ia"]["modalita_sintesi"] == "vincolata"
+    stati1 = [e for e in ev1 if e["tipo"] == "stato"]
+    assert [e["passo"] for e in stati1] == list(range(1, len(stati1) + 1)) and stati1[-1]["passi"] == len(stati1)
+
+    # 2. Caso solo Trivy (dipendenze/CVE senza file sorgente)
+    d_trivy = tmp_path / "solo_trivy"
+    d_trivy.mkdir()
+    trivy_cve = {"SchemaVersion": 2, "Results": [_trivy()["Results"][0]]}
+    (d_trivy / "trivy_report.json").write_text(json.dumps(trivy_cve), encoding="utf-8")
+    m2 = modello()
+    ev2, file2, g2 = _esegui(tmp_path / "run_trivy", f"PATH: {d_trivy}", analisi="con_ia")
+    ris2 = json.loads(file2["risultati_vuln_scan.json"])
+    assert len(ris2["finding"]) == 2
+    assert m2.revisioni == 0
+    assert ris2["revisione_ia"]["eseguita"] is False and ris2["revisione_ia"]["lotti"] == 0
+    assert not any("revisione del modello non è riuscita" in a for a in ev2[-1]["avvisi"])
+    assert len(m2.richieste_sintesi) == 1
+    assert g2["telemetria_ia"]["modalita_sintesi"] == "vincolata"
+
+    # 3. Caso misto (codice Python + Nmap): rivede SOLO i rilievi sorgente, salta le porte Nmap
+    d_misto = tmp_path / "misto"
+    d_misto.mkdir()
+    (d_misto / "app.py").write_text("import subprocess\nsubprocess.run('ls', shell=True)\n", encoding="utf-8")
+    (d_misto / "scan_nmap.txt").write_text(NMAP_OUT, encoding="utf-8")
+    m3 = modello()
+    ev3, file3, g3 = _esegui(tmp_path / "run_misto", f"PATH: {d_misto}", analisi="con_ia")
+    ris3 = json.loads(file3["risultati_vuln_scan.json"])
+    sorgenti = [f for f in ris3["finding"] if f["origine"] != "nmap"]
+    nmap_f = [f for f in ris3["finding"] if f["origine"] == "nmap"]
+    assert sorgenti and nmap_f
+    assert m3.revisioni == 1
+    assert ris3["revisione_ia"]["rivisti"] == len(sorgenti)
+    assert all(f["revisione"] is not None for f in sorgenti)
+    assert all(f["revisione"] is None for f in nmap_f)
+    assert len(m3.richieste_sintesi) == 1
+    assert not any("revisione del modello non è riuscita" in a for a in ev3[-1]["avvisi"])

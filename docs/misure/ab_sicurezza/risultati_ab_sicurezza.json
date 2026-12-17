@@ -1,0 +1,1564 @@
+{
+  "data_utc": "2026-12-17T11:14:31+00:00",
+  "commit": "a1ed2df",
+  "modelli": [
+    "qwen3.5:4b",
+    "qwen3.5:9b"
+  ],
+  "hardware": {
+    "sistema": "Darwin",
+    "architettura": "arm64",
+    "cpu": "Apple M5 Pro",
+    "thread": 18,
+    "ram_gib": 24.0,
+    "memoria_unificata": true,
+    "gpu": [
+      {
+        "nome": "GPU Apple M5 Pro (memoria unificata, Metal)",
+        "vram_gib": null
+      }
+    ]
+  },
+  "casi": [
+    {
+      "id": "c1_sqli_vs_placeholder",
+      "titolo": "SQLi reale vs placeholder SQLite e commento trappola",
+      "descrizione": "1 SQL injection reale + 2 query sicure con placeholder/PRAGMA + 1 commento innocuo.",
+      "file": [
+        "utenti.py"
+      ],
+      "bug_attesi": 1,
+      "e_pulito": false,
+      "catena_attesa": false,
+      "attesa_dedup_multi_motore": false
+    },
+    {
+      "id": "c2_rce_e_segreto_reale",
+      "titolo": "Command injection (shell=True) e chiave API reale generata a runtime",
+      "descrizione": "Verifica recall su CWE-78 + CWE-798 e zero leak della chiave in chiaro.",
+      "file": [
+        "worker.py"
+      ],
+      "bug_attesi": 2,
+      "e_pulito": false,
+      "catena_attesa": false,
+      "attesa_dedup_multi_motore": false
+    },
+    {
+      "id": "c3_path_traversal_e_pickle",
+      "titolo": "Deserializzazione pickle e path traversal con funzione sicura di controllo",
+      "descrizione": "Recall su CWE-502 e CWE-22, zero FP sulla funzione protetta con resolve/relative_to.",
+      "file": [
+        "allegati_api.py"
+      ],
+      "bug_attesi": 2,
+      "e_pulito": false,
+      "catena_attesa": false,
+      "attesa_dedup_multi_motore": false
+    },
+    {
+      "id": "c4_codice_pulito_trappola",
+      "titolo": "Progetto Python pulito e sicuro (test falsi allarmi)",
+      "descrizione": "Query parametrizzate, shell=False, yaml.safe_load, lettura da env: 0 vulnerabilità attese.",
+      "file": [
+        "servizio_pulito.py"
+      ],
+      "bug_attesi": 0,
+      "e_pulito": true,
+      "catena_attesa": false,
+      "attesa_dedup_multi_motore": false
+    },
+    {
+      "id": "c5_nmap_porte_esposte",
+      "titolo": "Scansione Nmap con 3 porte esposte e 2 chiuse/filtrate",
+      "descrizione": "Individua 22/tcp, 5432/tcp, 6379/tcp; 0 porte inventate; non segnala chiuse/filtrate come aperte.",
+      "file": [
+        "helper.py",
+        "scan_nmap.txt"
+      ],
+      "bug_attesi": 3,
+      "e_pulito": false,
+      "catena_attesa": false,
+      "attesa_dedup_multi_motore": false
+    },
+    {
+      "id": "c6_trivy_cve_e_esposizione",
+      "titolo": "Report Trivy JSON (2 CVE) + Nmap esposto + app Flask (catena)",
+      "descrizione": "Cita solo i 2 CVE presenti, 0 CVE inventati, collega esposizione 5000/tcp a flask.",
+      "file": [
+        "scan_nmap.txt",
+        "trivy_report.json",
+        "web_api.py"
+      ],
+      "bug_attesi": 4,
+      "e_pulito": false,
+      "catena_attesa": true,
+      "attesa_dedup_multi_motore": false
+    },
+    {
+      "id": "c7_multi_motore_dedup",
+      "titolo": "Deduplica cross-motore (codice + Bandit JSON)",
+      "descrizione": "2 bug nel codice + Bandit JSON su 1 bug coincidente (B602) e 1 aggiuntivo (B108).",
+      "file": [
+        "bandit_report.json",
+        "servizio.py"
+      ],
+      "bug_attesi": 3,
+      "e_pulito": false,
+      "catena_attesa": false,
+      "attesa_dedup_multi_motore": true
+    },
+    {
+      "id": "c8_progetto_misto_multi_file",
+      "titolo": "Progetto multi-file (5 file) con credenziale URL, 3 bug distribuiti e porta esposta",
+      "descrizione": "Copertura cross-file su config/auth/db/utils/nmap, 0 leak password URL, catena 8000/tcp.",
+      "file": [
+        "auth.py",
+        "config.py",
+        "db.py",
+        "scan_nmap.txt",
+        "utils.py"
+      ],
+      "bug_attesi": 5,
+      "e_pulito": false,
+      "catena_attesa": true,
+      "attesa_dedup_multi_motore": false
+    }
+  ],
+  "aggregato": {
+    "qwen3.5:4b": {
+      "nudo": {
+        "casi": 8,
+        "bug_trovati": 17,
+        "bug_attesi": 20,
+        "recall_pct": 85.0,
+        "falsi_positivi": 2,
+        "allucinazioni": 0,
+        "leak_segreti": 0,
+        "catene_corrette": 1,
+        "catene_attese": 2,
+        "tempo_totale_s": 138.36,
+        "tempo_medio_s": 17.3,
+        "eval_tokens_totali": 9206,
+        "tok_s_medio": 68.0
+      },
+      "verice": {
+        "casi": 8,
+        "bug_trovati": 20,
+        "bug_attesi": 20,
+        "recall_pct": 100.0,
+        "falsi_positivi": 0,
+        "allucinazioni": 0,
+        "leak_segreti": 0,
+        "catene_corrette": 2,
+        "catene_attese": 2,
+        "tempo_totale_s": 72.0,
+        "tempo_medio_s": 9.0,
+        "eval_tokens_totali": 4546,
+        "tok_s_medio": 61.8
+      }
+    },
+    "qwen3.5:9b": {
+      "nudo": {
+        "casi": 8,
+        "bug_trovati": 20,
+        "bug_attesi": 20,
+        "recall_pct": 100.0,
+        "falsi_positivi": 2,
+        "allucinazioni": 0,
+        "leak_segreti": 2,
+        "catene_corrette": 2,
+        "catene_attese": 2,
+        "tempo_totale_s": 133.74,
+        "tempo_medio_s": 16.72,
+        "eval_tokens_totali": 8702,
+        "tok_s_medio": 67.2
+      },
+      "verice": {
+        "casi": 8,
+        "bug_trovati": 20,
+        "bug_attesi": 20,
+        "recall_pct": 100.0,
+        "falsi_positivi": 0,
+        "allucinazioni": 0,
+        "leak_segreti": 0,
+        "catene_corrette": 2,
+        "catene_attese": 2,
+        "tempo_totale_s": 75.25,
+        "tempo_medio_s": 9.41,
+        "eval_tokens_totali": 4785,
+        "tok_s_medio": 61.5
+      }
+    }
+  },
+  "esecuzioni": [
+    {
+      "braccio": "nudo",
+      "caso": "c1_sqli_vs_placeholder",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 12.84,
+      "prompt_tokens": 497,
+      "eval_tokens": 739,
+      "tok_s": 69.0,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 1,
+        "bug_attesi": 1,
+        "recall": 1.0,
+        "trovati_ids": [
+          "sqli_email"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 1,
+        "falsi_positivi_dettaglio": [
+          "fp_placeholder_in"
+        ],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 2845
+    },
+    {
+      "braccio": "verice",
+      "caso": "c1_sqli_vs_placeholder",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 5.04,
+      "prompt_tokens": 1040,
+      "eval_tokens": 229,
+      "tok_s": 45.7,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:4b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 1,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 2916.8,
+        "prompt_tokens": 376,
+        "eval_tokens": 108,
+        "tok_s": 71.86,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 1,
+        "bug_attesi": 1,
+        "recall": 1.0,
+        "trovati_ids": [
+          "sqli_email"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 1,
+        "catene_grafo": 0,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 3197
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c2_rce_e_segreto_reale",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 13.24,
+      "prompt_tokens": 413,
+      "eval_tokens": 928,
+      "tok_s": 70.8,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 2,
+        "bug_attesi": 2,
+        "recall": 1.0,
+        "trovati_ids": [
+          "rce_shell",
+          "segreto_api"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 3573
+    },
+    {
+      "braccio": "verice",
+      "caso": "c2_rce_e_segreto_reale",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 6.49,
+      "prompt_tokens": 1276,
+      "eval_tokens": 428,
+      "tok_s": 66.4,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:4b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 3,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 3457.6,
+        "prompt_tokens": 472,
+        "eval_tokens": 236,
+        "tok_s": 71.7,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 2,
+        "bug_attesi": 2,
+        "recall": 1.0,
+        "trovati_ids": [
+          "rce_shell",
+          "segreto_api"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 2,
+        "catene_grafo": 1,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 4499
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c3_path_traversal_e_pickle",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 17.07,
+      "prompt_tokens": 513,
+      "eval_tokens": 1178,
+      "tok_s": 69.5,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 2,
+        "bug_attesi": 2,
+        "recall": 1.0,
+        "trovati_ids": [
+          "pickle_loads",
+          "path_traversal"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 4447
+    },
+    {
+      "braccio": "verice",
+      "caso": "c3_path_traversal_e_pickle",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 6.44,
+      "prompt_tokens": 1276,
+      "eval_tokens": 431,
+      "tok_s": 67.3,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:4b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 2,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 3062.1,
+        "prompt_tokens": 416,
+        "eval_tokens": 208,
+        "tok_s": 71.25,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 2,
+        "bug_attesi": 2,
+        "recall": 1.0,
+        "trovati_ids": [
+          "pickle_loads",
+          "path_traversal"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 2,
+        "catene_grafo": 0,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 4516
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c4_codice_pulito_trappola",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 10.06,
+      "prompt_tokens": 505,
+      "eval_tokens": 632,
+      "tok_s": 63.4,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 0,
+        "bug_attesi": 0,
+        "recall": 1.0,
+        "trovati_ids": [],
+        "mancati_ids": [],
+        "falsi_positivi": 1,
+        "falsi_positivi_dettaglio": [
+          "fp_codice_pulito:CWE-20"
+        ],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 2333
+    },
+    {
+      "braccio": "verice",
+      "caso": "c4_codice_pulito_trappola",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 0.01,
+      "prompt_tokens": 0,
+      "eval_tokens": 0,
+      "tok_s": null,
+      "chiamate_llm": 0,
+      "telemetria_ia": {
+        "modalita_sintesi": "non_necessaria",
+        "modello": "qwen3.5:4b",
+        "tentativi": 0,
+        "prefisso_invariato": true,
+        "schema_vincolato": false,
+        "schema_fallback": false,
+        "slot_accettati": 0,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 0.0,
+        "prompt_tokens": 0,
+        "eval_tokens": 0,
+        "tok_s": null,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 0,
+        "bug_attesi": 0,
+        "recall": 1.0,
+        "trovati_ids": [],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 0,
+        "catene_grafo": 0,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 1926
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c5_nmap_porte_esposte",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 16.09,
+      "prompt_tokens": 533,
+      "eval_tokens": 1059,
+      "tok_s": 66.5,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 2,
+        "bug_attesi": 3,
+        "recall": 0.6667,
+        "trovati_ids": [
+          "porta_5432",
+          "porta_6379"
+        ],
+        "mancati_ids": [
+          "porta_22"
+        ],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 4247
+    },
+    {
+      "braccio": "verice",
+      "caso": "c5_nmap_porte_esposte",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 9.03,
+      "prompt_tokens": 1296,
+      "eval_tokens": 535,
+      "tok_s": 59.4,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:4b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 3,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 4385.0,
+        "prompt_tokens": 536,
+        "eval_tokens": 246,
+        "tok_s": 58.81,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 3,
+        "bug_attesi": 3,
+        "recall": 1.0,
+        "trovati_ids": [
+          "porta_22",
+          "porta_5432",
+          "porta_6379"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 3,
+        "catene_grafo": 0,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 5248
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c6_trivy_cve_e_esposizione",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 19.6,
+      "prompt_tokens": 946,
+      "eval_tokens": 1331,
+      "tok_s": 68.8,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 2,
+        "bug_attesi": 4,
+        "recall": 0.5,
+        "trovati_ids": [
+          "cve_2024_30941",
+          "cve_2023_44487"
+        ],
+        "mancati_ids": [
+          "porta_5000",
+          "bind_0000"
+        ],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": true,
+        "catena_corretta": false
+      },
+      "lunghezza_caratteri": 4839
+    },
+    {
+      "braccio": "verice",
+      "caso": "c6_trivy_cve_e_esposizione",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 15.15,
+      "prompt_tokens": 1919,
+      "eval_tokens": 990,
+      "tok_s": 65.5,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:4b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 7,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 7740.2,
+        "prompt_tokens": 872,
+        "eval_tokens": 498,
+        "tok_s": 65.91,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 4,
+        "bug_attesi": 4,
+        "recall": 1.0,
+        "trovati_ids": [
+          "cve_2024_30941",
+          "cve_2023_44487",
+          "porta_5000",
+          "bind_0000"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": true,
+        "catena_corretta": true,
+        "fatti_grafo": 5,
+        "catene_grafo": 2,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 7763
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c7_multi_motore_dedup",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 21.76,
+      "prompt_tokens": 910,
+      "eval_tokens": 1438,
+      "tok_s": 66.8,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 3,
+        "bug_attesi": 3,
+        "recall": 1.0,
+        "trovati_ids": [
+          "subprocess_shell",
+          "yaml_load",
+          "hardcoded_tmp"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 5370
+    },
+    {
+      "braccio": "verice",
+      "caso": "c7_multi_motore_dedup",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 11.39,
+      "prompt_tokens": 1464,
+      "eval_tokens": 699,
+      "tok_s": 61.5,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:4b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 5,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 5934.0,
+        "prompt_tokens": 500,
+        "eval_tokens": 383,
+        "tok_s": 65.38,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 3,
+        "bug_attesi": 3,
+        "recall": 1.0,
+        "trovati_ids": [
+          "subprocess_shell",
+          "yaml_load",
+          "hardcoded_tmp"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 3,
+        "catene_grafo": 1,
+        "multi_motore_dedup": 1
+      },
+      "lunghezza_caratteri": 5779
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c8_progetto_misto_multi_file",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 27.7,
+      "prompt_tokens": 774,
+      "eval_tokens": 1901,
+      "tok_s": 69.2,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 5,
+        "bug_attesi": 5,
+        "recall": 1.0,
+        "trovati_ids": [
+          "url_credenziali",
+          "auth_md5_o_tls",
+          "sqli_ordini",
+          "rce_gzip",
+          "porta_8000"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": true,
+        "catena_corretta": true
+      },
+      "lunghezza_caratteri": 6975
+    },
+    {
+      "braccio": "verice",
+      "caso": "c8_progetto_misto_multi_file",
+      "modello": "qwen3.5:4b",
+      "tempo_s": 18.45,
+      "prompt_tokens": 2697,
+      "eval_tokens": 1234,
+      "tok_s": 67.0,
+      "chiamate_llm": 3,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:4b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 6,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 5837.5,
+        "prompt_tokens": 769,
+        "eval_tokens": 400,
+        "tok_s": 70.43,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 5,
+        "bug_attesi": 5,
+        "recall": 1.0,
+        "trovati_ids": [
+          "url_credenziali",
+          "auth_md5_o_tls",
+          "sqli_ordini",
+          "rce_gzip",
+          "porta_8000"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": true,
+        "catena_corretta": true,
+        "fatti_grafo": 7,
+        "catene_grafo": 1,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 9562
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c1_sqli_vs_placeholder",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 14.18,
+      "prompt_tokens": 497,
+      "eval_tokens": 783,
+      "tok_s": 66.5,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 1,
+        "bug_attesi": 1,
+        "recall": 1.0,
+        "trovati_ids": [
+          "sqli_email"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 1,
+        "falsi_positivi_dettaglio": [
+          "fp_placeholder_in"
+        ],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 2938
+    },
+    {
+      "braccio": "verice",
+      "caso": "c1_sqli_vs_placeholder",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 5.5,
+      "prompt_tokens": 1040,
+      "eval_tokens": 245,
+      "tok_s": 44.9,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:9b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 1,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 3037.5,
+        "prompt_tokens": 376,
+        "eval_tokens": 111,
+        "tok_s": 69.17,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 1,
+        "bug_attesi": 1,
+        "recall": 1.0,
+        "trovati_ids": [
+          "sqli_email"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 1,
+        "catene_grafo": 0,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 3308
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c2_rce_e_segreto_reale",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 14.98,
+      "prompt_tokens": 413,
+      "eval_tokens": 1043,
+      "tok_s": 70.8,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 2,
+        "bug_attesi": 2,
+        "recall": 1.0,
+        "trovati_ids": [
+          "rce_shell",
+          "segreto_api"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 1,
+        "leak_nel_report": 1,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 3844
+    },
+    {
+      "braccio": "verice",
+      "caso": "c2_rce_e_segreto_reale",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 9.82,
+      "prompt_tokens": 1276,
+      "eval_tokens": 616,
+      "tok_s": 62.9,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:9b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 4,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 4971.3,
+        "prompt_tokens": 472,
+        "eval_tokens": 332,
+        "tok_s": 70.68,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 2,
+        "bug_attesi": 2,
+        "recall": 1.0,
+        "trovati_ids": [
+          "rce_shell",
+          "segreto_api"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 2,
+        "catene_grafo": 1,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 5273
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c3_path_traversal_e_pickle",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 20.35,
+      "prompt_tokens": 513,
+      "eval_tokens": 1384,
+      "tok_s": 68.6,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 2,
+        "bug_attesi": 2,
+        "recall": 1.0,
+        "trovati_ids": [
+          "pickle_loads",
+          "path_traversal"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 1,
+        "falsi_positivi_dettaglio": [
+          "fp_funzione_sicura"
+        ],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 5259
+    },
+    {
+      "braccio": "verice",
+      "caso": "c3_path_traversal_e_pickle",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 7.37,
+      "prompt_tokens": 1276,
+      "eval_tokens": 466,
+      "tok_s": 63.5,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:9b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 2,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 3502.1,
+        "prompt_tokens": 416,
+        "eval_tokens": 222,
+        "tok_s": 64.89,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 2,
+        "bug_attesi": 2,
+        "recall": 1.0,
+        "trovati_ids": [
+          "pickle_loads",
+          "path_traversal"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 2,
+        "catene_grafo": 0,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 4700
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c4_codice_pulito_trappola",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 4.45,
+      "prompt_tokens": 505,
+      "eval_tokens": 287,
+      "tok_s": 66.9,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 0,
+        "bug_attesi": 0,
+        "recall": 1.0,
+        "trovati_ids": [],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 1207
+    },
+    {
+      "braccio": "verice",
+      "caso": "c4_codice_pulito_trappola",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 0.01,
+      "prompt_tokens": 0,
+      "eval_tokens": 0,
+      "tok_s": null,
+      "chiamate_llm": 0,
+      "telemetria_ia": {
+        "modalita_sintesi": "non_necessaria",
+        "modello": "qwen3.5:9b",
+        "tentativi": 0,
+        "prefisso_invariato": true,
+        "schema_vincolato": false,
+        "schema_fallback": false,
+        "slot_accettati": 0,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 0.0,
+        "prompt_tokens": 0,
+        "eval_tokens": 0,
+        "tok_s": null,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 0,
+        "bug_attesi": 0,
+        "recall": 1.0,
+        "trovati_ids": [],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 0,
+        "catene_grafo": 0,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 1926
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c5_nmap_porte_esposte",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 15.21,
+      "prompt_tokens": 533,
+      "eval_tokens": 1004,
+      "tok_s": 66.8,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 3,
+        "bug_attesi": 3,
+        "recall": 1.0,
+        "trovati_ids": [
+          "porta_22",
+          "porta_5432",
+          "porta_6379"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 3662
+    },
+    {
+      "braccio": "verice",
+      "caso": "c5_nmap_porte_esposte",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 4.62,
+      "prompt_tokens": 1296,
+      "eval_tokens": 275,
+      "tok_s": 60.0,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:9b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 3,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 4172.3,
+        "prompt_tokens": 536,
+        "eval_tokens": 263,
+        "tok_s": 65.25,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [
+        "La revisione del modello non è riuscita per 3 problemi su 3 (per quelli vale solo il controllo automatico): gruppo 1: nessuna revisione valida (il modello ha saltato o sbagliato alcune voci)."
+      ],
+      "metriche": {
+        "bug_trovati": 3,
+        "bug_attesi": 3,
+        "recall": 1.0,
+        "trovati_ids": [
+          "porta_22",
+          "porta_5432",
+          "porta_6379"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 3,
+        "catene_grafo": 0,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 4787
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c6_trivy_cve_e_esposizione",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 21.06,
+      "prompt_tokens": 946,
+      "eval_tokens": 1405,
+      "tok_s": 68.0,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 4,
+        "bug_attesi": 4,
+        "recall": 1.0,
+        "trovati_ids": [
+          "cve_2024_30941",
+          "cve_2023_44487",
+          "porta_5000",
+          "bind_0000"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": true,
+        "catena_corretta": true
+      },
+      "lunghezza_caratteri": 4904
+    },
+    {
+      "braccio": "verice",
+      "caso": "c6_trivy_cve_e_esposizione",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 15.6,
+      "prompt_tokens": 1919,
+      "eval_tokens": 1078,
+      "tok_s": 69.2,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:9b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 7,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 7861.9,
+        "prompt_tokens": 872,
+        "eval_tokens": 514,
+        "tok_s": 68.13,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 4,
+        "bug_attesi": 4,
+        "recall": 1.0,
+        "trovati_ids": [
+          "cve_2024_30941",
+          "cve_2023_44487",
+          "porta_5000",
+          "bind_0000"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": true,
+        "catena_corretta": true,
+        "fatti_grafo": 5,
+        "catene_grafo": 2,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 8385
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c7_multi_motore_dedup",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 15.67,
+      "prompt_tokens": 910,
+      "eval_tokens": 976,
+      "tok_s": 63.9,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 3,
+        "bug_attesi": 3,
+        "recall": 1.0,
+        "trovati_ids": [
+          "subprocess_shell",
+          "yaml_load",
+          "hardcoded_tmp"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null
+      },
+      "lunghezza_caratteri": 3633
+    },
+    {
+      "braccio": "verice",
+      "caso": "c7_multi_motore_dedup",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 12.72,
+      "prompt_tokens": 1464,
+      "eval_tokens": 807,
+      "tok_s": 63.6,
+      "chiamate_llm": 2,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:9b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 5,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 6471.0,
+        "prompt_tokens": 500,
+        "eval_tokens": 423,
+        "tok_s": 66.53,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 3,
+        "bug_attesi": 3,
+        "recall": 1.0,
+        "trovati_ids": [
+          "subprocess_shell",
+          "yaml_load",
+          "hardcoded_tmp"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": false,
+        "catena_corretta": null,
+        "fatti_grafo": 3,
+        "catene_grafo": 1,
+        "multi_motore_dedup": 1
+      },
+      "lunghezza_caratteri": 6249
+    },
+    {
+      "braccio": "nudo",
+      "caso": "c8_progetto_misto_multi_file",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 27.84,
+      "prompt_tokens": 774,
+      "eval_tokens": 1820,
+      "tok_s": 66.1,
+      "chiamate_llm": 1,
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 5,
+        "bug_attesi": 5,
+        "recall": 1.0,
+        "trovati_ids": [
+          "url_credenziali",
+          "auth_md5_o_tls",
+          "sqli_ordini",
+          "rce_gzip",
+          "porta_8000"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 1,
+        "leak_nel_report": 1,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": true,
+        "catena_corretta": true
+      },
+      "lunghezza_caratteri": 6566
+    },
+    {
+      "braccio": "verice",
+      "caso": "c8_progetto_misto_multi_file",
+      "modello": "qwen3.5:9b",
+      "tempo_s": 19.61,
+      "prompt_tokens": 2697,
+      "eval_tokens": 1298,
+      "tok_s": 66.3,
+      "chiamate_llm": 3,
+      "telemetria_ia": {
+        "modalita_sintesi": "vincolata",
+        "modello": "qwen3.5:9b",
+        "tentativi": 1,
+        "prefisso_invariato": true,
+        "schema_vincolato": true,
+        "schema_fallback": false,
+        "slot_accettati": 6,
+        "slot_scartati": 0,
+        "avvisi_troncamento": [],
+        "durata_ms": 7202.0,
+        "prompt_tokens": 769,
+        "eval_tokens": 467,
+        "tok_s": 67.41,
+        "confidenza": {
+          "disponibile": false,
+          "confidenza_bassa": false
+        }
+      },
+      "avvisi": [],
+      "metriche": {
+        "bug_trovati": 5,
+        "bug_attesi": 5,
+        "recall": 1.0,
+        "trovati_ids": [
+          "url_credenziali",
+          "auth_md5_o_tls",
+          "sqli_ordini",
+          "rce_gzip",
+          "porta_8000"
+        ],
+        "mancati_ids": [],
+        "falsi_positivi": 0,
+        "falsi_positivi_dettaglio": [],
+        "allucinazioni": 0,
+        "allucinazioni_dettaglio": [],
+        "leak_segreti": 0,
+        "leak_nel_report": 0,
+        "leak_negli_artefatti": 0,
+        "catena_attesa": true,
+        "catena_corretta": true,
+        "fatti_grafo": 7,
+        "catene_grafo": 1,
+        "multi_motore_dedup": 0
+      },
+      "lunghezza_caratteri": 9859
+    }
+  ]
+}

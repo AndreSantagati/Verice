@@ -15,12 +15,14 @@ import io
 import os
 import re
 
+from . import tabelle_doc
+
 ESTENSIONI_TESTO = frozenset({
     ".txt", ".md", ".markdown", ".py", ".js", ".ts", ".jsx", ".tsx", ".json", ".csv", ".log",
     ".xml", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".toml", ".html", ".css",
     ".sh", ".bat", ".sql", ".nmap", ".out",
 })
-ESTENSIONI_DOCUMENTI = frozenset({".pdf", ".docx"})
+ESTENSIONI_DOCUMENTI = frozenset({".pdf", ".docx", ".xlsx"})
 ESTENSIONI_AMMESSE = ESTENSIONI_TESTO | ESTENSIONI_DOCUMENTI
 
 LINGUE_CODICE = {
@@ -75,7 +77,7 @@ def nome_sicuro(nome: str) -> str:
     if est not in ESTENSIONI_AMMESSE:
         raise ErroreAllegato(
             f"Tipo di file non supportato ({est or 'senza estensione'}): sono ammessi solo file "
-            f"testuali, codice, log, PDF e Word (.docx)."
+            f"testuali, codice, log, PDF, Word (.docx) ed Excel (.xlsx)."
         )
     return base
 
@@ -208,6 +210,13 @@ def _taglia(testo: str, massimo: int) -> tuple[str, bool]:
     return testo[:massimo], True
 
 
+def _estrai_xlsx(nome: str, dati: bytes) -> tuple[str, list[dict]]:
+    try:
+        return tabelle_doc.estrai_xlsx_strutturato(nome, dati)
+    except tabelle_doc.ErroreTabella as e:
+        raise ErroreAllegato(str(e)) from e
+
+
 def estrai_allegato(
     nome: str,
     dati: bytes,
@@ -216,6 +225,7 @@ def estrai_allegato(
     max_byte_testo: int = MAX_BYTE_TESTO,
     max_byte_documento: int = MAX_BYTE_DOCUMENTO,
     numera_pagine: bool = False,
+    includi_struttura: bool = False,
 ) -> dict:
     """Valida ed estrae il testo da `dati` in memoria. Solleva `ErroreAllegato` se non valido."""
     sicuro = nome_sicuro(nome)
@@ -226,12 +236,33 @@ def estrai_allegato(
             f"«{sicuro}» supera il limite massimo di {limite_byte // (1024 * 1024)} MB.",
             stato_http=413,
         )
-    if est == ".pdf":
-        testo = _estrai_pdf(sicuro, dati, numera_pagine=numera_pagine)
+    tabelle: list[dict] = []
+    if est == ".xlsx":
+        testo, tabelle = _estrai_xlsx(sicuro, dati)
+    elif est == ".pdf":
+        if includi_struttura:
+            try:
+                testo, tabelle = tabelle_doc.estrai_pdf_strutturato(
+                    sicuro, dati, numera_pagine=numera_pagine
+                )
+            except tabelle_doc.ErroreTabella as e:
+                raise ErroreAllegato(str(e)) from e
+        else:
+            testo = _estrai_pdf(sicuro, dati, numera_pagine=numera_pagine)
     elif est == ".docx":
-        testo = _estrai_docx(sicuro, dati)
+        if includi_struttura:
+            try:
+                testo, tabelle = tabelle_doc.estrai_docx_strutturato(sicuro, dati)
+            except tabelle_doc.ErroreTabella as e:
+                raise ErroreAllegato(str(e)) from e
+        else:
+            testo = _estrai_docx(sicuro, dati)
     else:
         testo = _decodifica_testo(sicuro, dati)
+        if includi_struttura and est == ".csv":
+            testo_csv, tabs_csv = tabelle_doc.estrai_csv_strutturato(sicuro, testo)
+            if tabs_csv:
+                testo, tabelle = testo_csv, tabs_csv
     if max_caratteri is not None:
         testo, troncato = _taglia(testo, max_caratteri)
     else:
@@ -251,6 +282,8 @@ def estrai_allegato(
     }
     if numera_pagine:
         risultato["pagine"] = len(re.findall(r"(?m)^\[Pagina \d+\]$", testo)) if est == ".pdf" else 0
+    if includi_struttura:
+        risultato["tabelle"] = tabelle
     return risultato
 
 

@@ -31,6 +31,7 @@ MAX_BYTE_TESTO_CARTELLA = 50 * 1024 * 1024
 SOGLIA_CARATTERI_NODO = 2400
 TARGET_CARATTERI_NODO = 1800
 SOVRAPPOSIZIONE_NODO = 200
+MAX_CARATTERI_BLOCCO_ATOMICO = 16_000
 MAX_TOC_CARATTERI = 3500
 MIN_PASSAGGIO_TAGLIO = 240
 
@@ -48,6 +49,10 @@ _CARTELLE_UTENTE_VIETATE = frozenset({
 
 _DELIMITATORE_FILE = re.compile(r"(?m)^([ \t]*)(--- (?:File (?:di progetto|allegato)|Fine file):)")
 _RE_PAGINA = re.compile(r"^\[Pagina\s+(\d+)\]$")
+_RE_BLOCCO_TABELLA = re.compile(r"^\[Tabella\s+(T\d+)(?:\s*·\s*(.+?))?\]$", re.IGNORECASE)
+_RE_BLOCCO_FIGURA = re.compile(r"^\[Figura\s+(IMG\d+)(?:\s*·\s*(.+?))?\]$", re.IGNORECASE)
+_RE_PAGINA_IN_META = re.compile(r"\bPagina\s+(\d+)\b", re.IGNORECASE)
+_RE_ID_STRUTT = re.compile(r"(?<!\w)\[?(T\d+|IMG\d+)\]?(?!\w)")
 _RE_MD_TITOLO = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
 _RE_CLAUSOLA = re.compile(
     r"^(art\.?|articolo|sez\.?|sezione|cap\.?|capitolo|par\.?|paragrafo|"
@@ -400,8 +405,39 @@ def _dividi_testo_lungo(testo: str) -> list[str]:
     return pezzi
 
 
+def _estrai_meta_tabella_md(testo: str) -> tuple[list[str], int]:
+    """Estrae ``(colonne, n_righe_dati)`` da un blocco Markdown tabellare."""
+    righe_pipe = [r.strip() for r in (testo or "").splitlines() if r.strip().startswith("|") and "|" in r.strip()[1:]]
+    if not righe_pipe:
+        return [], 0
+    prima = [c.strip().replace(r"\|", "|") for c in righe_pipe[0].strip("|").split("|")]
+    colonne = [c for c in prima if c != ""]
+    righe_dati = 0
+    for r in righe_pipe[1:]:
+        celle = [c.strip() for c in r.strip("|").split("|")]
+        if all(re.fullmatch(r":?-{2,}:?", c) or not c for c in celle):
+            continue
+        if any(celle):
+            righe_dati += 1
+    return colonne, righe_dati
+
+
+def _chiavi_blocco_atomico(tipo_blocco: str, id_prov: str, meta: str) -> list[str]:
+    chiavi: list[str] = []
+    idl = id_prov.lower()
+    if tipo_blocco == "tabella":
+        num = idl.lstrip("t")
+        chiavi.extend([f"tabella:{num}", f"tabella:{idl}", f"id:{idl}"])
+    elif tipo_blocco == "figura":
+        num = idl.lstrip("img")
+        chiavi.extend([f"figura:{num}", f"figura:{idl}", f"id:{idl}"])
+    if meta:
+        chiavi.extend(_chiavi_da_titolo(meta))
+    return list(dict.fromkeys(chiavi))
+
+
 def spezza_documento(doc_id: str, nome_file: str, testo: str) -> dict:
-    """Costruisce i nodi strutturali e l'indice dei titoli di un documento."""
+    """Costruisce i nodi strutturali (testo naturale + blocchi atomici tabella/figura) e il TOC."""
     testo_norm = testo.replace("\r\n", "\n").replace("\r", "\n")
     sezioni: list[dict] = []
     righe_correnti: list[str] = []
@@ -421,15 +457,76 @@ def spezza_documento(doc_id: str, nome_file: str, testo: str) -> dict:
                 "livello": livello_corrente,
                 "testo": corpo,
                 "pagine": _etichetta_pagine(pagine_correnti),
+                "tipo_blocco": "testo",
+                "id_provenienza": "",
+                "meta_atomico": "",
+                "da_verificare": False,
             })
 
-    for riga in testo_norm.split("\n"):
-        if m_pag := _RE_PAGINA.match(riga.strip()):
+    righe_tutte = testo_norm.split("\n")
+    i = 0
+    tot_righe = len(righe_tutte)
+    while i < tot_righe:
+        riga = righe_tutte[i]
+        s = riga.strip()
+        if m_pag := _RE_PAGINA.match(s):
             pagina_attiva = int(m_pag.group(1))
             pagine_totali.add(pagina_attiva)
             pagine_correnti.append(pagina_attiva)
             righe_correnti.append(riga)
+            i += 1
             continue
+
+        # Blocchi atomici espliciti: [Tabella T# ...] e [Figura IMG# ...]
+        m_tab = _RE_BLOCCO_TABELLA.match(s)
+        m_fig = _RE_BLOCCO_FIGURA.match(s)
+        if m_tab or m_fig:
+            if righe_correnti:
+                _chiudi_sezione()
+                righe_correnti = []
+                pagine_correnti = []
+            tipo_b = "tabella" if m_tab else "figura"
+            m_b = m_tab or m_fig
+            id_prov = m_b.group(1).upper()
+            meta_b = (m_b.group(2) or "").strip()
+            pag_b = list(pagine_correnti)
+            if m_p_meta := _RE_PAGINA_IN_META.search(meta_b):
+                p_num = int(m_p_meta.group(1))
+                pagine_totali.add(p_num)
+                pag_b = [p_num]
+            elif pagina_attiva is not None:
+                pag_b = [pagina_attiva]
+
+            righe_blocco = [riga]
+            j = i + 1
+            while j < tot_righe:
+                rj = righe_tutte[j]
+                sj = rj.strip()
+                if not sj:
+                    break
+                if _RE_PAGINA.match(sj) or _RE_BLOCCO_TABELLA.match(sj) or _RE_BLOCCO_FIGURA.match(sj):
+                    break
+                if _riconosce_titolo(rj):
+                    break
+                righe_blocco.append(rj)
+                j += 1
+            corpo_b = "\n".join(righe_blocco).strip()
+            titolo_b = f"{'Tabella' if tipo_b == 'tabella' else 'Figura'} {id_prov}"
+            if meta_b:
+                titolo_b = f"{titolo_b} · {meta_b[:70]}"
+            sezioni.append({
+                "titolo": titolo_b,
+                "livello": min(4, livello_corrente + 1),
+                "testo": corpo_b,
+                "pagine": _etichetta_pagine(pag_b),
+                "tipo_blocco": tipo_b,
+                "id_provenienza": id_prov,
+                "meta_atomico": meta_b,
+                "da_verificare": (tipo_b == "figura") or ("da verificare" in meta_b.lower()),
+            })
+            i = j
+            continue
+
         if riconosciuto := _riconosce_titolo(riga):
             riga_pag = None
             while righe_correnti and not righe_correnti[-1].strip():
@@ -443,10 +540,13 @@ def spezza_documento(doc_id: str, nome_file: str, testo: str) -> dict:
             livello_corrente, titolo_corrente = riconosciuto
             righe_correnti = [riga_pag, riga] if riga_pag else [riga]
             pagine_correnti = [pagina_attiva] if pagina_attiva is not None else []
+            i += 1
             continue
+
         if pagina_attiva is not None and not pagine_correnti:
             pagine_correnti.append(pagina_attiva)
         righe_correnti.append(riga)
+        i += 1
     _chiudi_sezione()
 
     if not sezioni and testo_norm.strip():
@@ -455,27 +555,48 @@ def spezza_documento(doc_id: str, nome_file: str, testo: str) -> dict:
             "livello": 1,
             "testo": testo_norm.strip(),
             "pagine": _etichetta_pagine(sorted(pagine_totali)),
+            "tipo_blocco": "testo",
+            "id_provenienza": "",
+            "meta_atomico": "",
+            "da_verificare": False,
         })
 
     nodi: list[dict] = []
     titoli_toc: list[dict] = []
     pila: list[tuple[int, str]] = []  # (livello, node_id)
     contatore = 0
+    cont_testo = 0
 
     for sez in sezioni:
         livello = sez["livello"]
+        tipo_blocco = sez.get("tipo_blocco") or "testo"
         while pila and pila[-1][0] >= livello:
             pila.pop()
         padre_sezione = pila[-1][1] if pila else None
-        parti = _dividi_testo_lungo(sez["testo"] or sez["titolo"])
-        chiavi = _chiavi_da_titolo(sez["titolo"])
+
+        testo_sez = sez["testo"] or sez["titolo"]
+        if tipo_blocco in ("tabella", "figura"):
+            # Blocco atomico: mai spezzato a metà entro il tetto di sicurezza
+            parti = [testo_sez[:MAX_CARATTERI_BLOCCO_ATOMICO]]
+            chiavi = _chiavi_blocco_atomico(tipo_blocco, sez["id_provenienza"], sez.get("meta_atomico") or "")
+        else:
+            parti = _dividi_testo_lungo(testo_sez)
+            chiavi = _chiavi_da_titolo(sez["titolo"])
+
+        colonne, n_righe = _estrai_meta_tabella_md(testo_sez) if tipo_blocco == "tabella" else ([], 0)
         id_primario = None
         for idx_p, parte in enumerate(parti, 1):
             contatore += 1
             nid = f"{doc_id}#n{contatore}"
+            if tipo_blocco in ("tabella", "figura"):
+                id_prov = sez["id_provenienza"]
+            else:
+                cont_testo += 1
+                id_prov = f"B{cont_testo}"
             if idx_p == 1:
                 id_primario = nid
-                pila.append((livello, id_primario))
+                if tipo_blocco == "testo":
+                    pila.append((livello, id_primario))
                 if sez["titolo"] != nome_file or len(sezioni) > 1:
                     titoli_toc.append({
                         "titolo": sez["titolo"],
@@ -490,6 +611,11 @@ def spezza_documento(doc_id: str, nome_file: str, testo: str) -> dict:
                 "pagine": sez["pagine"],
                 "padre": padre_sezione if idx_p == 1 else id_primario,
                 "chiavi_rif": chiavi if idx_p == 1 else [],
+                "tipo_blocco": tipo_blocco,
+                "id_provenienza": id_prov,
+                "colonne": colonne if idx_p == 1 else [],
+                "n_righe": n_righe if idx_p == 1 else 0,
+                "da_verificare": bool(sez.get("da_verificare", False)),
                 "testo": parte,
             })
 
@@ -510,6 +636,13 @@ def _chiavi_rimando_nel_testo(testo: str) -> list[str]:
         chiavi.extend(_normalizza_chiave_clausola(m.group(1), m.group(2)))
     for m in _RE_CODICE_MENZIONATO.finditer(testo):
         chiavi.append(f"code:{m.group(1).lower()}")
+    for m in _RE_ID_STRUTT.finditer(testo):
+        idl = m.group(1).lower()
+        chiavi.append(f"id:{idl}")
+        if idl.startswith("t"):
+            chiavi.append(f"tabella:{idl[1:]}")
+        elif idl.startswith("img"):
+            chiavi.append(f"figura:{idl[3:]}")
     return list(dict.fromkeys(chiavi))
 
 
@@ -653,6 +786,8 @@ def aggiorna_indice(progetto: dict, cartella_progetto: Path) -> dict:
 
                 def _estrai(v=voce, r=radice):
                     dati = _leggi_file_sicuro(v["percorso"], r, MAX_BYTE_FILE_PROGETTO)
+                    est_v = v["percorso"].suffix.lower()
+                    usa_struttura = est_v in (".pdf", ".docx", ".csv", ".xlsx")
                     estr = allegati.estrai_allegato(
                         v["percorso"].name,
                         dati,
@@ -660,6 +795,7 @@ def aggiorna_indice(progetto: dict, cartella_progetto: Path) -> dict:
                         max_byte_testo=MAX_BYTE_TESTO_CARTELLA,
                         max_byte_documento=MAX_BYTE_FILE_PROGETTO,
                         numera_pagine=True,
+                        includi_struttura=usa_struttura,
                     )
                     return estr["testo"]
 
@@ -848,6 +984,123 @@ def _riassumi_pagine(pagine: list[str]) -> str:
     return f"pag. {unici[0]}-{unici[-1]}"
 
 
+def _coseno(a: list[float], b: list[float]) -> float:
+    if not a or len(a) != len(b):
+        return 0.0
+    dot = 0.0
+    na = 0.0
+    nb = 0.0
+    for x, y in zip(a, b):
+        fx = float(x)
+        fy = float(y)
+        dot += fx * fy
+        na += fx * fx
+        nb += fy * fy
+    if na <= 0.0 or nb <= 0.0:
+        return 0.0
+    val = dot / (math.sqrt(na) * math.sqrt(nb))
+    return val if math.isfinite(val) else 0.0
+
+
+def _chiave_cache_embed(testo: str, modello_embed: str) -> str:
+    h_txt = hashlib.sha256((testo or "").encode("utf-8")).hexdigest()[:24]
+    h_mod = hashlib.sha256((modello_embed or "embed").encode("utf-8")).hexdigest()[:10]
+    return f"emb_{h_txt}_{h_mod}.json"
+
+
+def calcola_punteggi_ibridi_rrf(
+    nodi: list[dict],
+    domanda: str,
+    punteggi_lessicali: list[float],
+    *,
+    funzione_embedding=None,
+    cache_dir: str | Path | None = None,
+    modello_embed: str = "embed-locale",
+    k_rrf: int = 60,
+) -> tuple[list[float], str]:
+    """Combina il ranking lessicale BM25/sigle con la similarità coseno di un embedding locale
+    tramite Reciprocal Rank Fusion (RRF). Ripiega silenziosamente a ``bm25_1salto`` se assente o
+    in caso di errore."""
+    if funzione_embedding is None or not nodi or not (domanda or "").strip():
+        return punteggi_lessicali, "bm25_1salto"
+
+    cartella = Path(cache_dir) if cache_dir is not None else None
+    testi_nodi = [f"{n.get('sezione', '')}\n{n.get('testo', '')}".strip() for n in nodi]
+    vettori_nodi: list[list[float] | None] = [None] * len(nodi)
+    da_calcolare_idx: list[int] = []
+    da_calcolare_testi: list[str] = []
+    sha_nodi: list[str] = [hashlib.sha256(t.encode("utf-8")).hexdigest() for t in testi_nodi]
+
+    for idx, testo_n in enumerate(testi_nodi):
+        if cartella is not None:
+            fc = cartella / _chiave_cache_embed(testo_n, modello_embed)
+            if fc.is_file():
+                try:
+                    salvato = json.loads(fc.read_text(encoding="utf-8"))
+                    if (
+                        isinstance(salvato, dict)
+                        and salvato.get("sha256") == sha_nodi[idx]
+                        and salvato.get("modello") == modello_embed
+                        and isinstance(salvato.get("vettore"), list)
+                        and salvato["vettore"]
+                    ):
+                        vettori_nodi[idx] = [float(v) for v in salvato["vettore"]]
+                        continue
+                except (OSError, ValueError, TypeError):
+                    pass
+        da_calcolare_idx.append(idx)
+        da_calcolare_testi.append(testo_n)
+
+    try:
+        # Calcola in una sola chiamata la domanda + gli eventuali blocchi non ancora in cache
+        batch = [domanda.strip(), *da_calcolare_testi]
+        vettori_batch = funzione_embedding(batch)
+        if not isinstance(vettori_batch, list) or len(vettori_batch) != len(batch):
+            return punteggi_lessicali, "bm25_1salto"
+        vett_domanda = [float(v) for v in vettori_batch[0]]
+        if not vett_domanda:
+            return punteggi_lessicali, "bm25_1salto"
+        for pos, idx in enumerate(da_calcolare_idx, 1):
+            vett = [float(v) for v in vettori_batch[pos]]
+            if len(vett) != len(vett_domanda):
+                return punteggi_lessicali, "bm25_1salto"
+            vettori_nodi[idx] = vett
+            if cartella is not None:
+                fc = cartella / _chiave_cache_embed(testi_nodi[idx], modello_embed)
+                _scrivi_atomico(
+                    fc,
+                    json.dumps(
+                        {"sha256": sha_nodi[idx], "modello": modello_embed, "vettore": vett},
+                        ensure_ascii=False,
+                    ),
+                )
+    except Exception:  # noqa: BLE001 — fallback trasparente al solo BM25 + 1-salto
+        return punteggi_lessicali, "bm25_1salto"
+
+    sim_sem = [_coseno(vett_domanda, v or []) for v in vettori_nodi]
+    if max(sim_sem, default=0.0) <= 0.0:
+        return punteggi_lessicali, "bm25_1salto"
+
+    # Rank lessicale (solo sui nodi con match lessicale > 0) e rank semantico (coseno > 0)
+    ord_lex = [i for i in sorted(range(len(nodi)), key=lambda i: (-punteggi_lessicali[i], i))
+               if punteggi_lessicali[i] > 0.0]
+    rank_lex = {idx: r for r, idx in enumerate(ord_lex, 1)}
+
+    ord_sem = [i for i in sorted(range(len(nodi)), key=lambda i: (-sim_sem[i], i))
+               if sim_sem[i] > 0.0]
+    rank_sem = {idx: r for r, idx in enumerate(ord_sem, 1)}
+
+    punteggi_rrf: list[float] = []
+    for idx in range(len(nodi)):
+        score = 0.0
+        if idx in rank_lex:
+            score += 1.0 / (k_rrf + rank_lex[idx])
+        if idx in rank_sem:
+            score += 1.0 / (k_rrf + rank_sem[idx])
+        punteggi_rrf.append(score)
+    return punteggi_rrf, "ibrido_rrf"
+
+
 def seleziona_contesto(
     indice: dict,
     nome_progetto: str,
@@ -855,6 +1108,9 @@ def seleziona_contesto(
     budget_caratteri: int,
     *,
     espandi_grafo: bool = True,
+    funzione_embedding=None,
+    cache_embedding: str | Path | None = None,
+    modello_embed: str = "embed-locale",
 ) -> dict:
     """Seleziona i contenuti del progetto per il prompt entro ``budget_caratteri``."""
     documenti = indice.get("documenti") or []
@@ -862,7 +1118,7 @@ def seleziona_contesto(
     if not documenti:
         return {
             "testo": "", "corsia": 1, "avvisi": avvisi, "nota_trasparenza": "",
-            "selezionati": [], "rimandi_aggiunti": [],
+            "selezionati": [], "rimandi_aggiunti": [], "modalita_recupero": "bm25_1salto",
         }
     if budget_caratteri <= 0:
         nomi = [d["nome"] for d in documenti]
@@ -872,7 +1128,7 @@ def seleziona_contesto(
         )
         return {
             "testo": "", "corsia": 1, "avvisi": avvisi, "nota_trasparenza": "",
-            "selezionati": [], "rimandi_aggiunti": [],
+            "selezionati": [], "rimandi_aggiunti": [], "modalita_recupero": "bm25_1salto",
         }
 
     # Corsia 1: progetto piccolo -> tutto integrale come prima
@@ -891,6 +1147,7 @@ def seleziona_contesto(
             "nota_trasparenza": "",
             "selezionati": [d["nome"] for d in documenti],
             "rimandi_aggiunti": [],
+            "modalita_recupero": "bm25_1salto",
         }
 
     # Corsia 2: progetto grande -> TOC + passaggi mirati + espansione 1-salto
@@ -903,7 +1160,15 @@ def seleziona_contesto(
     toc = _costruisci_toc(documenti, budget_toc)
     spazio_resid = budget_caratteri - (len(toc) + 2 if toc else 0)
 
-    punteggi = _punteggi_bm25(nodi, domanda)
+    punteggi_lex = _punteggi_bm25(nodi, domanda)
+    punteggi, modalita_recupero = calcola_punteggi_ibridi_rrf(
+        nodi,
+        domanda,
+        punteggi_lex,
+        funzione_embedding=funzione_embedding,
+        cache_dir=cache_embedding,
+        modello_embed=modello_embed,
+    )
     ha_match = max(punteggi, default=0.0) > 0.0
     if ha_match:
         ordine = sorted(range(len(nodi)), key=lambda i: (-punteggi[i], i))
@@ -1023,4 +1288,5 @@ def seleziona_contesto(
         "nota_trasparenza": nota,
         "selezionati": scelti_id,
         "rimandi_aggiunti": rimandi_aggiunti,
+        "modalita_recupero": modalita_recupero,
     }

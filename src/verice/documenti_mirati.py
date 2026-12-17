@@ -37,8 +37,15 @@ _RE_ID_RIFERITO = re.compile(
 _RE_PAGINA_NEL_TESTO = re.compile(r"\[Pagina\s+(\d+)\]")
 _RE_FONTE_PARENTESI = re.compile(r"\[fonte:\s*([^\]]+)\]", re.IGNORECASE)
 _RE_BLOCCO_TAG = re.compile(r"\[(B\d+)\]")
-_RE_FILE_DOC = re.compile(r"\b([\w.-]+\.(?:pdf|md|txt|docx|csv|json|ya?ml))\b", re.IGNORECASE)
+_RE_TAG_STRUTT = re.compile(r"\[(B\d+|T\d+|IMG\d+)\]")
+_RE_MARCATORE_TAB_TESTO = re.compile(r"\[Tabella\s+(T\d+)\b", re.IGNORECASE)
+_RE_MARCATORE_FIG_TESTO = re.compile(r"\[Figura\s+(IMG\d+)\b", re.IGNORECASE)
+_RE_FILE_DOC = re.compile(r"\b([\w.-]+\.(?:pdf|md|txt|docx|xlsx|csv|json|ya?ml))\b", re.IGNORECASE)
 _RE_PAG_CITATA = re.compile(r"\bpag\.?\s*(\d+)\b", re.IGNORECASE)
+_RE_VALORE_NUM_UNITA = re.compile(
+    r"\b(\d+(?:[.,]\d+)?)\s*(?:giorni|giorno|ore|ora|minuti|minuto|secondi|secondo|mesi|mese|anni|anno|%)\b",
+    re.IGNORECASE,
+)
 
 _LIBRERIA_SICUREZZA: UV.Libreria | None = None
 
@@ -212,15 +219,34 @@ def recupera_mirato(
     budget_caratteri: int = 6000,
     max_blocchi: int = 8,
     espandi_un_salto: bool = True,
+    funzione_embedding=None,
+    cache_embedding: str | Path | None = None,
+    modello_embed: str = "embed-locale",
 ) -> dict:
-    """Recupero mirato ibrido (match esatto sigle/riferimenti + BM25) + espansione a 1 salto."""
+    """Recupero mirato ibrido (match esatto sigle/riferimenti + BM25 + RRF embedding opzionale)
+    con espansione a 1 salto."""
     nodi = indice.get("nodi") or []
     if not nodi or budget_caratteri <= 0:
-        return {"blocchi": [], "testo": "", "caratteri": 0, "rimandi_aggiunti": [], "fonti_ammesse": []}
+        return {
+            "blocchi": [],
+            "testo": "",
+            "caratteri": 0,
+            "rimandi_aggiunti": [],
+            "fonti_ammesse": [],
+            "modalita_recupero": "bm25_1salto",
+        }
 
     nodi_per_id = {n["id"]: n for n in nodi}
     rimanda_da = (indice.get("grafo") or {}).get("rimanda_da") or {}
-    punteggi = _punteggi_ibridi(nodi, domanda)
+    punteggi_lex = _punteggi_ibridi(nodi, domanda)
+    punteggi, modalita_recupero = IP.calcola_punteggi_ibridi_rrf(
+        nodi,
+        domanda,
+        punteggi_lex,
+        funzione_embedding=funzione_embedding,
+        cache_dir=cache_embedding,
+        modello_embed=modello_embed,
+    )
     ordine = sorted(range(len(nodi)), key=lambda i: (-punteggi[i], i))
 
     blocchi: list[dict] = []
@@ -235,6 +261,9 @@ def recupera_mirato(
             return False
         n = nodi_per_id[nid]
         bid = f"B{len(blocchi) + 1}"
+        id_prov = n.get("id_provenienza") or bid
+        tipo_b = n.get("tipo_blocco") or "testo"
+        da_ver = bool(n.get("da_verificare", False))
         formattato = _formatta_blocco(bid, n, ruolo)
         sep = 2 if parti_testo else 0
         if usati + sep + len(formattato) <= budget_caratteri:
@@ -244,6 +273,11 @@ def recupera_mirato(
             blocchi.append({
                 "bid": bid,
                 "id": nid,
+                "id_provenienza": id_prov,
+                "tipo_blocco": tipo_b,
+                "colonne": list(n.get("colonne") or ()),
+                "n_righe": int(n.get("n_righe") or 0),
+                "da_verificare": da_ver,
                 "file": n["file"],
                 "sezione": n["sezione"],
                 "pagina": n.get("pagina") or "",
@@ -262,8 +296,18 @@ def recupera_mirato(
                 usati = budget_caratteri
                 scelti_set.add(nid)
                 blocchi.append({
-                    "bid": bid, "id": nid, "file": n["file"], "sezione": n["sezione"],
-                    "pagina": n.get("pagina") or "", "ruolo": ruolo, "testo": ridotto,
+                    "bid": bid,
+                    "id": nid,
+                    "id_provenienza": id_prov,
+                    "tipo_blocco": tipo_b,
+                    "colonne": list(n.get("colonne") or ()),
+                    "n_righe": int(n.get("n_righe") or 0),
+                    "da_verificare": da_ver,
+                    "file": n["file"],
+                    "sezione": n["sezione"],
+                    "pagina": n.get("pagina") or "",
+                    "ruolo": ruolo,
+                    "testo": ridotto,
                 })
                 return True
         return False
@@ -285,7 +329,10 @@ def recupera_mirato(
 
     testo_finale = "\n\n".join(parti_testo)
     fonti_ammesse = sorted({
-        x for b in blocchi for x in (b["bid"], b["file"], b["sezione"], b["pagina"]) if x
+        x
+        for b in blocchi
+        for x in (b["bid"], b.get("id_provenienza"), b["file"], b["sezione"], b["pagina"])
+        if x
     })
     return {
         "blocchi": blocchi,
@@ -293,6 +340,7 @@ def recupera_mirato(
         "caratteri": len(testo_finale),
         "rimandi_aggiunti": rimandi_aggiunti,
         "fonti_ammesse": fonti_ammesse,
+        "modalita_recupero": modalita_recupero,
     }
 
 
@@ -506,12 +554,92 @@ def _fonte_presente_nei_blocchi(contenuto: str, blocchi: list[dict]) -> bool:
     return False
 
 
+def _mappa_blocchi_provenienza(blocchi_forniti: list[dict]) -> dict[str, dict]:
+    """Indicizza i blocchi forniti per ``bid`` (``B#``) e ``id_provenienza`` (``T#``, ``IMG#``)."""
+    mappa: dict[str, dict] = {}
+    for b in blocchi_forniti or ():
+        if not isinstance(b, dict):
+            continue
+        if b.get("bid"):
+            mappa[str(b["bid"]).upper()] = b
+        if b.get("id_provenienza"):
+            mappa[str(b["id_provenienza"]).upper()] = b
+        testo_b = b.get("testo") or ""
+        for m in _RE_MARCATORE_TAB_TESTO.finditer(testo_b):
+            mappa.setdefault(m.group(1).upper(), b)
+        for m in _RE_MARCATORE_FIG_TESTO.finditer(testo_b):
+            mappa.setdefault(m.group(1).upper(), b)
+    return mappa
+
+
+def _blocco_e_estratto_visivo(blocco: dict) -> bool:
+    if blocco.get("da_verificare"):
+        return True
+    if blocco.get("tipo_blocco") == "figura" or blocco.get("origine") == "estratto_visivo":
+        return True
+    return "estratto visivo" in (blocco.get("testo") or "").lower()
+
+
+def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict]) -> dict:
+    """Verifica deterministicamente tutte le citazioni ``[B#]``, ``[T#]`` e ``[IMG#]`` e gli
+    eventuali valori numerici attribuiti a una tabella, distinguendo i blocchi certi da quelli
+    provenienti da ``estratto_visivo (da verificare)``."""
+    mappa = _mappa_blocchi_provenienza(blocchi_forniti)
+    citazioni_certe: list[str] = []
+    citazioni_visive: list[str] = []
+    citazioni_inesistenti: list[str] = []
+    valori_tabella_non_riscontrati: list[dict] = []
+
+    for m in _RE_TAG_STRUTT.finditer(testo or ""):
+        tag = m.group(1).upper()
+        etichetta = f"[{tag}]"
+        blocco = mappa.get(tag)
+        if blocco is None:
+            if etichetta not in citazioni_inesistenti:
+                citazioni_inesistenti.append(etichetta)
+            continue
+        if tag.startswith("IMG") or _blocco_e_estratto_visivo(blocco):
+            if etichetta not in citazioni_visive:
+                citazioni_visive.append(etichetta)
+        else:
+            if etichetta not in citazioni_certe:
+                citazioni_certe.append(etichetta)
+
+    # Verifica leggera sui valori numerici esplicitamente associati a una tabella citata nella frase
+    for frase in re.split(r"(?<=[.!?])\s+|\n+", testo or ""):
+        tags_tab = [
+            m.group(1).upper()
+            for m in _RE_TAG_STRUTT.finditer(frase)
+            if m.group(1).upper().startswith("T") and m.group(1).upper() in mappa
+        ]
+        if len(tags_tab) != 1:
+            continue
+        tid = tags_tab[0]
+        testo_tab = (mappa[tid].get("testo") or "").lower()
+        for mv in _RE_VALORE_NUM_UNITA.finditer(frase):
+            val_num = mv.group(1)
+            if val_num not in testo_tab:
+                voce = {"tabella": f"[{tid}]", "valore": mv.group(0)}
+                if voce not in valori_tabella_non_riscontrati:
+                    valori_tabella_non_riscontrati.append(voce)
+
+    return {
+        "ok": (not citazioni_inesistenti) and (not valori_tabella_non_riscontrati),
+        "citazioni_certe": citazioni_certe,
+        "citazioni_da_estratto_visivo": citazioni_visive,
+        "citazioni_inesistenti": citazioni_inesistenti,
+        "valori_tabella_non_riscontrati": valori_tabella_non_riscontrati,
+    }
+
+
 def postcontrollo_output(testo: str, blocchi: list[dict], *, segreti=()) -> dict:
-    """Post-controllo deterministico su citazioni (`[fonte: ...]`, `[Bn]`) e igiene segreti."""
+    """Post-controllo deterministico su citazioni (`[fonte: ...]`, `[Bn]`, `[Tn]`, `[IMGn]`),
+    provenienza visiva e igiene segreti."""
     pulito, n_segreti = igiene_segreti(testo, segreti)
-    blocchi_per_bid = {b["bid"]: b for b in blocchi if b.get("bid")}
+    mappa = _mappa_blocchi_provenienza(blocchi)
     verificate: list[str] = []
     non_riscontrate: list[str] = []
+    da_estratto_visivo: list[str] = []
 
     def _sost_fonte(m: re.Match) -> str:
         originale = m.group(0)
@@ -524,24 +652,30 @@ def postcontrollo_output(testo: str, blocchi: list[dict], *, segreti=()) -> dict
             non_riscontrate.append(originale)
         return f"{originale} [NON RISCONTRATO NEGLI ESTRATTI]"
 
-    def _sost_bid(m: re.Match) -> str:
-        tag = m.group(1)
+    def _sost_tag(m: re.Match) -> str:
+        tag = m.group(1).upper()
         originale = m.group(0)
-        if tag in blocchi_per_bid:
+        blocco = mappa.get(tag)
+        if blocco is not None:
             if originale not in verificate:
                 verificate.append(originale)
+            if (tag.startswith("IMG") or _blocco_e_estratto_visivo(blocco)) and originale not in da_estratto_visivo:
+                da_estratto_visivo.append(originale)
             return originale
         if originale not in non_riscontrate:
             non_riscontrate.append(originale)
         return f"{originale} [NON RISCONTRATO NEGLI ESTRATTI]"
 
     out = _RE_FONTE_PARENTESI.sub(_sost_fonte, pulito)
-    out = _RE_BLOCCO_TAG.sub(_sost_bid, out)
+    out = _RE_TAG_STRUTT.sub(_sost_tag, out)
+    verifica_strutt = verifica_riferimenti_strutturati(pulito, blocchi)
     return {
         "testo": out,
         "ok": not non_riscontrate,
         "citazioni_verificate": verificate,
         "citazioni_non_riscontrate": non_riscontrate,
+        "citazioni_da_estratto_visivo": da_estratto_visivo,
+        "verifica_strutturata": verifica_strutt,
         "segreti_oscurati": n_segreti,
     }
 

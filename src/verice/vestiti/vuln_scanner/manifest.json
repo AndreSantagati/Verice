@@ -3,7 +3,7 @@
   "categoria": "Cybersecurity",
   "nome": "Vulnerability Scanner",
   "descrizione": "Cerca problemi di sicurezza in codice, file di configurazione e report di altri strumenti, con regole fisse e, se vuoi, il parere del modello",
-  "versione": "0.1.0",
+  "versione": "0.2.0",
   "fascia_minima": "T1",
   "richiede_docker": false,
   "tipo_input": "chat",
@@ -46,6 +46,16 @@
       {
         "nome": "Analisi",
         "spiegazione": "Con IA: il modello rivede ciò che trovano le regole. Solo regole: immediata e sempre uguale."
+      }
+    ],
+    "comandi": [
+      {
+        "prefisso": "PATH:",
+        "spiegazione": "Il percorso del file o della cartella da leggere, in prima riga."
+      },
+      {
+        "prefisso": "MOTORI:",
+        "spiegazione": "Usa anche bandit, semgrep o trivy, se li hai già installati: «MOTORI: tutti», oppure solo quelli che scrivi. Va in prima riga o subito sotto il percorso. Senza, lavorano solo le regole di Verice."
       }
     ],
     "esempi": [

@@ -33,6 +33,8 @@ from pathlib import Path, PurePosixPath
 from ...utilita_verifica import (CATEGORIE, CONTROLLI, MIN_REGOLE, ORDINE_SEVERITA, PERCORSO_REGOLE,  # noqa: F401
                                  SEVERITA, ErroreRegole, Libreria, carica_regole, valida_regole)
 from .._sicurezza import nmap as NMAP
+from .._sicurezza.grafo_fatti import CLASSE_CREDENZIALI, Mascheratore, classe_di, nascondi_valori
+from ..pentester.evidenze import maschera_credenziali
 
 AMBITI = ("auto", "codice", "configurazioni", "output_tool")
 
@@ -99,6 +101,8 @@ class Scansione:
     testi: dict = field(default_factory=dict)
     # nome → (righe totali, {numero: riga}): per i file letti da disco solo le righe attorno ai problemi
     finestre: dict = field(default_factory=dict)
+    # nome → {modulo importato: riga}: collega un file alle dipendenze che usa (grafo dei fatti)
+    importati: dict = field(default_factory=dict)
     cartelle_escluse: int = 0
     trovati_totali: int = 0          # file candidati trovati nella cartella (dopo esclusioni e filtri)
     letti: int = 0                   # file effettivamente letti e analizzati
@@ -367,15 +371,35 @@ def nota_tetto(scansione: Scansione) -> str:
             "documentazione). Per coprire il resto, restringi l'analisi a una sottocartella con `PATH:`.")
 
 
+def _percorso_di_rete(testo: str) -> bool:
+    t = str(testo or "").strip()
+    return len(t) >= 2 and t[0] in ("\\", "/") and t[1] in ("\\", "/")
+
+
+def _link_verso_rete(p: Path) -> bool:
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return False
+    if not stat.S_ISLNK(st.st_mode):
+        return False
+    try:
+        return _percorso_di_rete(os.readlink(p))
+    except OSError:
+        return True
+
+
 def _leggi_candidato(f: Path, radice: Path, budget: int | None = None) -> tuple[str, object]:
     """Un candidato letto con tutte le difese: ("ok", testo) | ("salta", motivo) | ("ignora", None)
     per un collegamento a una sottocartella interna | ("budget", dimensione) se leggerlo farebbe
     superare `budget` byte."""
+    if _link_verso_rete(f):
+        return "salta", "collegamento che porta a un percorso di rete"
     try:
         reale = f.resolve()
     except OSError:
         return "salta", "non leggibile"
-    if not reale.is_relative_to(radice):
+    if _percorso_di_rete(str(reale)) or not reale.is_relative_to(radice):
         return "salta", "collegamento che porta fuori dalla cartella scelta"
     try:
         st = os.lstat(reale)
@@ -410,9 +434,11 @@ def leggi_relativo(radice: str | Path, relativo: str) -> str:
     della prima lettura: Analisi repo rilegge così i pochi file che entrano nel contesto del
     modello invece di tenere in memoria il testo di tutti. OSError se non si può più leggere."""
     radice = Path(radice)
-    if relativo.startswith("/") or ".." in PurePosixPath(relativo).parts:
+    norm = (relativo or "").replace("\\", "/")
+    if not norm or _percorso_di_rete(relativo) or norm.startswith("/") or re.match(r"^[A-Za-z]:", norm) \
+            or ".." in PurePosixPath(norm).parts:
         raise OSError(f"percorso non relativo alla radice: {relativo}")
-    esito, valore = _leggi_candidato(radice / relativo, radice)
+    esito, valore = _leggi_candidato(radice / norm, radice)
     if esito != "ok":
         raise OSError(f"{relativo}: {valore or 'non è un file'}")
     return valore
@@ -448,7 +474,15 @@ def itera_da_percorso(percorso: str, scansione: Scansione, *, max_file: int | No
     considerare anche se la visita si è fermata prima; `annullato` (threading.Event) ferma tutto."""
     max_file = MAX_FILE if max_file is None else max_file
     max_byte_totali = MAX_BYTE_TOTALI if max_byte_totali is None else max_byte_totali
-    p = Path(os.path.expandvars(percorso.strip().strip("\"'"))).expanduser()
+    grezzo = percorso.strip().strip("\"'")
+    if _percorso_di_rete(grezzo):
+        raise ErroreInput(f"Non ho analizzato niente: «{percorso}» è un percorso di rete o dispositivo non ammesso.")
+    espanso = os.path.expandvars(grezzo)
+    if _percorso_di_rete(espanso):
+        raise ErroreInput(f"Non ho analizzato niente: «{percorso}» è un percorso di rete o dispositivo non ammesso.")
+    p = Path(espanso).expanduser()
+    if _percorso_di_rete(str(p)) or _link_verso_rete(p):
+        raise ErroreInput(f"Non ho analizzato niente: «{percorso}» è un percorso di rete o dispositivo non ammesso.")
     try:
         esiste = p.exists()
     except (OSError, ValueError):
@@ -672,6 +706,33 @@ def _alias(albero) -> dict:
     return alias
 
 
+def _moduli_python(albero, salta: int = 0) -> dict[str, int]:
+    """{modulo di primo livello: prima riga che lo importa}, senza gli import relativi."""
+    moduli: dict[str, int] = {}
+    for n in ast.walk(albero):
+        nomi = [a.name for a in n.names] if isinstance(n, ast.Import) else \
+            [n.module] if isinstance(n, ast.ImportFrom) and n.module and not n.level else []
+        for nome in nomi:
+            radice = nome.split(".")[0]
+            moduli[radice] = min(n.lineno + salta, moduli.get(radice, n.lineno + salta))
+    return moduli
+
+
+_ESTENSIONI_JS = frozenset({".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"})
+_IMPORT_JS = re.compile(r"""(?:\bfrom\s*|\brequire\(\s*|^\s*import\s*)["']((?:@[\w.-]+/)?[\w][\w.-]*)""")
+
+
+def _moduli_js(righe: list[str]) -> dict[str, int]:
+    """{pacchetto: prima riga} da import e require; i percorsi relativi («./x») non sono pacchetti."""
+    moduli: dict[str, int] = {}
+    for n, riga in enumerate(righe, 1):
+        if _SOLO_SLASH.match(riga):
+            continue
+        for m in _IMPORT_JS.finditer(riga):
+            moduli.setdefault(m[1], n)
+    return moduli
+
+
 def _nome(nodo, alias) -> str | None:
     if isinstance(nodo, ast.Name):
         return alias.get(nodo.id, nodo.id)
@@ -841,6 +902,40 @@ def _sev(valore) -> str:
     return _SEV_STRUMENTO.get(str(valore or "").strip().lower(), "bassa")
 
 
+# I report li scrivono altri programmi (o li incolla l'utente): un campo del tipo sbagliato vale come
+# assente e non fa fallire la scansione.
+def _dizionario(valore) -> dict:
+    return valore if isinstance(valore, dict) else {}
+
+
+def _voci(dato, chiave: str) -> list[dict]:
+    """Gli oggetti della lista `chiave`; [] se manca o non è una lista."""
+    lista = _dizionario(dato).get(chiave)
+    return [x for x in lista if isinstance(x, dict)] if isinstance(lista, list) else []
+
+
+def _numero(valore) -> int:
+    return valore if isinstance(valore, int) and not isinstance(valore, bool) and valore > 0 else 0
+
+
+def _da_json(testo: str) -> dict:
+    try:
+        return _dizionario(json.loads(testo))
+    except (ValueError, RecursionError):
+        return {}
+
+
+# Oltre queste righe l'intervallo di uno strumento è il corpo di una funzione, non il punto del problema.
+MAX_RIGHE_INTERVALLO = 10
+
+
+def _intervallo(riga: int, inizio: int, fine: int) -> dict:
+    """{"riga_inizio", "riga_fine"} di un'istruzione su più righe, o niente."""
+    if not (0 < inizio <= riga <= fine) or inizio == fine or fine - inizio >= MAX_RIGHE_INTERVALLO:
+        return {}
+    return {"riga_inizio": inizio, "riga_fine": fine}
+
+
 def leggi_nmap(testo: str, nome: str) -> list[dict]:
     out = []
     for p in NMAP.leggi(testo):
@@ -853,7 +948,7 @@ def leggi_nmap(testo: str, nome: str) -> list[dict]:
                             f"{v['nome']} esposto: {v['motivo']}" if v["sensibile"] else f"Porta aperta: {servizio}",
                             "configurazione", v["severita"], v["cwe"], nome, p["riga"],
                             f"{p['porta']}/{p['protocollo']} {p['stato']} {servizio}", v["rimedio"], "nmap",
-                            dove=dove))
+                            dove=dove, rete={k: p[k] for k in ("host", "porta", "protocollo", "servizio", "versione")}))
     return out
 
 
@@ -863,26 +958,37 @@ _BANDIT_CWE = re.compile(r"CWE:\s*(CWE-\d+)")
 _BANDIT_LUOGO = re.compile(r"Location:\s*(.+?):(\d+)(?::\d+)?\s*$")
 
 
+# B105, B106 e B107 scrivono la password trovata nel testo del problema: «Possible hardcoded password: 'x'».
+_BANDIT_PASSWORD = re.compile(r"(hardcoded password[^:]*:\s*).*", re.I | re.S)
+
+
+def _riga_bandit(codice: str, riga: int) -> str:
+    """La riga segnalata dentro `code`, che bandit dà numerata e con una riga prima e una dopo; se non
+    c'è (formati diversi), la prima."""
+    righe = codice.strip("\n").splitlines()
+    for r in righe:
+        m = re.match(r"\s*(\d+)\s?(.*)$", r)
+        if m and int(m[1]) == riga:
+            return m[2]
+    return righe[0] if righe else ""
+
+
 def leggi_bandit(testo: str, nome: str) -> list[dict]:
     t = testo.strip()
     out = []
     if t[:1] == "{":
-        try:
-            dato = json.loads(t)
-        except ValueError:
-            dato = {}
-        for r in dato.get("results") or []:
-            if not isinstance(r, dict):
-                continue
-            cwe = (r.get("issue_cwe") or {}).get("id")
-            codice = str(r.get("code") or "").strip().splitlines()
-            out.append(_finding(f"bandit_{r.get('test_id', '')}".lower(), f"{r.get('issue_text', '')} ({r.get('test_id', '')})",
-                                "injection" if str(cwe) in ("78", "89", "95") else "configurazione",
+        for r in _voci(_da_json(t), "results"):
+            cwe = _numero(_dizionario(r.get("issue_cwe")).get("id"))
+            riga = _numero(r.get("line_number"))
+            righe = [n for n in r["line_range"] if _numero(n)] if isinstance(r.get("line_range"), list) else []
+            problema = _BANDIT_PASSWORD.sub(r"\1[nascosto]", str(r.get("issue_text", "")))
+            out.append(_finding(f"bandit_{r.get('test_id', '')}".lower(), f"{problema} ({r.get('test_id', '')})",
+                                "injection" if cwe in (78, 89, 95) else "configurazione",
                                 _sev(r.get("issue_severity")), f"CWE-{cwe}" if cwe else "CWE-710",
-                                str(r.get("filename") or nome), int(r.get("line_number") or 0),
-                                codice[0] if codice else "",
+                                str(r.get("filename") or nome), riga, _riga_bandit(str(r.get("code") or ""), riga),
                                 f"Vedi la regola Bandit {r.get('test_id', '')} ({r.get('test_name', '')}).", "bandit",
-                                confidenza=str(r.get("issue_confidence") or "").lower()))
+                                confidenza=str(r.get("issue_confidence") or "").lower(),
+                                **(_intervallo(riga, min(righe), max(righe)) if righe else {})))
         return out
     corrente = None
     for riga in t.splitlines():
@@ -895,7 +1001,8 @@ def leggi_bandit(testo: str, nome: str) -> list[dict]:
             corrente["cwe"] = m[1]
         elif corrente and (m := _BANDIT_LUOGO.search(s)):
             cwe = corrente["cwe"] or "CWE-710"
-            out.append(_finding(f"bandit_{corrente['id']}".lower(), f"{corrente['testo']} ({corrente['id']})",
+            problema = _BANDIT_PASSWORD.sub(r"\1[nascosto]", corrente["testo"])
+            out.append(_finding(f"bandit_{corrente['id']}".lower(), f"{problema} ({corrente['id']})",
                                 "injection" if cwe in ("CWE-78", "CWE-89", "CWE-95") else "configurazione",
                                 _sev(corrente["sev"]), cwe, m[1].strip(), int(m[2]), "",
                                 f"Vedi la regola Bandit {corrente['id']} ({corrente['nome']}).", "bandit",
@@ -909,22 +1016,35 @@ def _trivy_finding(pacchetto, vid, sev, installata, corretta, titolo, bersaglio,
                f"Non c'è ancora una versione corretta di {pacchetto}: valuta se sostituirlo o limitare l'uso della parte vulnerabile.")
     return _finding(f"trivy_{vid}".lower().replace("-", "_"), f"{vid} in {pacchetto} {installata}".strip()
                     + (f": {titolo}" if titolo else ""), "dipendenze", _sev(sev), "CWE-1395", bersaglio or nome, 0,
-                    f"{pacchetto} {installata} → {corretta or 'nessuna correzione'}", rimedio, "trivy", riferimento=vid)
+                    f"{pacchetto} {installata} → {corretta or 'nessuna correzione'}", rimedio, "trivy", riferimento=vid,
+                    pacchetto=pacchetto, versione=installata)
+
+
+def _trivy_configurazione(m: dict, bersaglio: str) -> dict:
+    """Una voce di «Misconfigurations» (Dockerfile, Kubernetes, Terraform…)."""
+    rid = str(m.get("ID") or m.get("AVDID") or "")
+    causa = _dizionario(m.get("CauseMetadata"))
+    riga = _numero(causa.get("StartLine"))
+    return _finding("trivy_" + re.sub(r"[^a-z0-9]+", "_", rid.lower().removeprefix("avd-")),
+                    f"{m.get('Title') or m.get('Message') or 'Configurazione insicura'} ({rid})"[:200], "configurazione",
+                    _sev(m.get("Severity")), "CWE-710", bersaglio, riga, str(m.get("Message") or "")[:200],
+                    str(m.get("Resolution") or f"Vedi il controllo Trivy {rid}.")[:400], "trivy",
+                    **_intervallo(riga, riga, _numero(causa.get("EndLine"))))
 
 
 def leggi_trivy(testo: str, nome: str) -> list[dict]:
     t = testo.strip()
     out = []
     if t[:1] == "{":
-        try:
-            dato = json.loads(t)
-        except ValueError:
-            dato = {}
-        for risultato in dato.get("Results") or []:
-            for v in (risultato or {}).get("Vulnerabilities") or []:
-                out.append(_trivy_finding(v.get("PkgName", ""), v.get("VulnerabilityID", ""), v.get("Severity"),
-                                          v.get("InstalledVersion", ""), v.get("FixedVersion", ""),
-                                          (v.get("Title") or "")[:120], risultato.get("Target", ""), nome))
+        for risultato in _voci(_da_json(t), "Results"):
+            bersaglio = str(risultato.get("Target") or "")
+            for v in _voci(risultato, "Vulnerabilities"):
+                campo = lambda k, v=v: str(v.get(k) or "")  # noqa: E731
+                out.append(_trivy_finding(campo("PkgName"), campo("VulnerabilityID"), v.get("Severity"),
+                                          campo("InstalledVersion"), campo("FixedVersion"), campo("Title")[:120],
+                                          bersaglio, nome))
+            out += [_trivy_configurazione(m, bersaglio or nome) for m in _voci(risultato, "Misconfigurations")
+                    if m.get("Status", "FAIL") == "FAIL"]
         return out
     pacchetto, intestazione = "", None
     for riga in t.splitlines():
@@ -949,23 +1069,20 @@ def leggi_trivy(testo: str, nome: str) -> list[dict]:
 
 
 def leggi_semgrep(testo: str, nome: str) -> list[dict]:
-    try:
-        dato = json.loads(testo)
-    except ValueError:
-        return []
     out = []
-    for r in dato.get("results") or []:
-        if not isinstance(r, dict):
-            continue
-        extra = r.get("extra") or {}
-        cwe_meta = (extra.get("metadata") or {}).get("cwe") or []
+    for r in _voci(_da_json(testo), "results"):
+        extra = _dizionario(r.get("extra"))
+        cwe_meta = _dizionario(extra.get("metadata")).get("cwe") or []
         cwe_meta = cwe_meta if isinstance(cwe_meta, list) else [cwe_meta]
         m = re.search(r"CWE-\d+", " ".join(map(str, cwe_meta)))
+        riga = _numero(_dizionario(r.get("start")).get("line"))
+        righe = str(extra.get("lines") or "").strip()
         out.append(_finding("semgrep_" + re.sub(r"[^a-z0-9_]", "_", str(r.get("check_id", "")).lower())[-40:],
                             str(extra.get("message") or r.get("check_id", ""))[:160], "configurazione",
                             _sev(extra.get("severity")), m[0] if m else "CWE-710", str(r.get("path") or nome),
-                            int((r.get("start") or {}).get("line") or 0), str(extra.get("lines") or "").strip()[:200],
-                            f"Vedi la regola Semgrep {r.get('check_id', '')}.", "semgrep"))
+                            riga, "" if righe == "requires login" else righe[:200],   # semgrep senza account
+                            f"Vedi la regola Semgrep {r.get('check_id', '')}.", "semgrep",
+                            **_intervallo(riga, riga, _numero(_dizionario(r.get("end")).get("line")))))
     return out
 
 
@@ -984,6 +1101,21 @@ def _estratto(libreria: Libreria, riga: str) -> str:
     return t if len(t) <= MAX_ESTRATTO else t[:MAX_ESTRATTO] + "…"
 
 
+def _mascherato(f: dict, libreria: Libreria) -> dict:
+    """Il problema letto da un report, con titolo, estratto, rimedio e dove senza segreti. Un punto
+    che lo strumento segnala come password perde ogni valore, anche se non somiglia a un segreto noto."""
+    m = Mascheratore(libreria)
+    credenziale = classe_di(f["regola"], f["cwe"]) == CLASSE_CREDENZIALI
+    estratto = m(f["estratto"], credenziale=credenziale).strip()
+    if len(estratto) > MAX_ESTRATTO:
+        estratto = estratto[:MAX_ESTRATTO] + "…"
+    pulito = {**f, "titolo": m.titolo(f["titolo"], credenziale=credenziale), "estratto": estratto,
+              "rimedio": m(f["rimedio"])}
+    if f.get("dove"):
+        pulito["dove"] = m(f["dove"])
+    return pulito
+
+
 def analizza_elemento(el: Elemento, libreria: Libreria, ambito: str, scansione: Scansione) -> list[dict]:
     nome_file = el.percorso or el.nome
     # Un sorgente letto da disco resta codice anche se nei commenti o nelle stringhe ha righe
@@ -995,7 +1127,7 @@ def analizza_elemento(el: Elemento, libreria: Libreria, ambito: str, scansione: 
             scansione.strumenti.append(strumento)
             scansione.analizzati.append({"nome": nome_file, "tipo": f"output di {strumento}",
                                          "righe": el.testo.count("\n") + 1})
-            return [{**f, "estratto": _estratto(libreria, f["estratto"])} for f in LETTORI[strumento](el.testo, nome_file)]
+            return [_mascherato(f, libreria) for f in LETTORI[strumento](el.testo, nome_file)]
         scansione.saltati.append({"nome": nome_file, "motivo": f"output di {strumento}, fuori dall'ambito scelto"})
         return []
     if ambito == "output_tool":
@@ -1044,6 +1176,10 @@ def analizza_elemento(el: Elemento, libreria: Libreria, ambito: str, scansione: 
             for controllo, riga in controlli_python(albero):
                 if controllo in per_controllo:
                     aggiungi(per_controllo[controllo], riga + salta)
+            if importati := _moduli_python(albero, salta):
+                scansione.importati[nome_file] = importati
+    elif Path(el.nome.lower()).suffix in _ESTENSIONI_JS and (importati := _moduli_js(righe)):
+        scansione.importati[nome_file] = importati
     if "requirements_senza_pin" in per_controllo:
         for riga in requirements_senza_pin(el.testo):
             aggiungi(per_controllo["requirements_senza_pin"], riga)
@@ -1140,13 +1276,16 @@ def contesto(scansione: Scansione, finding: dict, libreria: Libreria, righe: int
     # (e lasciarne fuori una parte non riconosciuta), e il numero in testa impedirebbe di
     # riconoscere le righe che sono il corpo di una chiave privata.
     finestra = [presenti.get(n, "") for n in range(a, b + 1)]
-    mascherate = libreria.maschera("\n".join(finestra)).split("\n")
+    mascherate = maschera_credenziali(libreria.maschera("\n".join(finestra))).split("\n")
     if len(mascherate) != len(finestra):
         # Una regola futura che nasconde anche un a capo sposterebbe il segno «>>>» su un'altra
         # riga: allora riga per riga, come le cerca analizza_elemento.
-        mascherate = [libreria.maschera(r) for r in finestra]
+        mascherate = [maschera_credenziali(libreria.maschera(r)) for r in finestra]
+    credenziale = classe_di(finding.get("regola", ""), finding.get("cwe", "")) == CLASSE_CREDENZIALI
     out = []
     for n, t in zip(range(a, b + 1), mascherate):
+        if credenziale and n == riga:
+            t = nascondi_valori(t)
         massimo = MAX_RIGA_SEGNALATA if n == riga else MAX_RIGA_CONTESTO
         t = neutralizza(t if len(t) <= massimo else t[:massimo] + "…")
         out.append(f"{n:>4} {SEGNO_RIGA if n == riga else ' ' * len(SEGNO_RIGA)} {t}")

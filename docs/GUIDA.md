@@ -35,6 +35,10 @@ locale; tutto il resto sono vestiti (plugin).
 - `static/`: la pagina (`index.html`, `verice.js`, `verice.css`). Nessuna risorsa esterna.
 - `vestiti/`: gli strumenti. `ai_pentester`, `pentester`, `vuln_scanner`, `codice`
   (Programmatore, con la sandbox Docker in `codice/sandbox.py`), `grc` (Rapporto di rischio).
+- `vestiti/_sicurezza/`: il grafo dei fatti del Vulnerability Scanner. `grafo_fatti.py` tiene
+  asset, fatti e ricevute in SQLite, `adattatori_motori.py` porta alla stessa forma regole
+  native, bandit, semgrep, trivy e nmap, `correlatore.py` calcola le catene di rischio e
+  controlla che la sintesi del modello citi solo id, CVE, porte e file presenti nel grafo.
 
 **`src/regia/`.** La regia del Rapporto di rischio. Il modello non copia citazioni: indica
 frasi per numero (S42) e il codice inserisce il testo esatto; i livelli di rischio li
@@ -76,6 +80,12 @@ Verice tratta la località come un vincolo del codice, non della configurazione.
   - un `Origin` non locale o `Sec-Fetch-Site: cross-site` si rifiutano;
   - l'unica eccezione è `/api/sessione/chiusura` (il beacon della finestra che si chiude),
     che in cambio vuole un `Origin` identico a quello dell'app.
+- **Motori di sicurezza esterni solo su richiesta.** Lo Scanner lancia bandit, semgrep o trivy
+  già installati solo se il messaggio ha la riga `MOTORI:`. Mai una shell: programma, opzioni e
+  percorsi vengono da un elenco chiuso, le opzioni offline sono obbligatorie e il processo
+  riceve un ambiente ripulito, con i proxy su una porta locale chiusa. È una difesa a strati,
+  non un firewall. Semgrep parte solo con regole locali (`.semgrep.yml` o `.semgrep/`); a trivy
+  serve il suo archivio, da scaricare a parte con `trivy fs --download-db-only`.
 - **Niente telemetria, niente CDN.** La pagina carica solo file di `static/`.
 - **Internet solo su richiesta.** `catalogo_remoto.py` è l'unico modulo che esce: serve il
   consenso acceso nelle impostazioni e un clic; host ammessi `raw.githubusercontent.com` e
@@ -94,7 +104,8 @@ Verice tratta la località come un vincolo del codice, non della configurazione.
 | Windows | `%APPDATA%\Verice` |
 | Linux | `$XDG_DATA_HOME/verice`, o `~/.local/share/verice` |
 
-Conversazioni, progetti, impostazioni, artefatti e il profilo della finestra dedicata
+Il grafo dei fatti dello Scanner (`grafo_fatti.sqlite`, segreti nascosti) sta fra gli artefatti
+della conversazione e si cancella con lei. Conversazioni, progetti, impostazioni, artefatti e il profilo della finestra dedicata
 (`finestra_app/`, separato dal browser personale) stanno lì. La cartella del codice resta
 pulita: si può aggiornare con `git pull` senza toccare i dati.
 

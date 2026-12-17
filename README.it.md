@@ -51,7 +51,8 @@ Versione v0.1. L'interfaccia è in italiano.
   prove sugli agenti (strumenti dirottati), conversazioni multi-turno con arresto anticipato
   e sonde personalizzate con mutazioni a omoglifi e codici canary.
 - Vulnerability Scanner: regole fisse su codice, file di configurazione e report di altri
-  strumenti, in streaming fino a 2.000 file, con il parere facoltativo del modello.
+  strumenti, in streaming fino a 2.000 file, con il parere facoltativo del modello. I problemi
+  entrano in un grafo locale dei fatti con ricevute; bandit, semgrep e trivy solo su richiesta.
 - Penetration Tester: pianificare, verificare e documentare un test autorizzato su web,
   rete o API, partendo dalle evidenze che incolli.
 

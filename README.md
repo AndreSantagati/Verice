@@ -49,7 +49,8 @@ Version v0.1. The interface is in Italian.
   (tool hijacking) tests, multi-turn conversations with early stop, and custom probes with
   homoglyph mutations and canary codes.
 - Vulnerability Scanner: fixed rules over code, configuration files and reports from other
-  tools, streaming up to 2,000 files, with an optional opinion from the model.
+  tools, streaming up to 2,000 files, with an optional opinion from the model. Findings go
+  into a local fact graph with receipts; bandit, semgrep and trivy join in if you ask.
 - Penetration Tester: planning, checking and documenting an authorised test on web,
   network or API targets, starting from the evidence you paste.
 

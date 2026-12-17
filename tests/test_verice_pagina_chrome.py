@@ -53,9 +53,10 @@ OPZIONI = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-br
 # ── parser Markdown ──────────────────────────────────────────────────────────
 
 def _funzioni_markdown() -> str:
-    testo = SCRIPT.read_text(encoding="utf-8")
-    inizio = testo.index("// ── Markdown minimale")
-    return testo[inizio:testo.index("// ── API ──", inizio)]
+    return (
+        SCRIPT.with_name("verice_markdown.js").read_text(encoding="utf-8")
+        + "\nconst { esc, senzaSegnaposto, inline, markdown } = window.VericeMarkdown;\n"
+    )
 
 
 CASI = {
@@ -3208,4 +3209,80 @@ def test_console_grafo_sicurezza_filtri_ricevute_xss_avanzata_e_layout(pagina, m
       return JSON.stringify({ fatti: document.querySelectorAll(".grafo-sicurezza-pannello .gs-fatto").length });
     })()"""))
     assert dopo_reload["fatti"] == esito["fattiTotali"]
+    assert errori == [], errori
+
+
+def test_audit_llm_solo_avanzata_xss_dialog_svuota_e_layout(pagina, verice):
+    """Fase 3B: verice_markdown.js e verice_audit_llm.js senza errori console; sezione «Registro chiamate
+    IA» invisibile in Modalità Standard e visibile in Avanzata (#computer); rendering XSS-safe di una voce
+    con <script>; svuotamento via <dialog id='conferma'> (mai window.confirm); zero trabocchi 1280/900/520."""
+    # Inserisce una voce finta nel DB audit dell'app nella cartella dati del server
+    # (recuperata da /api/stato per non accoppiare il test a dettagli interni).
+    dati_dir = pagina.valuta("""(async () => (await api('/api/stato')).cartella_dati)()""")
+    from verice.registratore_llm import RegistratoreLLM
+    reg = RegistratoreLLM(Path(dati_dir))
+    reg.registra({
+        "origine": "sintesi_vincolata",
+        "motore": "ollama",
+        "modello": "qwen3.5:4b",
+        "esito": "ok",
+        "durata_ms": 450.0,
+        "prompt_tokens": 310,
+        "eval_tokens": 95,
+        "tok_s": 55.4,
+        "schema_vincolato": True,
+        "schema_fallback": False,
+        "confidenza_media": 0.41,
+        "confidenza_bassa": True,
+        "sha256_prompt": "b" * 64,
+        "anteprima": "<script>window.__xss_audit=1</script> sintesi completata",
+    })
+
+    errori = _ricarica_con_errori(pagina)
+    assert pagina.valuta("typeof window.VericeMarkdown === 'object' && typeof window.VericeAuditLLM === 'object'")
+
+    # 1. In Modalità Standard il pannello #computer / #audit-llm-pc non è visibile
+    vis_standard = pagina.valuta("""(() => {
+      impostaAvanzata(false);
+      const pc = $("#computer");
+      return getComputedStyle(pc).display !== "none" || !!document.querySelector("#audit-llm-pc .al-voce");
+    })()""")
+    assert vis_standard is False
+
+    # 2. In Modalità Avanzata apre #computer e verifica caricamento dati, XSS e layout
+    esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      window.__confirm_usato = false;
+      window.confirm = () => { window.__confirm_usato = true; return true; };
+      impostaAvanzata(true);
+      $("#chip-pc").click();
+      await aspetta(() => document.querySelector("#audit-llm-pc .al-voce"));
+      const box = $("#audit-llm-pc");
+      return JSON.stringify({
+        voci: box.querySelectorAll(".al-voce").length,
+        testo: box.innerText,
+        scriptNelBox: box.querySelectorAll("script").length,
+        xssEseguito: !!window.__xss_audit,
+        confirmUsato: window.__confirm_usato,
+      });
+    })()"""))
+    assert esito["voci"] == 1 and "qwen3.5:4b" in esito["testo"] and "55,4" in esito["testo"], esito
+    assert esito["scriptNelBox"] == 0 and esito["xssEseguito"] is False and esito["confirmUsato"] is False
+
+    # 3. Zero trabocchi a 1280/900/520 px in Chiaro e Scuro
+    _senza_trabocchi_nei_due_temi(pagina, "#audit-llm-pc, #audit-llm-pc .al-riepilogo, #audit-llm-pc .al-voce")
+
+    # 4. Svuota registro tramite <dialog id="conferma"> (zero window.confirm)
+    dopo_svuota = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      document.querySelector("#audit-llm-pc [data-audit-svuota]").click();
+      await aspetta(() => $("#conferma").open);
+      const titoloDlg = $("#conferma-titolo").textContent;
+      $("#conferma .conferma-si").click();
+      await aspetta(() => !$("#conferma").open && document.querySelectorAll("#audit-llm-pc .al-voce").length === 0);
+      return JSON.stringify({
+        titoloDlg,
+        vociDopo: document.querySelectorAll("#audit-llm-pc .al-voce").length,
+        confirmUsato: window.__confirm_usato,
+      });
+    })()"""))
+    assert dopo_svuota["vociDopo"] == 0 and dopo_svuota["confirmUsato"] is False and dopo_svuota["titoloDlg"]
     assert errori == [], errori

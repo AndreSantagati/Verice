@@ -49,6 +49,49 @@ _SOLO_EMBEDDING = ("embed", "bge-", "rerank")
 # scheletro all'avvio (server.crea_app). None = nessuna telemetria, ed è il default: usato come
 # libreria (o nei test) motori non scrive niente sul disco dell'utente.
 CARTELLA_TELEMETRIA = None
+# Audit locale best-effort delle chiamate LLM (impostato da server.crea_app; None nei test/libreria).
+REGISTRATORE_LLM = None
+
+
+def _registra_audit_llm(motore: "Motore", modello: str, messaggi: list[dict], *,
+                        esito: str, fine: dict | None = None, anteprima: str = "",
+                        schema_richiesto: bool = False, origine: str = "chat") -> None:
+    reg = REGISTRATORE_LLM
+    if reg is None:
+        return
+    try:
+        from .registratore_llm import hash_messaggi
+        f = fine or {}
+        conf = f.get("confidenza") if isinstance(f.get("confidenza"), dict) else {}
+        media = conf.get("media") if conf.get("disponibile") else None
+        incerti = int(conf.get("token_incerti") or 0) if conf.get("disponibile") else 0
+        totali = int(conf.get("token_totali") or 0) if conf.get("disponibile") else 0
+        bassa = bool(conf.get("confidenza_bassa")) if "confidenza_bassa" in conf else bool(
+            conf.get("disponibile") and (
+                (isinstance(media, (int, float)) and media < 0.60)
+                or (totali > 0 and incerti / totali >= 0.15)
+            )
+        )
+        reg.registra({
+            "origine": origine,
+            "motore": getattr(motore, "tipo", ""),
+            "modello": modello,
+            "esito": esito,
+            "durata_ms": f.get("durata_ms") or 0.0,
+            "prompt_tokens": f.get("prompt_tokens") if f.get("prompt_tokens") is not None else (f.get("token_letti") or 0),
+            "eval_tokens": f.get("eval_tokens") if f.get("eval_tokens") is not None else (f.get("token_generati") or 0),
+            "tok_s": f.get("tok_s"),
+            "prompt_cache_hit": f.get("prompt_cache_hit"),
+            "schema_vincolato": bool(schema_richiesto and not f.get("schema_fallback")),
+            "schema_fallback": bool(f.get("schema_fallback")),
+            "confidenza_media": media,
+            "confidenza_bassa": bassa,
+            "avvisi": f.get("avvisi") or [],
+            "sha256_prompt": hash_messaggi(messaggi),
+            "anteprima": anteprima,
+        })
+    except Exception:  # noqa: BLE001 — l'audit non deve mai fermare una generazione LLM
+        pass
 
 
 def _registra_velocita(modello: str, dato: dict) -> None:
@@ -574,17 +617,40 @@ def chat_stream(motore: Motore, modello: str, messaggi: list[dict], *,
     verifica_locale(motore.url)
     schema_eff = schema_json if schema_json is not None else schema
     nome_schema = "verice_slot" if schema_json is not None else "passo"
+    origine_audit = "sintesi_vincolata" if schema_json is not None else "chat"
     proprio = client is None
     client = client or _client_locale(httpx.Timeout(timeout, connect=5))
+    coda_testo = ""
+    fine_emessa = False
     try:
         if motore.tipo == "ollama":
             ka = keep_alive if keep_alive is not None else getattr(motore, "keep_alive", None)
-            yield from _stream_ollama(client, motore, modello, messaggi, temperatura,
-                                      max_token, tetto_finestra, schema_eff, finestra, traccia, ka, tools,
-                                      ragionamento, logprobs=logprobs)
+            flusso = _stream_ollama(client, motore, modello, messaggi, temperatura,
+                                    max_token, tetto_finestra, schema_eff, finestra, traccia, ka, tools,
+                                    ragionamento, logprobs=logprobs)
         else:
-            yield from _stream_openai(client, motore, modello, messaggi, temperatura, max_token, schema_eff, traccia,
-                                      tools, ragionamento, logprobs=logprobs, nome_schema=nome_schema)
+            flusso = _stream_openai(client, motore, modello, messaggi, temperatura, max_token, schema_eff, traccia,
+                                    tools, ragionamento, logprobs=logprobs, nome_schema=nome_schema)
+        for ev in flusso:
+            if ev.get("tipo") == "testo":
+                coda_testo = (coda_testo + (ev.get("testo") or ""))[-300:]
+            elif ev.get("tipo") == "riclassifica":
+                coda_testo = ""
+            elif ev.get("tipo") == "fine":
+                fine_emessa = True
+                esito_ev = "interrotto" if ev.get("motivo") == "interrotta" else "ok"
+                _registra_audit_llm(
+                    motore, modello, messaggi, esito=esito_ev, fine=ev, anteprima=coda_testo,
+                    schema_richiesto=bool(schema_eff), origine=origine_audit,
+                )
+            yield ev
+    except Exception as e:
+        if not fine_emessa:
+            _registra_audit_llm(
+                motore, modello, messaggi, esito="errore", anteprima=f"{type(e).__name__}: {e}",
+                schema_richiesto=bool(schema_eff), origine=origine_audit,
+            )
+        raise
     finally:
         if proprio:
             client.close()

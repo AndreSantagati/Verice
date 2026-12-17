@@ -1,0 +1,473 @@
+"""Contesto applicativo condiviso fra le rotte FastAPI di Verice e modelli Pydantic di richiesta.
+
+Nessun import di vestiti: i vestiti arrivano solo tramite `registro` (caricato dai manifest)."""
+import base64
+import binascii
+import json
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from fastapi import HTTPException, Request
+
+from .. import allegati, calibrazione, catalogo_remoto, hardware, titoli
+from .. import vestiti as V
+from ..artefatti import Artefatti
+from ..conversazioni import Archivio
+from ..impostazioni import Impostazioni
+from ..locale import URLNonLocaleError
+from ..motori import (KEEP_ALIVE_AMMESSI, SERVER_NOTI, Motore, keep_alive_ollama, scarica_tutti)
+from ..progetti import Progetti, budget_caratteri
+from ..registratore_llm import RegistratoreLLM
+from ..sessione import Sessione
+from ._schemi import (AllegatoChat, ImmagineChat, RichiestaCalibrazione, RichiestaChat,
+                      RichiestaConversazione, RichiestaLavoro, RichiestaMemoria,
+                      RichiestaProgetto, RichiestaRevisioneAmbigui, RichiestaScarica, SceltaModello)
+
+_log = logging.getLogger(__name__)
+
+
+class MemoriaSessione:
+    """I modelli che Verice ha usato su Ollama in questa sessione, per scaricarli alla chiusura."""
+
+    def __init__(self, scarica_tutti_=scarica_tutti):
+        self._usati: dict[tuple[str, str], None] = {}
+        self._lock = threading.Lock()
+        self._scarica_tutti = scarica_tutti_
+
+    def registra(self, motore: Motore, modello: str) -> None:
+        if motore.tipo == "ollama" and modello:
+            with self._lock:
+                self._usati[(motore.url, modello)] = None
+
+    def usati(self) -> list[tuple[str, str]]:
+        with self._lock:
+            return list(self._usati)
+
+    def scarica_usati(self, timeout: float = 2.5) -> list[dict]:
+        """Scarica i modelli usati (una volta sola: le chiamate dopo non fanno nulla)."""
+        with self._lock:
+            usati, self._usati = list(self._usati), {}
+        if not usati:
+            return []
+        motori = [Motore("ollama", "Ollama", u) for u in dict.fromkeys(u for u, _ in usati)]
+        return self._scarica_tutti(motori, usati, timeout=timeout)
+
+
+def nome_motore(tipo: str, url: str) -> str:
+    """Etichetta leggibile per un server (da SERVER_NOTI per porta, altrimenti dal tipo)."""
+    porta = urlparse(url).port
+    return next((n for _, n, u in SERVER_NOTI if urlparse(u).port == porta),
+                "Ollama" if tipo == "ollama" else "Server OpenAI locale")
+
+
+def crea_motore(tipo: str, url: str) -> Motore:
+    if tipo not in ("ollama", "openai"):
+        raise HTTPException(400, "motore_tipo dev'essere 'ollama' o 'openai'")
+    try:
+        return Motore(tipo, nome_motore(tipo, url), url)
+    except URLNonLocaleError as e:
+        raise HTTPException(400, str(e))
+
+
+def stesso_modello(a: str, b: str) -> bool:
+    return a == b or a == b + ":latest" or b == a + ":latest"
+
+
+async def corpo_json(request: Request, massimo: int,
+                     troppo: str = "Il file supera la dimensione massima consentita.") -> dict:
+    """Il corpo JSON letto a blocchi con un tetto (anche senza Content-Length): oltre, 413 con `troppo`."""
+    try:
+        dichiarati = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        raise HTTPException(400, "Content-Length non valido")
+    if dichiarati > massimo:
+        raise HTTPException(413, troppo)
+    pezzi, totale = [], 0
+    async for pezzo in request.stream():
+        totale += len(pezzo)
+        if totale > massimo:
+            raise HTTPException(413, troppo)
+        pezzi.append(pezzo)
+    try:
+        corpo = json.loads(b"".join(pezzi))
+    except (UnicodeDecodeError, ValueError):
+        raise HTTPException(400, "Richiesta non valida.")
+    if not isinstance(corpo, dict):
+        raise HTTPException(400, "Richiesta non valida.")
+    return corpo
+
+
+def base64_file(corpo: dict) -> bytes:
+    if not isinstance(corpo.get("nome"), str) or not isinstance(corpo.get("contenuto_b64"), str):
+        raise HTTPException(400, "Servono «nome» e «contenuto_b64».")
+    try:
+        return base64.b64decode(corpo["contenuto_b64"], validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(400, "Contenuto del file non valido (base64).")
+
+
+@dataclass
+class ContestoApp:
+    """Stato e servizi condivisi fra tutte le rotte di un'istanza FastAPI creata da `crea_app`."""
+    srv: Any
+    dati: Path
+    archivio: Archivio
+    artefatti: Artefatti
+    progetti: Progetti
+    impostazioni: Impostazioni
+    remoto: catalogo_remoto.Remoto
+    registro: Any
+    alias: dict
+    categorie: list
+    registratore_llm: RegistratoreLLM
+    sessione: Sessione
+    memoria: MemoriaSessione
+    scopri_motori: Any
+    docker: bool | None
+    rileva_hardware: Any
+    info: Any
+    rileva_kv: Any
+    scarica: Any
+    in_memoria: Any
+    scarica_memoria: Any
+    calibra: Any
+    rileva_ram_libera: Any
+    cache: dict = field(default_factory=lambda: {"docker": (0.0, None), "info": {}, "modelli": {}, "catalogo": (None, None)})
+    lock_cache: threading.Lock = field(default_factory=threading.Lock)
+    lock_rilevazioni: threading.RLock = field(default_factory=threading.RLock)
+    lock_docker: threading.Lock = field(default_factory=threading.Lock)
+    lock_memoria: threading.Lock = field(default_factory=threading.Lock)
+    download: dict = field(default_factory=lambda: {
+        "lock": threading.Lock(), "corrente": None, "modello": None, "progresso": None,
+        "esito": None, "esito_di": None, "pagine": set(),
+    })
+    calibrazione_stato: dict = field(default_factory=lambda: {"lock": threading.Lock(), "corrente": None, "modelli": None})
+    cache_motori_sicurezza: dict = field(default_factory=lambda: {"scadenza": 0.0, "dati": None})
+    lock_motori_sicurezza: threading.Lock = field(default_factory=threading.Lock)
+
+    def docker_stato(self) -> tuple[bool, str]:
+        if self.docker is not None:
+            return self.docker, "" if self.docker else "Docker non disponibile"
+
+        def fresco():
+            with self.lock_cache:
+                quando, valore = self.cache["docker"]
+            return valore if valore is not None and time.monotonic() - quando <= self.srv.SECONDI_CACHE_DOCKER else None
+
+        valore = fresco()
+        if valore is not None:
+            return valore
+        with self.lock_docker:
+            valore = fresco()
+            if valore is None:
+                valore = self.srv.stato_docker()
+                with self.lock_cache:
+                    self.cache["docker"] = (time.monotonic(), valore)
+            return valore
+
+    def una_volta(self, chiave: str, rileva):
+        with self.lock_cache:
+            if chiave in self.cache:
+                return self.cache[chiave]
+        with self.lock_rilevazioni:
+            with self.lock_cache:
+                if chiave in self.cache:
+                    return self.cache[chiave]
+            valore = rileva()
+            with self.lock_cache:
+                self.cache[chiave] = valore
+            return valore
+
+    def hw(self) -> dict:
+        return self.una_volta("hardware", self.rileva_hardware)
+
+    def hw_adesso(self, in_uso_gib: float = 0.0) -> dict:
+        libera = self.rileva_ram_libera() if self.rileva_ram_libera else None
+        libera = self.hw().get("ram_libera_gib") if libera is None else libera
+        return {**self.hw(), "ram_libera_gib": None if libera is None else libera + in_uso_gib}
+
+    def kv(self) -> dict:
+        return self.una_volta("kv", self.rileva_kv)
+
+    def catalogo_attivo(self) -> dict:
+        def firma(p: Path):
+            try:
+                st = p.stat()
+                return st.st_mtime_ns, st.st_size
+            except OSError:
+                return None
+        chiave = tuple(firma(p) for p in (self.dati / hardware.NOME_CATALOGO_CACHE,
+                                          self.dati / hardware.NOME_CATALOGO_UTENTE,
+                                          hardware.PERCORSO_CATALOGO))
+        with self.lock_cache:
+            vecchia, valore = self.cache["catalogo"]
+        if vecchia == chiave and valore is not None:
+            return valore
+        prima = (valore or {}).get("avvisi", [])
+        valore = hardware.catalogo_effettivo(self.dati)
+        for avviso in valore["avvisi"]:
+            if avviso not in prima:
+                _log.warning("catalogo dei modelli: %s", avviso)
+        with self.lock_cache:
+            self.cache["catalogo"] = (chiave, valore)
+        return valore
+
+    def stato_catalogo(self) -> dict:
+        c = self.catalogo_attivo()
+        return {k: v for k, v in c.items() if k != "cat"} | {
+            "online_attivo": self.impostazioni.catalogo_online(), "url_aggiornamento": catalogo_remoto.url_catalogo(),
+            "modelli": len(c["cat"]["modelli"]), "catalogo_del": c["cat"].get("aggiornato_il")}
+
+    def consiglio(self) -> tuple[list[Motore], dict]:
+        motori = self.scopri_motori()
+        modelli = []
+        for m in motori:
+            digests = getattr(m, "digests", {}) or {}
+            for n in m.modelli:
+                chiave = (m.url, n, m.dimensioni.get(n))
+                with self.lock_cache:
+                    dettagli = self.cache["info"].get(chiave)
+                if dettagli is None:
+                    dettagli = self.info(m, n)
+                    with self.lock_cache:
+                        dettagli = self.cache["info"].setdefault(chiave, dettagli)
+                if digests.get(n):
+                    dettagli = {**dettagli, "verice.digest": digests[n]}
+                modelli.append({"nome": n, "dimensione": m.dimensioni.get(n), "info": dettagli})
+                with self.lock_cache:
+                    self.cache["modelli"][(m.url, n)] = modelli[-1]
+        return motori, hardware.consiglia(self.hw(), modelli, self.kv()["tipo"], self.catalogo_attivo()["cat"],
+                                          calibrazione=calibrazione.leggi(self.dati)["modelli"])
+
+    def ambiente_richiesta(self, fascia: str | None = None) -> dict:
+        if fascia is None:
+            fascia = hardware.fascia(self.hw())["codice"]
+        return {"docker": self.docker_stato()[0], "fascia": fascia}
+
+    def stato_di(self, v: V.Vestito, amb: dict | None = None) -> dict:
+        return V.stato_vestito(v, amb or self.ambiente_richiesta())
+
+    def keep_alive_di(self, r: SceltaModello) -> str:
+        if r.keep_alive is not None and r.keep_alive not in KEEP_ALIVE_AMMESSI:
+            raise HTTPException(400, f"keep_alive fra {', '.join(KEEP_ALIVE_AMMESSI)}")
+        return r.keep_alive or hardware.keep_alive_predefinito(self.hw())
+
+    def scelta_modello(self, r: SceltaModello, compito: str) -> tuple[Motore, str, dict | None]:
+        ka = self.keep_alive_di(r)
+        if r.modello:
+            if not (r.motore_tipo and r.motore_url):
+                raise HTTPException(400, "con il modello servono anche motore_tipo e motore_url")
+            motore, modello, auto = crea_motore(r.motore_tipo, r.motore_url), r.modello, None
+        else:
+            motori, c = self.consiglio()
+            scelta = hardware.modello_per_compito(c, compito)
+            if scelta is None:
+                raise HTTPException(409, "Nessun modello locale utilizzabile su questo computer: avvia Ollama, LM "
+                                         "Studio o llama.cpp con almeno un modello installato.")
+            trovato = next(m for m in motori if scelta["nome"] in m.modelli)
+            motore, modello, auto = Motore(trovato.tipo, trovato.nome, trovato.url), scelta["nome"], scelta
+        if motore.tipo == "ollama":
+            motore.keep_alive = keep_alive_ollama(ka)
+        self.memoria.registra(motore, modello)
+        return motore, modello, auto
+
+    def stima_memoria(self, url: str, nome: str, finestra: int) -> float | None:
+        with self.lock_cache:
+            voce = self.cache["modelli"].get((url, nome))
+        if voce is None:
+            self.consiglio()
+            with self.lock_cache:
+                voce = self.cache["modelli"].get((url, nome))
+        if voce is None:
+            return None
+        return hardware.memoria_modello(nome, voce["dimensione"], voce["info"], finestra, self.kv()["tipo"])[0]
+
+    def prepara_memoria(self, motore: Motore, modello: str, compito: str, finestra: int | None = None) -> list[dict]:
+        if motore.tipo != "ollama":
+            return []
+        with self.lock_memoria:
+            return self._prepara_memoria(motore, modello, compito, finestra)
+
+    def _prepara_memoria(self, motore: Motore, modello: str, compito: str, finestra: int | None) -> list[dict]:
+        try:
+            budget = hardware.budget_memoria(self.hw())
+            serve = self.stima_memoria(motore.url, modello, finestra or hardware.CONTESTO_COMPITO.get(compito, 8192))
+            if not budget or serve is None:
+                return []
+            caricati = self.in_memoria(motore)
+            altri = [v for v in caricati["modelli"] if not stesso_modello(v["nome"], modello)]
+            questo = [v for v in caricati["modelli"] if stesso_modello(v["nome"], modello)]
+            if not altri:
+                return []
+            if questo:
+                gia = max((v.get("finestra") or 0) for v in questo)
+                if not finestra or not gia or gia >= finestra:
+                    return []
+            occupata = sum(v["size_gib"] or 0.0 for v in altri)
+            eventi = []
+            for v in sorted(altri, key=lambda x: -(x["size_gib"] or 0.0)):
+                if occupata + serve <= budget:
+                    break
+                esito = self.scarica_memoria(motore, v["nome"])
+                if esito.get("ok"):
+                    occupata -= v["size_gib"] or 0.0
+                    eventi.append({"tipo": "stato", "testo": f"Libero la memoria da {v['nome']} prima di caricare "
+                                                            f"{modello}…",
+                                   "memoria": {"scaricato": v["nome"], "caricato": modello}})
+            return eventi
+        except Exception:  # noqa: BLE001
+            _log.warning("gestione della memoria prima di %s non riuscita: nessun modello scaricato", modello,
+                         exc_info=True)
+            return []
+
+    def modello_secondario(self, vestito: V.Vestito, motore: Motore, modello: str, finestra: int | None = None,
+                           opzioni: dict | None = None) -> dict:
+        opzioni = opzioni or {}
+        compito = vestito.manifest.get("modello_secondario")
+        if not compito:
+            return {}
+        condizione = vestito.manifest.get("modello_secondario_se") or {}
+        alternative = condizione if isinstance(condizione, list) else [condizione]
+        if not any(all(opzioni.get(k) == v for k, v in c.items()) for c in alternative):
+            return {}
+        finestra = finestra or vestito.manifest.get("num_ctx") or hardware.CONTESTO_COMPITO.get(compito, 8192)
+        try:
+            motori, c = self.consiglio()
+            installati = next((m.modelli for m in motori if m.url == motore.url), [])
+            stime = {n: self.stima_memoria(motore.url, n, finestra) for n in set(installati) | {modello}}
+            scelto = hardware.secondo_modello(c, compito, modello, installati, self.hw(), stime,
+                                              sequenziale=motore.tipo == "ollama", cat=self.catalogo_attivo()["cat"])
+        except Exception:  # noqa: BLE001
+            _log.warning("scelta del secondo modello (%s) non riuscita: il vestito ripiega", compito, exc_info=True)
+            return {}
+        if not scelto:
+            return {}
+        nome = scelto["nome"]
+        self.memoria.registra(motore, nome)
+        if scelto["insieme"]:
+            return {"modello_secondario": nome}
+        return {"modello_secondario": nome, "secondario_sequenziale": True,
+                "prepara_secondario": lambda finestra_vestito=None: self.prepara_memoria(
+                    motore, nome, compito, max(finestra_vestito or 0, finestra))}
+
+    def specialista_compito(self, compito: str, modello: str) -> str | None:
+        try:
+            _, c = self.consiglio()
+            scelta = hardware.modello_per_compito(c, compito)
+        except Exception:  # noqa: BLE001
+            _log.warning("specialista di %s non calcolato", compito, exc_info=True)
+            return None
+        if not scelta or not scelta.get("nome") or stesso_modello(scelta["nome"], modello):
+            return None
+        return scelta["nome"]
+
+    def capacita_modello(self, motore: Motore, modello: str) -> list[str] | None:
+        with self.lock_cache:
+            voce = self.cache["modelli"].get((motore.url, modello))
+        dettagli = voce["info"] if voce else None
+        if dettagli is None:
+            try:
+                dettagli = self.info(motore, modello)
+            except Exception:  # noqa: BLE001
+                dettagli = {}
+        capacita = (dettagli or {}).get("verice.capabilities")
+        return capacita if isinstance(capacita, list) else None
+
+    def modello_che_vede(self, escluso: str) -> tuple[Motore, str, str] | None:
+        motori, c = self.consiglio()
+        for v in c.get("modelli", []):
+            if v["nome"] == escluso or v.get("escluso_dal_routing") or v.get("dove") == "non_entra":
+                continue
+            trovato = next((m for m in motori if v["nome"] in m.modelli), None)
+            if trovato and "vision" in (self.capacita_modello(trovato, v["nome"]) or []):
+                return Motore(trovato.tipo, trovato.nome, trovato.url), v["nome"], v.get("dove")
+        return None
+
+    def vestito_ammesso(self, modo: str, tipo: str, automatico: bool) -> V.Vestito:
+        v = self.registro.vestiti.get(modo)
+        if v is None or v.tipo_input != tipo:
+            raise HTTPException(400 if tipo == "chat" else 404, f"modo sconosciuto per la {tipo}: {modo}")
+        s = self.stato_di(v)
+        if s["stato"] == "bloccato":
+            raise HTTPException(409, s["motivo"])
+        if s["stato"] == "sotto_fascia" and automatico:
+            raise HTTPException(409, s["motivo"] + " Puoi provarlo comunque dalla Modalità avanzata, scegliendo il "
+                                                   "modello a mano.")
+        return v
+
+    def blocco_progetto(self, conv: dict, vestito, num_ctx: int | None, domanda: str = "") -> tuple[str, list[str]]:
+        pid = conv.get("progetto_id")
+        if not pid or not self.progetti.esiste(pid):
+            return "", []
+        if vestito is not None and not vestito.manifest.get("contesto_progetto"):
+            try:
+                p = self.progetti.leggi(pid)
+            except KeyError:
+                return "", []
+            ha_dati = bool(p.get("istruzioni") or p.get("file") or p.get("cartella_locale"))
+            return "", ([self.srv.AVVISO_PROGETTO_ESCLUSO] if ha_dati else [])
+        return self.progetti.contesto(pid, budget_caratteri(num_ctx), domanda=domanda)
+
+    def stato_download(self) -> dict:
+        with self.download["lock"]:
+            in_corso = self.download["corrente"] is not None
+            modello, p = self.download["modello"], self.download["progresso"]
+        return {"download_in_corso": in_corso, "download_modello": modello if in_corso else None,
+                "download_stato": None if not in_corso or not p else
+                {"fase": p.get("stato"), **{k: p.get(k) for k in ("percentuale", "scaricati", "totale")}}}
+
+    def avvio(self, motori: list[Motore]) -> dict:
+        ollama = next((m for m in motori if m.tipo == "ollama"), None)
+        installati = [n for m in motori for n in m.modelli]
+        suggerito = hardware.suggerisci_primo_modello(
+            self.hw_adesso(), installati, self.kv()["tipo"], self.catalogo_attivo()["cat"]
+        )
+        if not motori:
+            caso = "nessun_motore"
+        elif not installati:
+            caso = "nessun_modello"
+        elif ollama and suggerito["da_scaricare"]:
+            caso = "nessun_consigliato"
+        else:
+            caso = "pronto"
+        libero = self.hw().get("disco_libero_gib")
+        spazio = None if libero is None else libero * hardware.GIB >= suggerito["byte"] * 1.05
+        return {"caso": caso, "suggerito": suggerito, "scaricabile": ollama is not None, "spazio_sufficiente": spazio,
+                "ollama_url": ollama.url if ollama else None, **self.stato_download()}
+
+    def consenso_online(self) -> None:
+        if not self.impostazioni.catalogo_online():
+            raise HTTPException(403, "Il controllo online dell'elenco dei modelli è spento. Si accende nella "
+                                     "Modalità avanzata: «Consenti controllo elenco modelli online (opt-in)».")
+
+    def titolo_deterministico(self, cid: str, modo: str, vestito, opzioni: dict, fine: dict, testo_utente: str,
+                              modello: str) -> str | None:
+        try:
+            manifest = vestito.manifest if vestito is not None else self.srv.CHAT
+            titolo = titoli.deterministico(modo, manifest, opzioni, fine.get("dettagli"), testo_utente, modello)
+            if titolo and self.archivio.imposta_titolo_automatico(cid, titolo):
+                return titoli.accorcia(titolo)
+        except Exception:  # noqa: BLE001
+            _log.warning("titolo automatico non riuscito", exc_info=True)
+        return None
+
+    def titolo_dal_modello(self, cid: str, fine: dict, testo_utente: str, risposta: str, motore: Motore,
+                           modello: str, controllo) -> str | None:
+        try:
+            if not self.srv.TITOLO_DAL_MODELLO or not risposta.strip() or self.archivio.leggi(cid).get("titolo_manuale"):
+                return None
+            usato = fine.get("num_ctx") or fine.get("finestra")
+            if motore.tipo == "ollama" and not (isinstance(usato, int) and usato > 0):
+                return None
+            titolo = self.srv._titolo_dal_modello(motore, modello, titoli.messaggi_titolo(testo_utente, risposta),
+                                                  usato if motore.tipo == "ollama" else None, controllo)
+            if titolo and self.archivio.imposta_titolo_automatico(cid, titolo):
+                return titoli.accorcia(titolo)
+        except Exception:  # noqa: BLE001
+            _log.warning("titolo dal modello non riuscito", exc_info=True)
+        return None

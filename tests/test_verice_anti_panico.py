@@ -605,8 +605,9 @@ def test_ferma_dal_server_salva_il_rapporto_parziale(tmp_path, monkeypatch):
     risposta = messaggi[-1]
     assert risposta["ruolo"] == "assistente" and "Risultati parziali" in risposta["testo"]
     assert risposta["dettagli"]["interrotta"] is True and len(sonde) == 15
-    assert {a["nome"] for a in risposta["artefatti"]} == {"report_ai_pentest.md", "risultati_ai_pentest.json"}
-    aid = next(a["id"] for a in risposta["artefatti"] if a["nome"].endswith(".json"))
+    assert {a["nome"] for a in risposta["artefatti"]} == {"report_ai_pentest.md", "risultati_ai_pentest.json",
+                                                          "grafo_sicurezza.json"}
+    aid = next(a["id"] for a in risposta["artefatti"] if a["nome"] == "risultati_ai_pentest.json")
     ris = json.loads(c.get(f"/api/artefatti/{cid}/{aid}").text)
     assert ris["interrotta"] and ris["punteggio"]["totale"] == 14
 

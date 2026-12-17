@@ -30,13 +30,13 @@ from ...utilita_verifica import ORDINE_SEVERITA, SEVERITA, Libreria, carica_rego
 from ..pentester.evidenze import maschera_credenziali
 
 VERSIONE_SCHEMA = 1
-TIPI_ASSET = ("file", "dipendenza", "host", "porta", "servizio", "endpoint")
+TIPI_ASSET = ("file", "dipendenza", "host", "porta", "servizio", "endpoint", "bersaglio", "categoria")
 ORIGINI = ("osservato", "calcolato", "proposto_llm")
 STATI_VERIFICA = ("verificato", "da_rivedere", "falso_positivo")
 TIPI_RICEVUTA = ("estratto_file", "output_tool", "comando_eseguito")
-TIPI_ARCO = ("usa_dipendenza", "espone_servizio", "condivide_cwe", "amplifica_rischio")
+TIPI_ARCO = ("usa_dipendenza", "espone_servizio", "condivide_cwe", "amplifica_rischio", "testa_categoria")
 # L'ordine in cui i motori scrivono nel grafo: il primo che trova un problema gli dà titolo e regola.
-ORDINE_MOTORI = ("verice", "bandit", "semgrep", "trivy", "nmap", "http")
+ORDINE_MOTORI = ("verice", "bandit", "semgrep", "trivy", "nmap", "http", "pentester", "valutatore_tool", "ai_pentester")
 MOTORE_CATENE = "correlatore"
 FINESTRA_RIGHE = 2            # righe di distanza ammesse fra due motori che indicano lo stesso punto
 MAX_ESTRATTO = 240
@@ -369,11 +369,14 @@ class GrafoFatti:
             self._inserisci_ricevuta(fid, r, classe)
             propri[chiave] = esito[i] = fid
 
-    def numera(self, sid: int) -> dict[int, str]:
-        """Assegna F1, F2… ai fatti osservati, dal più grave: gli id brevi del rapporto e del digest."""
+    def numera(self, sid: int, origini: tuple[str, ...] = ("osservato",)) -> dict[int, str]:
+        """Assegna F1, F2… ai fatti delle origini scelte, dal più grave: gli id brevi del rapporto e del digest."""
+        segni = ",".join("?" * len(origini))
         fatti = self.db.execute(
-            "SELECT f.id, f.severita, f.riga_inizio, f.regola_id, f.cve, a.chiave_canonica AS asset FROM fatti f "
-            "JOIN asset a ON a.id = f.asset_id WHERE f.scansione_id = ? AND f.origine = 'osservato'", (sid,)).fetchall()
+            f"SELECT f.id, f.severita, f.riga_inizio, f.regola_id, f.cve, a.chiave_canonica AS asset FROM fatti f "
+            f"JOIN asset a ON a.id = f.asset_id WHERE f.scansione_id = ? AND f.origine IN ({segni})",
+            (sid, *origini),
+        ).fetchall()
         fatti.sort(key=lambda f: (ORDINE_SEVERITA[f["severita"]], f["asset"], f["riga_inizio"], f["regola_id"], f["cve"] or "", f["id"]))
         brevi = {f["id"]: f"F{n}" for n, f in enumerate(fatti, 1)}
         with self.db:

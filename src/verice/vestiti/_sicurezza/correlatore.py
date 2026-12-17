@@ -28,7 +28,7 @@ MAX_PER_PASSO = 3
 MAX_MEMBRI = 6
 MAX_ARCHI_CWE = 20
 PORTE_WEB = frozenset({80, 443, 3000, 5000, 8000, 8080, 8443, 8888})
-_TIPI = ("esposizione", "cluster", "conferma")
+_TIPI = ("esposizione", "superficie_web", "cluster", "conferma")
 
 FAMIGLIE = {"CWE-78": "input", "CWE-89": "input", "CWE-95": "input", "CWE-79": "input", "CWE-22": "input", "CWE-502": "input",
             "CWE-918": "input", "CWE-611": "input", "CWE-798": "segreti", "CWE-312": "segreti", "CWE-295": "accesso",
@@ -200,12 +200,114 @@ def _collega_import(grafo: GrafoFatti, sid: int) -> None:
                 grafo.collega(sid, a["pk"], pk, "usa_dipendenza")
 
 
+def _superficie_web(grafo: GrafoFatti, sid: int, fatti: list[dict]) -> tuple[list[dict], set]:
+    """Collega in una catena deterministica porta/servizio HTTP(S) esposto + header mancanti/deboli
+    + cookie non protetti (tipico scenario di pentest web/rete)."""
+    meta = {a["pk"]: a["metadati"] for a in grafo.asset(sid)}
+    porte_web = [
+        f for f in fatti
+        if f["asset_tipo"] in ("porta", "servizio")
+        and (meta.get(f["asset_pk"], {}).get("web") or meta.get(f["asset_pk"], {}).get("porta") in PORTE_WEB)
+    ]
+    header_f = [
+        f for f in fatti
+        if f["motore"] in ("http", "pentester")
+        and (str(f["regola_id"]).startswith(("http_", "header_"))
+             or f["classe"] in ("CWE-319", "CWE-693", "CWE-1021", "CWE-942"))
+        and "cookie" not in str(f["regola_id"])
+    ]
+    cookie_f = [
+        f for f in fatti
+        if "cookie" in str(f["regola_id"]) or f["classe"] in ("CWE-614", "CWE-1004", "CWE-1275")
+    ]
+    presenti = sum(bool(x) for x in (porte_web, header_f, cookie_f))
+    if presenti < 2 or not (header_f or cookie_f):
+        return [], set()
+
+    def _host_di(f: dict) -> str:
+        m = meta.get(f["asset_pk"], {})
+        h = str(m.get("host") or "").strip().lower()
+        if h:
+            return h
+        chiave = str(f.get("asset") or "")
+        if ":" in chiave and f["asset_tipo"] == "porta":
+            return chiave.rsplit(":", 1)[0].strip().lower()
+        return chiave.strip().lower()
+
+    membri: list[dict] = []
+    passi: list[dict] = []
+    archi: set[tuple[int, int]] = set()
+
+    porta0 = porte_web[0] if porte_web else None
+    hdrs = header_f[:2]
+    cks = cookie_f[:2]
+
+    host_p = _host_di(porta0) if porta0 else ""
+    host_hc = {_host_di(x) for x in (*hdrs, *cks) if _host_di(x) not in ("", "http")}
+    stesso_host = (not host_p) or (not host_hc) or (host_p in host_hc)
+    legame = "stesso_host" if stesso_host else "stesso_materiale"
+
+    if porta0:
+        membri.append(porta0)
+        for h in hdrs:
+            membri.append(h)
+            passi.append({"da": porta0["id"], "a": h["id"], "legame": legame,
+                          "motivo": f"servizio web {porta0['asset']} con {h['titolo'].lower()}"})
+            archi.add((porta0["asset_pk"], h["asset_pk"]))
+        for c in cks:
+            membri.append(c)
+            da = hdrs[0] if hdrs else porta0
+            passi.append({"da": da["id"], "a": c["id"], "legame": legame,
+                          "motivo": f"cookie di sessione/applicativo non protetto ({c['titolo']})"})
+            archi.add((da["asset_pk"], c["asset_pk"]))
+    else:
+        membri.extend(hdrs)
+        for c in cks:
+            membri.append(c)
+            passi.append({"da": hdrs[0]["id"], "a": c["id"], "legame": "stesso_host",
+                          "motivo": f"header di sicurezza assenti insieme a {c['titolo'].lower()}"})
+            archi.add((hdrs[0]["asset_pk"], c["asset_pk"]))
+
+    # Deduplica mantenendo l'ordine
+    membri_unici: list[dict] = []
+    visti: set[str] = set()
+    for m in membri:
+        if m["id"] not in visti:
+            visti.add(m["id"])
+            membri_unici.append(m)
+    membri_unici = membri_unici[:MAX_MEMBRI]
+    ids_ok = {m["id"] for m in membri_unici}
+    passi = [p for p in passi if p["da"] in ids_ok and p["a"] in ids_ok]
+    if len(membri_unici) < 2 or not passi:
+        return [], set()
+
+    certa = all(p["legame"] != "stesso_materiale" for p in passi)
+    parti_tit = []
+    if porta0:
+        parti_tit.append(f"servizio esposto ({porta0['asset']})")
+    if hdrs:
+        parti_tit.append("header di sicurezza mancanti/deboli")
+    if cks:
+        parti_tit.append("cookie non protetti")
+    catena = {
+        "tipo": "superficie_web",
+        "severita": _peggiore(membri_unici),
+        "certezza": "verificabile" if certa else "ipotesi",
+        "titolo": "Superficie web indebolita: " + " + ".join(parti_tit),
+        "passi": passi,
+        "membri": membri_unici,
+    }
+    return [catena], archi
+
+
 def correla(grafo: GrafoFatti, sid: int) -> list[dict]:
     """Calcola archi e catene della scansione, li scrive nel grafo e restituisce le catene (C1, C2…)."""
     _collega_import(grafo, sid)
     fatti = [f for f in grafo.fatti(sid, origini=("osservato",)) if f["id"]]
     esposizioni, archi = _esposizioni(grafo, sid, fatti)
-    catene = esposizioni + _cluster(fatti) + _conferme(fatti)
+    web_catene, archi_web = _superficie_web(grafo, sid, fatti)
+    archi |= archi_web
+    catene = esposizioni + web_catene + _cluster(fatti) + _conferme(fatti)
     catene.sort(key=lambda c: (ORDINE_SEVERITA[c["severita"]], c["certezza"] != "verificabile", _TIPI.index(c["tipo"]),
                                [int(m["id"][1:]) for m in c["membri"]]))
     for da, a in sorted(archi):

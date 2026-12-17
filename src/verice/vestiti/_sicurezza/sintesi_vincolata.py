@@ -127,11 +127,12 @@ def costruisci_schema_sintesi(digest: dict) -> dict | None:
 
 # ---------- 2. Prefisso KV immutabile e retry correttivo ----------
 
-def costruisci_messaggi_prefisso(digest: dict) -> list[dict]:
+def costruisci_messaggi_prefisso(digest: dict, contesto_extra: str = "") -> list[dict]:
     """Coppia [system, user_digest] deterministica e immutabile per massimizzare il cache hit KV."""
+    extra = f"\n\n{MS.neutralizza(contesto_extra.strip())}" if contesto_extra and contesto_extra.strip() else ""
     return [
         {"role": "system", "content": PROMPT_SISTEMA_VINCOLATO},
-        {"role": "user", "content": "<<<" + MS.neutralizza(CO.testo_digest(digest)) + ">>>"},
+        {"role": "user", "content": "<<<" + MS.neutralizza(CO.testo_digest(digest)) + extra + ">>>"},
     ]
 
 
@@ -556,6 +557,7 @@ def esegui_sintesi_vincolata(
     timeout: float = 300,
     finestra: int | None = None,
     traccia=None,
+    contesto_extra: str = "",
 ) -> dict:
     """Esegue la sintesi vincolata (1 tentativo + al più 1 retry a prefisso KV invariato) con
     fallback deterministico e telemetria locale priva di segreti.
@@ -573,7 +575,7 @@ def esegui_sintesi_vincolata(
         }
 
     chat_fn = chat or chat_completa
-    prefisso = costruisci_messaggi_prefisso(digest)
+    prefisso = costruisci_messaggi_prefisso(digest, contesto_extra=contesto_extra)
     prefisso_bytes = json.dumps(prefisso, ensure_ascii=False, sort_keys=True).encode("utf-8")
     tetto_token = calcola_max_token_sintesi(digest) if max_token is None else max_token
 

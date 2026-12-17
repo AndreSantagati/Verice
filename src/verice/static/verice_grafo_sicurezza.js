@@ -173,6 +173,12 @@
     if (typeof tel.slot_accettati === "number") {
       parti.push(`slot: ${tel.slot_accettati} accettati / ${tel.slot_scartati || 0} scartati`);
     }
+    if (typeof tel.chiamate_giudice === "number" && tel.chiamate_giudice > 0) {
+      parti.push(`giudice: ${tel.chiamate_giudice} chiamate (${tel.errori_json_giudice || 0} errori JSON)`);
+    }
+    if (typeof tel.confidenza_bassa_count === "number" && tel.confidenza_bassa_count > 0) {
+      parti.push(`confidenza bassa: ${tel.confidenza_bassa_count}`);
+    }
     if (tel.schema_fallback) parti.push("schema fallback");
     box.appendChild(el("span", "gs-tel-testo", parti.join(" · ")));
     const conf = tel.confidenza;
@@ -181,7 +187,7 @@
         el(
           "span",
           "gs-tel-avviso",
-          `⚠ Confidenza modello bassa (media ${conf.media}, min ${conf.minima})`
+          `⚠ Confidenza modello bassa (media ${conf.media ?? "—"}, min ${conf.minima ?? "—"})`
         )
       );
     }
@@ -273,6 +279,9 @@
       if (dove) sum.appendChild(el("code", "gs-dove", dove));
       const deb = f.cve || f.cwe;
       if (deb) sum.appendChild(el("span", "gs-deb", String(deb)));
+      if (f.origine === "proposto_llm") {
+        sum.appendChild(el("span", "gs-badge-llm", "Proposto IA"));
+      }
       if (f.multi_motore) {
         const mm = el("span", "gs-badge-multi", "Multi-motore");
         if (Array.isArray(f.motori) && f.motori.length) mm.title = `Confermato da: ${f.motori.join(", ")}`;

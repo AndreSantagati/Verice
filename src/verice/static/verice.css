@@ -673,6 +673,7 @@ footer { padding: 8px 20px 14px; }
 .gs-dove, .gs-regola, .gs-sha { font: 12px/1.35 var(--mono); background: var(--code); padding: 1px 5px; border-radius: 4px;
   max-width: 100%; overflow-wrap: anywhere; }
 .gs-deb { font-size: 11.5px; color: var(--muted); padding: 1px 6px; border-radius: 5px; background: var(--sotto); }
+.gs-badge-llm { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn); }
 .gs-badge-multi { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--accent-2); color: var(--accent-testo); }
 .gs-fatto-titolo { flex: 1 1 200px; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
 .gs-ricevute { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--line); min-width: 0; }

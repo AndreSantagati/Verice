@@ -34,9 +34,9 @@ from verice import vestiti as V
 from verice.vestiti._sicurezza import adattatori_motori as AM
 from verice.vestiti._sicurezza import correlatore as CO
 from verice.vestiti._sicurezza import grafo_fatti as GF
-from verice.vestiti.grc import confronto_passi as CP
 from verice.vestiti.grc import definizioni as D
 from verice.vestiti.grc import regia_fasi as RFA
+from verice.vestiti.grc import verifica_affermazioni as VA
 from verice.vestiti.vuln_scanner import motore_scan as MS
 from verice.vestiti.vuln_scanner import scanner as SC
 
@@ -264,19 +264,21 @@ def test_bug3_errore_seconda_coppia_conserva_primo_conflitto_e_stato_non_verific
     chiamate_confronto = {"n": 0}
 
     def chiama_parziale(sistema, utente, schema=None):
-        if "esito" in schema["properties"]:
+        if "id_evidenza" in schema["properties"]:
             chiamate_confronto["n"] += 1
             if chiamate_confronto["n"] == 1:
+                ev = next(x for x in schema["properties"]["id_evidenza"]["enum"] if isinstance(x, str))
                 if "365 giorni" in utente and "90 giorni" in utente:
-                    span_a, span_b = "365 giorni", "90 giorni"
+                    va, vb = "365 giorni", "90 giorni"
                 else:
-                    span_a, span_b = "120 minuti", "15 minuti"
+                    va, vb = "120 minuti", "15 minuti"
                 return {
                     "testo": json.dumps({
-                        "motivazione": f"Discordanza tra {span_a} e {span_b}.",
-                        "span_a": span_a,
-                        "span_b": span_b,
-                        "esito": "contraddizione",
+                        "motivazione": f"Discordanza tra {va} e {vb}.",
+                        "id_evidenza": ev,
+                        "valore_fonte": vb,
+                        "valore_affermato": va,
+                        "esito": "contraddetta",
                     }),
                     "token_in": 80, "token_out": 30, "tempo": 0.01,
                 }
@@ -295,7 +297,7 @@ def test_bug3_errore_seconda_coppia_conserva_primo_conflitto_e_stato_non_verific
         "Sistema",
         "Ambito",
         documenti_testo={"soglie.md": doc_soglie},
-        max_coppie_confronto=4,
+        max_chiamate_verifica=10,
     )
     md_out, info = rev.esegui()
     assert chiamate_confronto["n"] >= 2
@@ -306,8 +308,8 @@ def test_bug3_errore_seconda_coppia_conserva_primo_conflitto_e_stato_non_verific
     assert info["stato"] != "verificato"
     assert info["stato"] == "parziale"
     assert info["revisione"]["stato"] == "parziale"
-    assert info["revisione"]["confronto_passi"]["coppie_fallite"] >= 1
-    assert info["revisione"]["confronto_passi"]["errori_confronto"]
+    assert info["revisione"]["verifica_affermazioni"]["affermazioni_fallite"] >= 1
+    assert info["revisione"]["verifica_affermazioni"]["errori"]
     assert "parziale" in md_out.lower() or "fallit" in md_out.lower() or "incomplet" in md_out.lower()
 
 
@@ -522,16 +524,16 @@ def test_bug5_confini_numerici_strettissimi_percentuali_e_valute():
     assert v_euro_err["ok"] is False
     assert any("900" in x["valore"] for x in v_euro_err["valori_tabella_non_riscontrati"])
 
-    # Anche in confronto_passi: estrazione grandezze riconosce 99,9%, 500 €, € 500, 1.250,50 €, $100
-    seg = CP._segnali_passo({"testo": "SLA 99,9% e penale 500 € con tetto 1.250,50 € e fee $100."})
-    gruppi = {g for g, _, _ in seg["grandezze"]}
-    valori = {v for _, v, _ in seg["grandezze"]}
+    # Anche in verifica_affermazioni: estrazione valori tipizzati riconosce 99,9%, 500 €, 1.250,50 €, $100
+    tipi = VA.estrai_valori_tipizzati("SLA 99,9% e penale 500 € con tetto 1.250,50 € e fee $100.")
+    gruppi = {x["tipo"] for x in tipi}
+    chiavi = {x["chiave_cmp"] for x in tipi}
     assert "percentuale" in gruppi
     assert "valuta" in gruppi
-    assert "99.9" in valori
-    assert "500" in valori
-    assert "1250.5" in valori
-    assert "100" in valori
+    assert 99.9 in chiavi
+    assert ("EUR", 500.0) in chiavi
+    assert ("EUR", 1250.5) in chiavi
+    assert ("USD", 100.0) in chiavi
 
 
 # ---------- 6. Correlatore: mai catena verificabile server vs libreria client ----------
@@ -628,7 +630,7 @@ def test_compatibilita_ast_python_311_file_modificati():
         RADICE / "src/verice/indice_progetto.py",
         RADICE / "src/verice/documenti_mirati.py",
         RADICE / "src/verice/motori.py",
-        RADICE / "src/verice/vestiti/grc/confronto_passi.py",
+        RADICE / "src/verice/vestiti/grc/verifica_affermazioni.py",
         RADICE / "src/verice/vestiti/grc/regia_fasi.py",
         RADICE / "src/verice/vestiti/_sicurezza/correlatore.py",
         RADICE / "src/verice/vestiti/_sicurezza/adattatori_motori.py",

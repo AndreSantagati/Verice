@@ -30,9 +30,9 @@ from regia.rischio import RIF, ErroreRegia, Regia, pulisci_sezione
 
 from ... import documenti_mirati as DM
 from ... import indice_progetto as IP
-from . import confronto_passi as CP
 from . import definizioni as D
 from . import riferimento as RF
+from . import verifica_affermazioni as VA
 
 VERSIONE = "fasi-2"
 CANDIDATE = 30
@@ -269,8 +269,8 @@ class _Base(Regia):
         if messaggio and messaggio not in self._avvisi_copertura:
             self._avvisi_copertura.append(messaggio)
 
-    def riepilogo_copertura(self, confronto: dict | None = None) -> dict:
-        """Sintesi esplicita della copertura del corpus (tagli tabelle/blocchi, coppie confronto)."""
+    def riepilogo_copertura(self, verifica: dict | None = None) -> dict:
+        """Sintesi esplicita della copertura del corpus (tagli tabelle/blocchi, verifica affermazioni)."""
         nodi = self.indice_doc.get("nodi") or ()
         tabelle_troncate = []
         righe_lette_tot = 0
@@ -299,11 +299,15 @@ class _Base(Regia):
             "tabelle_troncate": tabelle_troncate,
             "avvisi": list(self._avvisi_copertura),
         }
-        if confronto is not None:
-            cop["coppie_valutate"] = int(confronto.get("coppie_valutate") or 0)
-            cop["coppie_candidate"] = int(confronto.get("coppie_candidate") or 0)
-            cop["coppie_fallite"] = int(confronto.get("coppie_fallite") or 0)
-        cop["completa"] = not self._avvisi_copertura and not (confronto and int(confronto.get("coppie_fallite") or 0) > 0)
+        incompleto_ver = False
+        if verifica is not None:
+            vcop = verifica.get("copertura") or {}
+            cop["verifica_affermazioni"] = dict(vcop)
+            incompleto_ver = (
+                int(vcop.get("affermazioni_fallite") or 0) > 0
+                or int(vcop.get("non_verificate_budget") or 0) > 0
+            )
+        cop["completa"] = not self._avvisi_copertura and not incompleto_ver
         return cop
 
     def _recupera_blocchi(self, query: str) -> tuple[list[dict], list[str], str]:
@@ -1065,42 +1069,56 @@ def _controlli_matrice(d: dict, bozza: str) -> list[dict]:
     return controlli
 
 
-MAX_COPPIE_REVISIONE = 3
-MAX_COPPIE_REVISIONE_GRANDE = 4
+MAX_CHIAMATE_VERIFICA_REVISIONE = VA.MAX_CHIAMATE_LLM_PREDEFINITO
 
 
 class RevisoreBozza(_Base):
-    VERSIONE = "revisione-2"
+    VERSIONE = "revisione-3"
 
     def __init__(self, chiama, pagine, bozza_nome, bozza_testo, definizione, sistema, ambito, riferimento=None,
-                 budget=None, *, max_coppie_confronto: int | None = None, **kw):
+                 budget=None, *, max_chiamate_verifica: int | None = None,
+                 max_coppie_confronto: int | None = None, **kw):
         super().__init__(chiama, pagine, definizione, sistema, ambito, riferimento, budget, **kw)
         self.bozza_nome, self.bozza = bozza_nome, bozza_testo
-        if max_coppie_confronto is None:
-            nodi = self.indice_doc.get("nodi") or ()
-            n_doc = len({n.get("file") for n in nodi if n.get("file")})
-            self.max_coppie_confronto = (
-                MAX_COPPIE_REVISIONE_GRANDE if (n_doc >= 3 or len(nodi) >= 12) else MAX_COPPIE_REVISIONE
-            )
+        if max_chiamate_verifica is not None:
+            self.max_chiamate_verifica = max_chiamate_verifica
+        elif max_coppie_confronto is not None:
+            self.max_chiamate_verifica = max_coppie_confronto
         else:
-            self.max_coppie_confronto = max_coppie_confronto
+            self.max_chiamate_verifica = MAX_CHIAMATE_VERIFICA_REVISIONE
         self.SISTEMA = self.SISTEMA.replace("una fase alla volta", "per rivedere la bozza di un analista, una "
                                                                     "sezione alla volta")
 
-    def _confronta_bozza_e_documenti(self) -> dict:
-        vuoto = {
+    @staticmethod
+    def _verifica_vuota() -> dict:
+        return {
+            "stato": "completo",
+            "affermazioni": [],
             "conflitti": [],
-            "coppie_candidate": 0,
-            "coppie_valutate": 0,
-            "coppie_fallite": 0,
-            "errori_confronto": [],
-            "confermati": 0,
-            "da_verificare": 0,
-            "da_verificare_visivo": False,
-            "passi_troncati": [],
+            "copertura": {
+                "righe_lette_a": 0,
+                "unita_totali_a": 0,
+                "frasi_descrittive_escluse": 0,
+                "affermazioni_verificabili": 0,
+                "verificate_python": 0,
+                "verificate_modello": 0,
+                "non_verificate_budget": 0,
+                "non_verificate_senza_modello": 0,
+                "affermazioni_fallite": 0,
+                "supportate": 0,
+                "contraddette": 0,
+                "non_trovate": 0,
+                "da_verificare": 0,
+            },
+            "errori": [],
             "avvisi_copertura": [],
+            "da_verificare_visivo": False,
+            "tracce": [],
         }
-        if self.max_coppie_confronto <= 0 or not (self.bozza or "").strip():
+
+    def _verifica_affermazioni_bozza(self) -> dict:
+        vuoto = self._verifica_vuota()
+        if self.max_chiamate_verifica <= 0 or not (self.bozza or "").strip():
             return vuoto
         ind_bozza = _costruisci_indice_documenti({self.bozza_nome: self.bozza})
         for av_b in ind_bozza.get("avvisi_copertura") or ():
@@ -1115,30 +1133,33 @@ class RevisoreBozza(_Base):
         if not blocchi_bozza or not blocchi_prod:
             return vuoto
 
-        def _chiama_confronto(sistema, utente, schema=None):
+        def _chiama_verifica(sistema, utente, schema=None):
             self._controlla_budget()
             r = self.chiama(sistema, utente, schema=schema)
             traccia = {k: v for k, v in r.items() if k != "testo"} | {
-                "fase": "confronto", "tentativo": 0, "esito": "ok",
+                "fase": "verifica_affermazioni", "tentativo": 0, "esito": "ok",
             }
             self.tracce.append(traccia)
             return r
 
         try:
-            res = CP.esegui_confronto_passi(
+            res = VA.esegui_verifica_affermazioni(
                 blocchi_bozza,
                 blocchi_prod,
-                _chiama_confronto,
-                max_coppie=self.max_coppie_confronto,
+                _chiama_verifica,
+                max_chiamate_llm=self.max_chiamate_verifica,
+                funzione_embedding=self.funzione_embedding,
+                cache_embedding=self.cache_embedding,
+                modello_embed=self.modello_embed,
             )
             for av_c in res.get("avvisi_copertura") or ():
                 self._aggiungi_avviso_copertura(av_c)
             return res
         except Exception as exc:  # noqa: BLE001 — non fallire silenziosamente con stato verificato
-            return vuoto | {
-                "coppie_fallite": 1,
-                "errori_confronto": [{"errore": f"{type(exc).__name__}: {exc}"[:300]}],
-            }
+            vuoto["stato"] = "parziale"
+            vuoto["copertura"]["affermazioni_fallite"] = 1
+            vuoto["errori"] = [{"errore": f"{type(exc).__name__}: {exc}"[:300]}]
+            return vuoto
 
     def regola(self, titolo: str) -> str:
         for f in self.d.get("fasi") or []:
@@ -1293,44 +1314,39 @@ class RevisoreBozza(_Base):
                     ]
                 r["problema"], r["correzione"] = self.cita(r["problema"]), self.cita(r["correzione"])
             s["giudizio"] = self.cita(s["giudizio"])
-        res_confronto = (
-            self._confronta_bozza_e_documenti()
-            if not budget else
-            {
-                "conflitti": [],
-                "coppie_candidate": 0,
-                "coppie_valutate": 0,
-                "coppie_fallite": 0,
-                "errori_confronto": [],
-                "confermati": 0,
-                "da_verificare": 0,
-                "da_verificare_visivo": False,
-                "passi_troncati": [],
-                "avvisi_copertura": [],
-            }
-        )
-        coppie_fallite = int(res_confronto.get("coppie_fallite") or 0)
-        errori_confronto = list(res_confronto.get("errori_confronto") or ())
-        if coppie_fallite > 0:
-            tot_tentate = int(res_confronto.get("coppie_valutate") or 0) + coppie_fallite
-            motivo_cf = (
-                f"confronto cross-documento incompleto: {coppie_fallite} "
-                f"{'coppia fallita' if coppie_fallite == 1 else 'coppie fallite'} su {tot_tentate}"
+        res_ver = self._verifica_affermazioni_bozza() if not budget else self._verifica_vuota()
+        ver_cop = res_ver["copertura"]
+        aff_fallite = int(ver_cop.get("affermazioni_fallite") or 0)
+        non_ver_budget = int(ver_cop.get("non_verificate_budget") or 0)
+        errori_ver = list(res_ver.get("errori") or ())
+        if aff_fallite > 0:
+            motivo_err = (
+                f"verifica per affermazione incompleta: {aff_fallite} "
+                f"{'affermazione fallita' if aff_fallite == 1 else 'affermazioni fallite'}"
             )
-            motivi.append(motivo_cf)
-            self._aggiungi_avviso_copertura(motivo_cf)
-        if res_confronto.get("da_verificare_visivo"):
+            motivi.append(motivo_err)
+            self._aggiungi_avviso_copertura(motivo_err)
+        if non_ver_budget > 0:
+            motivo_bud = (
+                f"verifica per affermazione incompleta: {non_ver_budget} "
+                f"{'affermazione non verificata' if non_ver_budget == 1 else 'affermazioni non verificate'} per budget"
+            )
+            motivi.append(motivo_bud)
+            self._aggiungi_avviso_copertura(motivo_bud)
+        if res_ver.get("da_verificare_visivo"):
             self._da_verificare_visivo = True
         stato = "verificato" if not motivi else "parziale"
-        copertura = self.riepilogo_copertura(confronto=res_confronto)
+        copertura = self.riepilogo_copertura(verifica=res_ver)
         avvisi = list(copertura["avvisi"])
         telemetria = self.telemetria_ia() | {
-            "conflitti_rilevati": len(res_confronto["conflitti"]),
-            "conflitti_confermati": res_confronto["confermati"],
-            "conflitti_da_verificare": res_confronto["da_verificare"],
-            "coppie_confronto_candidate": int(res_confronto.get("coppie_candidate") or 0),
-            "coppie_confronto_valutate": int(res_confronto.get("coppie_valutate") or 0),
-            "coppie_confronto_fallite": coppie_fallite,
+            "affermazioni_verificabili": int(ver_cop.get("affermazioni_verificabili") or 0),
+            "verificate_python": int(ver_cop.get("verificate_python") or 0),
+            "verificate_modello": int(ver_cop.get("verificate_modello") or 0),
+            "non_verificate_budget": non_ver_budget,
+            "affermazioni_fallite": aff_fallite,
+            "conflitti_rilevati": len(res_ver["conflitti"]),
+            "conflitti_confermati": int(ver_cop.get("contraddette") or 0),
+            "conflitti_da_verificare": int(ver_cop.get("da_verificare") or 0),
         }
         revisione = {
             "formato": 1,
@@ -1343,16 +1359,9 @@ class RevisoreBozza(_Base):
             "controlli": controlli,
             "sezioni": sezioni,
             "fonti_globali": self.fonti_globali,
-            "conflitti": res_confronto["conflitti"],
-            "confronto_passi": {
-                "coppie_candidate": int(res_confronto.get("coppie_candidate") or 0),
-                "coppie_valutate": int(res_confronto.get("coppie_valutate") or 0),
-                "coppie_fallite": coppie_fallite,
-                "errori_confronto": errori_confronto,
-                "confermati": res_confronto["confermati"],
-                "da_verificare": res_confronto["da_verificare"],
-                "passi_troncati": list(res_confronto.get("passi_troncati") or ()),
-            },
+            "affermazioni": res_ver["affermazioni"],
+            "verifica_affermazioni": ver_cop | {"errori": errori_ver},
+            "conflitti": res_ver["conflitti"],
             "copertura": copertura,
             "avvisi": avvisi,
             "riferimento": bool(self.riferimento),
@@ -1401,27 +1410,54 @@ class RevisoreBozza(_Base):
                 parti.append("Nessun rilievo.")
             for r in s["rilievi"]:
                 parti.append(f"- **{r['tipo'].capitalize()}.** {r['problema']}\n  **Correzione:** {r['correzione']}")
+
+        ver = rev.get("verifica_affermazioni") or {}
         conflitti = rev.get("conflitti") or []
-        if conflitti:
-            parti += ["", "## Conflitti tra bozza e documenti", ""]
-            for cf in conflitti:
-                etichetta_stato = "Confermato" if cf.get("stato") == "confermata" else "Da verificare"
-                note_extra = []
-                if cf.get("da_verificare_visivo"):
-                    note_extra.append("estratto visivo da verificare")
-                if cf.get("motivo_degrado"):
-                    note_extra.append(cf["motivo_degrado"])
-                coda = f" ({'; '.join(note_extra)})" if note_extra else ""
+        if ver or conflitti:
+            parti += ["", "## Conflitti e verifiche per affermazione", ""]
+            if ver:
                 parti.append(
-                    f"- **{cf['id']} — {etichetta_stato}** (`[{cf['id_a']}]` {cf['file_a']} vs "
-                    f"`[{cf['id_b']}]` {cf['file_b']}){coda}: {cf['motivazione']}"
+                    f"**Copertura:** lette {ver.get('unita_totali_a', 0)} unità "
+                    f"({ver.get('righe_lette_a', 0)} righe tabella), "
+                    f"{ver.get('affermazioni_verificabili', 0)} affermazioni verificabili "
+                    f"({ver.get('verificate_python', 0)} in Python, {ver.get('verificate_modello', 0)} con modello, "
+                    f"{ver.get('non_verificate_budget', 0)} non verificate per budget, "
+                    f"{ver.get('affermazioni_fallite', 0)} errori), "
+                    f"{ver.get('frasi_descrittive_escluse', 0)} frasi descrittive escluse."
                 )
-                if cf.get("span_a"):
-                    stato_a = "" if cf.get("span_a_verificato", True) else " [non riscontrato]"
-                    parti.append(f"  - **Bozza `[{cf['id_a']}]`:** «{cf['span_a']}»{stato_a}")
-                if cf.get("span_b"):
-                    stato_b = "" if cf.get("span_b_verificato", True) else " [non riscontrato]"
-                    parti.append(f"  - **Documento `[{cf['id_b']}]`:** «{cf['span_b']}»{stato_b}")
+                parti.append(
+                    f"**Riepilogo esiti:** {ver.get('contraddette', 0)} contraddette · "
+                    f"{ver.get('da_verificare', 0)} da verificare · "
+                    f"{ver.get('supportate', 0)} supportate · "
+                    f"{ver.get('non_trovate', 0)} non trovate · "
+                    f"{ver.get('non_verificate_budget', 0)} non verificate per budget."
+                )
+                parti.append("")
+            if conflitti:
+                for cf in conflitti:
+                    etichetta_stato = "Contraddetta" if cf.get("esito") == "contraddetta" or cf.get("stato") == "confermata" else "Da verificare"
+                    metodo = cf.get("metodo") or ""
+                    note_extra = [x for x in (
+                        f"metodo: {metodo}" if metodo else "",
+                        "estratto visivo da verificare" if cf.get("da_verificare_visivo") else "",
+                        cf.get("motivo_degrado") or "",
+                    ) if x]
+                    coda = f" ({'; '.join(note_extra)})" if note_extra else ""
+                    chiave = f" · `{cf['chiave_riga']}`" if cf.get("chiave_riga") else ""
+                    parti.append(
+                        f"- **{cf['id']} — {etichetta_stato}{chiave}** (`[{cf['id_a']}]` {cf['file_a']} vs "
+                        f"`[{cf['id_b']}]` {cf['file_b']}){coda}: {cf['motivazione']}"
+                    )
+                    if cf.get("valore_affermato") or cf.get("valore_fonte"):
+                        parti.append(
+                            f"  - **Valore affermato:** «{cf.get('valore_affermato') or '—'}» · "
+                            f"**Valore fonte (`[{cf['id_b']}]`):** «{cf.get('valore_fonte') or '—'}»"
+                        )
+                    if cf.get("riga_fonte"):
+                        parti.append(f"  - **Riga/evidenza fonte:** `{_cella(cf['riga_fonte'][:220])}`")
+            else:
+                parti.append("Nessuna contraddizione o anomalia rilevata sulle affermazioni verificate.")
+
         tel = rev.get("telemetria_ia") or {}
         if (tel.get("confidenza") or {}).get("confidenza_bassa"):
             parti += ["", "> ⚠ Confidenza modello bassa su una o più sezioni (logprobs): verifica i rilievi con attenzione."]

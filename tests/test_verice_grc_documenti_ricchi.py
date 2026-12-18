@@ -414,12 +414,14 @@ def test_revisore_bozza_schema_problema_prima_di_tipo_e_valid_set_fonti_id(tmp_p
 
     def stream(motore, modello, messaggi, schema=None, **kw):
         registro.append({"schema": schema, "kw": kw})
-        if "esito" in schema["properties"]:
+        if "id_evidenza" in schema["properties"]:
+            ev = next((x for x in schema["properties"]["id_evidenza"]["enum"] if isinstance(x, str)), None)
             out = {
                 "motivazione": "La bozza richiama il requisito senza contraddire la tabella.",
-                "span_a": "REQ-01 Rotazione chiavi.",
-                "span_b": "Rotazione chiavi",
-                "esito": "coerenti",
+                "id_evidenza": ev,
+                "valore_fonte": "Rotazione chiavi",
+                "valore_affermato": "REQ-01 Rotazione chiavi.",
+                "esito": "supportata",
             }
             yield {"tipo": "testo", "testo": json.dumps(out, ensure_ascii=False)}
             yield {
@@ -750,192 +752,37 @@ def test_compatibilita_python_3_11_moduli_grc():
         cartella_grc / "rapporto.py",
         cartella_grc / "regia_fasi.py",
         cartella_grc / "generatore.py",
-        cartella_grc / "confronto_passi.py",
+        cartella_grc / "verifica_affermazioni.py",
         cartella_grc / "plugin.py",
         Path(__file__).resolve(),
     ):
         ast.parse(p.read_text(encoding="utf-8"), filename=str(p), feature_version=(3, 11))
 
 
-# ---------- 7. Giro 2B-2: Confronto Passi Affiancati + .csv/.xlsx in UI GRC ----------
+# ---------- 7. Verifica per affermazione (sostituisce confronto_passi) + .csv/.xlsx in UI GRC ----------
 
-def test_confronto_seleziona_coppie_candidate_numeriche_tematiche_tetto_e_no_identici():
-    from verice.vestiti.grc import confronto_passi as CP
-
-    blocchi_a = [
-        {"id": "a1", "id_breve": "BZ1", "file": "bozza.md", "sezione": "Autenticazione",
-         "testo": "Il modulo contabilità legacy permette autenticazione ai portali con sola password."},
-        {"id": "a2", "id_breve": "BZ2", "file": "bozza.md", "sezione": "Soglie",
-         "testo": "La rotazione delle chiavi crittografiche avviene ogni 365 giorni."},
-        {"id": "a3", "id_breve": "BZ3", "file": "bozza.md", "sezione": "Mensa",
-         "testo": "Il menu della mensa aziendale cambia ogni venerdì."},
-        {"id": "a4", "id_breve": "BZ4", "file": "policy.md", "sezione": "Duplicato stesso file",
-         "testo": "La politica impone autenticazione a due fattori (MFA) obbligatoria."},
-    ]
-    blocchi_b = [
-        {"id": "b1", "id_breve": "B1", "file": "policy.md", "sezione": "Autenticazione",
-         "testo": "La politica impone autenticazione a due fattori (MFA) obbligatoria su tutti i portali."},
-        {"id": "b2", "id_breve": "T1", "file": "soglie.docx", "sezione": "Tabella T1", "tipo_blocco": "tabella",
-         "testo": "[Tabella T1]\n| Parametro | Soglia |\n| --- | --- |\n| Rotazione chiavi | 90 giorni |"},
-        {"id": "b3", "id_breve": "B2", "file": "bozza.md", "sezione": "Autenticazione",
-         "testo": "Il modulo contabilità legacy permette autenticazione ai portali con sola password."},
-    ]
-
-    coppie = CP.seleziona_coppie_candidate(blocchi_a, blocchi_b, max_coppie=6)
-    id_coppie = [(c["passo_a"]["id_breve"], c["passo_b"]["id_breve"]) for c in coppie]
-    # Trova la coppia implicita MFA vs sola password e la coppia numerica 365 giorni vs 90 giorni
-    assert ("BZ1", "B1") in id_coppie
-    assert ("BZ2", "T1") in id_coppie
-    # Non accoppia blocchi dello stesso file o identici
-    assert all(c["passo_a"]["file"] != c["passo_b"]["file"] for c in coppie)
-    assert ("BZ4", "B1") not in id_coppie
-    assert ("BZ1", "B2") not in id_coppie
-
-    # Tetto rigoroso max_coppie
-    coppie_cap = CP.seleziona_coppie_candidate(blocchi_a, blocchi_b, max_coppie=1)
-    assert len(coppie_cap) == 1
-
-    # Deduplica coppie simmetriche quando i due insiemi coincidono
-    simm = CP.seleziona_coppie_candidate(blocchi_a + blocchi_b, blocchi_a + blocchi_b, max_coppie=10)
-    chiavi = [
-        tuple(sorted(((c["passo_a"]["file"], c["passo_a"]["id_breve"]),
-                      (c["passo_b"]["file"], c["passo_b"]["id_breve"]))))
-        for c in simm
-    ]
-    assert len(chiavi) == len(set(chiavi))
-
-
-def test_confronto_contraddizione_implicita_passi_integri_e_schema_motivazione_prima_di_esito():
-    from verice.vestiti.grc import confronto_passi as CP
-
-    passo_a = {
-        "id": "p1", "id_breve": "B1", "file": "policy_corp.md", "sezione": "Sez. 1",
-        "testo": "L'accesso ai portali aziendali impone autenticazione a due fattori (MFA) obbligatoria.",
-    }
-    passo_b = {
-        "id": "p2", "id_breve": "B2", "file": "manuale_legacy.md", "sezione": "Login",
-        "testo": "Il modulo legacy consente l'accesso con sola password statica senza secondo fattore.",
-    }
-    chiamate = []
-
-    def finto_modello(sistema, utente, *, schema_json=None, logprobs=False):
-        chiamate.append({"sistema": sistema, "utente": utente, "schema_json": schema_json, "logprobs": logprobs})
-        return {
-            "testo": json.dumps({
-                "motivazione": "La policy impone MFA obbligatoria mentre il manuale legacy ammette sola password.",
-                "span_a": "autenticazione a due fattori (MFA) obbligatoria",
-                "span_b": "accesso con sola password statica",
-                "esito": "contraddizione",
-            }, ensure_ascii=False),
-            "schema_imposto": True,
-            "schema_fallback": False,
-        }
-
-    ris = CP.verifica_coppia_affiancata(passo_a, passo_b, finto_modello)
-    assert len(chiamate) == 1
-    assert chiamate[0]["logprobs"] is True
-    # I due passi originali integri compaiono nel prompt (nessuna riduzione a tuple)
-    assert passo_a["testo"] in chiamate[0]["utente"]
-    assert passo_b["testo"] in chiamate[0]["utente"]
-    # Ordine schema obbligatorio: motivazione PRIMA di esito
-    chiavi_schema = list(chiamate[0]["schema_json"]["properties"].keys())
-    assert chiavi_schema.index("motivazione") < chiavi_schema.index("esito")
-    assert chiamate[0]["schema_json"]["properties"]["esito"]["enum"] == [
-        "coerenti", "contraddizione", "non_confrontabili"
-    ]
-    assert ris["stato"] == "confermata"
-    assert ris["esito"] == "contraddizione_confermata"
-    assert ris["span_a_verificato"] is True and ris["span_b_verificato"] is True
-    assert ris["da_verificare_visivo"] is False
-
-
-def test_confronto_span_inventato_degrada_a_da_verificare_e_propaga_visivo():
-    from verice.vestiti.grc import confronto_passi as CP
-
-    passo_a = {
-        "id": "p1", "id_breve": "BZ1", "file": "bozza.md", "sezione": "Rete",
-        "testo": "Il database interno è esposto direttamente su Internet senza firewall.",
-    }
-    passo_b = {
-        "id": "p2", "id_breve": "IMG1", "file": "arch.md", "sezione": "Figura IMG1",
-        "tipo_blocco": "figura", "da_verificare": True,
-        "testo": "[Figura IMG1 — estratto visivo da verificare]\nFirewall DMZ davanti al database interno.",
-    }
-
-    def modello_span_inventato(sistema, utente, *, schema_json=None, logprobs=False):
-        return {
-            "testo": json.dumps({
-                "motivazione": "Contraddizione sul firewall perimetrale.",
-                "span_a": "esposto direttamente su Internet senza firewall",
-                "span_b": "WAF cloud gestito con certificato EV",  # INVENTATO: assente in passo_b!
-                "esito": "contraddizione",
-            }, ensure_ascii=False),
-        }
-
-    ris = CP.verifica_coppia_affiancata(passo_a, passo_b, modello_span_inventato)
-    assert ris["stato"] == "da_verificare"
-    assert ris["span_a_verificato"] is True
-    assert ris["span_b_verificato"] is False
-    assert ris["da_verificare_visivo"] is True
-
-
-def test_confronto_errore_singola_coppia_conserva_conflitti_precedenti():
-    from verice.vestiti.grc import confronto_passi as CP
-
-    blocchi_a = [
-        {"id": "a1", "id_breve": "BZ1", "file": "bozza.md", "sezione": "Soglie",
-         "testo": "La rotazione delle chiavi è fissata a 365 giorni."},
-        {"id": "a2", "id_breve": "BZ2", "file": "bozza.md", "sezione": "Sessioni",
-         "testo": "Il timeout sessione è fissato a 120 minuti."},
-    ]
-    blocchi_b = [
-        {"id": "b1", "id_breve": "T1", "file": "policy.docx", "sezione": "Tabella T1",
-         "testo": "[Tabella T1]\n| Parametro | Soglia |\n| --- | --- |\n| Rotazione chiavi | 90 giorni |"},
-        {"id": "b2", "id_breve": "T2", "file": "policy.docx", "sezione": "Tabella T2",
-         "testo": "[Tabella T2]\n| Parametro | Soglia |\n| --- | --- |\n| Timeout sessione | 15 minuti |"},
-    ]
-
-    chiamate = []
-
-    def modello_parziale(sistema, utente, *, schema_json=None, logprobs=False):
-        chiamate.append(utente)
-        if len(chiamate) == 1:
-            if "365 giorni" in utente:
-                resp = {"motivazione": "365 giorni contraddice 90 giorni.", "span_a": "365 giorni",
-                        "span_b": "90 giorni", "esito": "contraddizione"}
-            else:
-                resp = {"motivazione": "120 minuti contraddice 15 minuti.", "span_a": "120 minuti",
-                        "span_b": "15 minuti", "esito": "contraddizione"}
-            return {"testo": json.dumps(resp, ensure_ascii=False)}
-        raise RuntimeError("errore temporaneo sul secondo confronto")
-
-    res = CP.esegui_confronto_passi(blocchi_a, blocchi_b, modello_parziale, max_coppie=4)
-    assert len(res["conflitti"]) == 1
-    assert res["conflitti"][0]["stato"] == "confermata"
-    assert res["coppie_fallite"] == 1
-    assert len(res["errori_confronto"]) == 1
-
-
-def test_revisiona_bozza_integra_confronto_passi_sezione_markdown_json_e_telemetria(tmp_path):
+def test_revisiona_bozza_integra_verifica_affermazioni_markdown_json_e_telemetria(tmp_path):
     registro = []
 
     def stream(motore, modello, messaggi, schema=None, **kw):
         registro.append({"schema": schema, "utente": messaggi[-1]["content"], "kw": kw})
-        if "esito" in schema["properties"]:
-            # Chiamata di confronto_passi tra bozza e documenti
+        if "id_evidenza" in schema["properties"]:
+            ev = next((x for x in schema["properties"]["id_evidenza"]["enum"] if isinstance(x, str)), None)
             if "365 giorni" in messaggi[-1]["content"] and "90 giorni" in messaggi[-1]["content"]:
                 out = {
                     "motivazione": "La bozza indica 365 giorni per la rotazione chiavi, ma la tabella T1 impone 90 giorni.",
-                    "span_a": "rotazione delle chiavi ogni 365 giorni",
-                    "span_b": "90 giorni",
-                    "esito": "contraddizione",
+                    "id_evidenza": ev,
+                    "valore_fonte": "90 giorni",
+                    "valore_affermato": "365 giorni",
+                    "esito": "contraddetta",
                 }
             else:
                 out = {
-                    "motivazione": "Nessuna contraddizione sostanziale tra i due passi.",
-                    "span_a": "",
-                    "span_b": "",
-                    "esito": "coerenti",
+                    "motivazione": "Nessuna contraddizione rilevata.",
+                    "id_evidenza": ev,
+                    "valore_fonte": "Rotazione chiavi",
+                    "valore_affermato": "Rotazione chiavi",
+                    "esito": "supportata",
                 }
         else:
             ril_props = schema["properties"]["rilievi"]["items"]["properties"]
@@ -977,23 +824,25 @@ def test_revisiona_bozza_integra_confronto_passi_sezione_markdown_json_e_telemet
     )
     assert s["stato"] == "completato" and s["esito"] == "verificato", s
 
-    # Verifica presenza sezione dedicata nel Markdown
+    # Verifica presenza sezione dedicata e copertura nel Markdown
     md = c.get(f"/api/vestiti/grc/lavori/{lid}/scarica").text
-    assert "## Conflitti tra bozza e documenti" in md
-    assert "CF1" in md and "Confermato" in md
+    assert "## Conflitti e verifiche per affermazione" in md
+    assert "Copertura" in md
+    assert "CF1" in md and "Contraddetta" in md
     assert "[BZ2]" in md and "[T1]" in md
-    assert "rotazione delle chiavi ogni 365 giorni" in md and "90 giorni" in md
+    assert "365 giorni" in md and "90 giorni" in md
 
     # Verifica salvataggio in revisione.json e conteggi in telemetria_ia
     rev = json.loads((tmp_path / "rapporti" / lid / "revisione.json").read_text(encoding="utf-8"))
     assert len(rev["conflitti"]) >= 1
+    assert len(rev["affermazioni"]) >= 2
     cf = rev["conflitti"][0]
-    assert cf["id"] == "CF1" and cf["stato"] == "confermata"
+    assert cf["id"] == "CF1" and cf["esito"] == "contraddetta"
     assert cf["id_a"] == "BZ2" and cf["id_b"] == "T1"
     tel = rev["telemetria_ia"]
     assert tel["conflitti_rilevati"] >= 1
     assert tel["conflitti_confermati"] >= 1
-    assert tel["coppie_confronto_valutate"] >= 1
+    assert tel["affermazioni_verificabili"] >= 2
 
 
 def test_manifest_grc_accetta_csv_e_xlsx():
@@ -1006,104 +855,33 @@ def test_manifest_grc_accetta_csv_e_xlsx():
     assert ".csv" in corsia_gen["accetta"] and ".xlsx" in corsia_gen["accetta"]
 
 
-# ---------- 8. Tappa 2D: Span per-riga su tabelle, filtro coerenza banale e budget snello ----------
-
-def test_span_per_riga_tabella_accetta_stessa_riga_e_rifiuta_righe_incrociate():
-    from verice.vestiti.grc import confronto_passi as CP
-
-    tabella_md = (
-        "[Tabella T2 · Foglio Controlli]\n"
-        "| ID_Controllo | Asset | Descrizione | Stato_Attuale |\n"
-        "| --- | --- | --- | --- |\n"
-        "| CTR-10 | AS-01 | Protezione WAF perimetrale | IMPLEMENTATO |\n"
-        "| CTR-11 | AS-02 | Cifratura backup offline | NON_IMPLEMENTATO |\n"
-        "| CTR-12 | AS-03 | Monitoraggio SIEM continuo | IMPLEMENTATO |\n"
-    )
-    # Stessa riga con ellissi o separatori -> accettato (azzera falsi degrado su tabelle larghe)
-    assert CP.span_presente_nel_passo("CTR-11 ... NON_IMPLEMENTATO", tabella_md) is True
-    assert CP.span_presente_nel_passo("CTR-11: Cifratura backup offline | NON_IMPLEMENTATO", tabella_md) is True
-    assert CP.span_presente_nel_passo("CTR-11; NON_IMPLEMENTATO", tabella_md) is True
-    # Mescolanza di 2 righe diverse (CTR-10 è IMPLEMENTATO, NON_IMPLEMENTATO è su CTR-11) -> RIFIUTATO!
-    assert CP.span_presente_nel_passo("CTR-10 ... NON_IMPLEMENTATO", tabella_md) is False
-    assert CP.span_presente_nel_passo("CTR-12: NON_IMPLEMENTATO", tabella_md) is False
-    # Valore inventato assente da ogni riga -> RIFIUTATO!
-    assert CP.span_presente_nel_passo("CTR-11 ... PARZIALE_99", tabella_md) is False
-
-
-def test_seleziona_coppie_scarta_coerenza_banale_ma_tiene_conflitti_numerici_e_semantici():
-    from verice.vestiti.grc import confronto_passi as CP
-
-    blocchi_bozza = [
-        {"id": "bz1", "id_breve": "BZ1", "file": "bozza.md", "sezione": "Parametri coerenti",
-         "testo": "Il portale applica timeout sessione di 15 minuti e lunghezza minima password di 12 caratteri."},
-        {"id": "bz2", "id_breve": "BZ2", "file": "bozza.md", "sezione": "Protocolli coerenti",
-         "testo": "Il Portale Web usa TLS 1.3 attivo e la API Interna usa mTLS attivo."},
-        {"id": "bz3", "id_breve": "BZ3", "file": "bozza.md", "sezione": "Soglia errata",
-         "testo": "La rotazione delle chiavi API avviene ogni 365 giorni."},
-        {"id": "bz4", "id_breve": "BZ4", "file": "bozza.md", "sezione": "Accesso debole",
-         "testo": "Gli amministratori accedono con nome utente e password statica."},
-    ]
-    blocchi_doc = [
-        {"id": "d1", "id_breve": "T1", "file": "spec.docx", "sezione": "Tabella T1", "tipo_blocco": "tabella",
-         "testo": "[Tabella T1]\n| Controllo | Valore |\n| --- | --- |\n| Timeout sessione | 15 minuti |\n| Password minima | 12 caratteri |"},
-        {"id": "d2", "id_breve": "T2", "file": "rete.csv", "sezione": "Tabella T2", "tipo_blocco": "tabella",
-         "testo": "[Tabella T2]\n| Servizio | Protocollo | Stato |\n| --- | --- | --- |\n| Portale Web | TLS 1.3 | Attivo |\n| API Interna | mTLS | Attivo |"},
-        {"id": "d3", "id_breve": "T3", "file": "sla.docx", "sezione": "Tabella T3", "tipo_blocco": "tabella",
-         "testo": "[Tabella T3]\n| Parametro | Soglia |\n| --- | --- |\n| Rotazione chiavi API | 90 giorni |"},
-        {"id": "d4", "id_breve": "B1", "file": "policy.docx", "sezione": "Accessi",
-         "testo": "Tutti gli accessi amministrativi richiedono autenticazione a due fattori (MFA) obbligatoria."},
-    ]
-
-    coppie = CP.seleziona_coppie_candidate(blocchi_bozza, blocchi_doc, max_coppie=6)
-    id_coppie = [(c["passo_a"]["id_breve"], c["passo_b"]["id_breve"]) for c in coppie]
-    # La coppia numericamente identica (BZ1-T1: 15 minuti / 12 caratteri) viene scartata
-    assert ("BZ1", "T1") not in id_coppie
-    # I veri candidati a conflitto (365g vs 90g, accessi amministratori vs accessi amministrativi) restano selezionati
-    assert ("BZ3", "T3") in id_coppie
-    assert ("BZ4", "B1") in id_coppie
-
-
-def test_revisore_bozza_budget_max_coppie_snello_e_istruzioni_sobrissime():
-    assert RFA.MAX_COPPIE_REVISIONE == 3
-    assert RFA.MAX_COPPIE_REVISIONE_GRANDE == 4
+def test_revisore_bozza_budget_verifica_e_istruzioni_sobrissime():
+    assert RFA.MAX_CHIAMATE_VERIFICA_REVISIONE == 20
 
     met = D.valida(METODOLOGIA_CONFORMITA)
-    chiama_finto = lambda sis, ute, schema=None: {
-        "testo": json.dumps({"rilievi": [], "giudizio": "Coerente."}),
-        "token_out": 20, "token_in": 100, "tempo": 0.01,
-    }
-    rev_piccolo = RFA.RevisoreBozza(
-        chiama_finto, {"doc1.md": "Testo breve."}, "bozza.md", "## Requisiti applicabili\nTesto.",
-        met, "Sistema", "Ambito", documenti_testo={"doc1.md": "## Sez 1\nTesto breve di controllo."},
-    )
-    assert rev_piccolo.max_coppie_confronto == 3
-
-    rev_grande = RFA.RevisoreBozza(
-        chiama_finto,
-        {"d1.md": "A", "d2.md": "B", "d3.md": "C"},
-        "bozza.md",
-        "## Requisiti applicabili\nTesto.",
-        met,
-        "Sistema",
-        "Ambito",
-        documenti_testo={
-            "d1.md": "## S1\nContenuto primo documento.",
-            "d2.md": "## S2\nContenuto secondo documento.",
-            "d3.md": "## S3\nContenuto terzo documento.",
-        },
-    )
-    assert rev_grande.max_coppie_confronto == 4
-
-    # Verifica che il prompt di revisione sia sobrio su tipo='errore'
     prompt_catturati = []
+
     def chiama_cattura(sis, ute, schema=None):
         prompt_catturati.append(ute)
+        if "id_evidenza" in schema["properties"]:
+            ev = next((x for x in schema["properties"]["id_evidenza"]["enum"] if isinstance(x, str)), None)
+            return {
+                "testo": json.dumps({
+                    "motivazione": "Coerente.",
+                    "id_evidenza": ev,
+                    "valore_fonte": "15 minuti",
+                    "valore_affermato": "15 minuti",
+                    "esito": "supportata",
+                }),
+                "token_out": 15, "token_in": 80, "tempo": 0.01,
+            }
         return {"testo": json.dumps({"rilievi": [], "giudizio": "Coerente."}), "token_out": 15, "token_in": 80, "tempo": 0.01}
 
     rev_p = RFA.RevisoreBozza(
         chiama_cattura, {"doc1.md": "Timeout 15 minuti."}, "bozza.md", "## Requisiti applicabili\nTimeout 15 minuti.",
         met, "Sistema", "Ambito", documenti_testo={"doc1.md": "## Sez 1\nTimeout 15 minuti."},
     )
+    assert rev_p.max_chiamate_verifica == 20
     rev_p.esegui()
     assert prompt_catturati
     assert "MAI per parafrasi equivalenti" in prompt_catturati[0]

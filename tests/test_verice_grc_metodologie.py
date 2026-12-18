@@ -923,6 +923,10 @@ def test_una_bozza_alla_volta_annullabile_e_niente_rapporto_nel_frattempo(tmp_pa
 
 def _risposta_fasi(utente, schema):
     p = schema["properties"]
+    if "id_evidenza" in p:
+        ev = next((x for x in p["id_evidenza"]["enum"] if isinstance(x, str)), None)
+        return {"motivazione": "Coerente con la documentazione.", "id_evidenza": ev,
+                "valore_fonte": "", "valore_affermato": "", "esito": "supportata"}
     if "rilievi" in p:
         return {"rilievi": [{"tipo": "lacuna", "problema": "La sezione non dice che il software arriva dalla porta di "
                                                            "manutenzione (S2).",
@@ -1162,8 +1166,8 @@ def test_revisiona_bozza_sezione_per_sezione_con_rapporto_md_e_json(tmp_path):
     _salva_esempio(c, tmp_path, True)
     lid, conv, s = _esegui_con(c, "esempio_fasi", DOC | {"bozza-analisi.md": BOZZA_UTENTE}, {"modalita": "revisiona"})
     assert s["stato"] == "completato" and s["esito"] == "verificato" and s["modalita"] == "revisiona", s
-    # Una chiamata per sezione attesa; la sezione mancante è dichiarata come tale; la bozza non è una fonte citabile.
-    utenti = [x["messaggi"][1]["content"] for x in registro]
+    # Una chiamata per sezione attesa (oltre alla verifica per affermazione); la sezione mancante è dichiarata come tale; la bozza non è una fonte citabile.
+    utenti = [x["messaggi"][1]["content"] for x in registro if "Revisione della sezione" in x["messaggi"][1]["content"]]
     assert len(utenti) == 4 and all("Revisione della sezione" in u for u in utenti)
     assert "La sezione MANCA nella bozza" in utenti[1] and "Manca la sezione «Scenari di minaccia»" in utenti[1]
     assert "| R-01 | Software alterato | Alta | Alto | Basso |" in utenti[2]
@@ -1209,7 +1213,8 @@ def test_revisiona_bozza_indicata_per_nome_anche_con_metodologia_integrata(tmp_p
     lid, _, s = _esegui_con(c, "iso_27005", {"mia.md": BOZZA_UTENTE, "mx-demo.md": DOC["mx-demo.md"]},
                             {"modalita": "revisiona", "bozza": "MIA"})
     assert s["stato"] == "completato" and s["esito"] == "verificato", s
-    assert len(registro) == 6                  # le sei sezioni della ISO, una chiamata ciascuna
+    sezioni_chiamate = [x for x in registro if "Revisione della sezione" in x["messaggi"][1]["content"]]
+    assert len(sezioni_chiamate) == 6          # le sei sezioni della ISO, una chiamata ciascuna
     rev = json.loads((tmp_path / "rapporti" / lid / "revisione.json").read_text(encoding="utf-8"))
     titoli = [x["titolo"] for x in D.integrate()["iso_27005"]["sezioni_rapporto"]]
     # «4. Trattamento» della bozza vale per «Incertezze e trattamento»; le altre cinque mancano.

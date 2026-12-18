@@ -110,9 +110,10 @@ def _schema_stima_con_assenza(c: dict) -> dict:
 
 def _costruisci_indice_documenti(docs: dict[str, str]) -> dict:
     """Indicizza in memoria i documenti del prodotto preservando blocchi atomici B#, T#, IMG#
-    con ID univoci sull'intero corpus del lavoro."""
+    con ID univoci sull'intero corpus del lavoro e propagando eventuali avvisi di copertura."""
     documenti: list[dict] = []
     nodi: list[dict] = []
+    avvisi_copertura: list[str] = []
     cont_b = 0
     cont_t = 0
     cont_img = 0
@@ -120,6 +121,9 @@ def _costruisci_indice_documenti(docs: dict[str, str]) -> dict:
         if not (testo or "").strip():
             continue
         doc = IP.spezza_documento(f"doc{idx_f}", nome, testo)
+        for av_c in doc.get("avvisi_copertura") or ():
+            if av_c and av_c not in avvisi_copertura:
+                avvisi_copertura.append(av_c)
         doc_nodi = doc.pop("nodi")
         for n in doc_nodi:
             tipo_b = n.get("tipo_blocco") or "testo"
@@ -153,7 +157,8 @@ def _costruisci_indice_documenti(docs: dict[str, str]) -> dict:
         "grafo": grafo,
         "sigle_indicizzate": sigle_idx,
         "etichette_indicizzate": etichette_idx,
-        "avvisi": [],
+        "avvisi": list(avvisi_copertura),
+        "avvisi_copertura": avvisi_copertura,
     }
 
 
@@ -208,6 +213,19 @@ class _Base(Regia):
         self.modello_embed = modello_embed
         self.indice_doc = _costruisci_indice_documenti(documenti_testo or pagine)
         self.blocchi_disponibili = bool(self.indice_doc.get("nodi"))
+        self.fonti_globali: dict[str, dict] = {}
+        for n in self.indice_doc.get("nodi") or ():
+            gid = str(n.get("id_provenienza") or "").upper()
+            if gid:
+                self.fonti_globali[gid] = {
+                    "id": gid,
+                    "file": n["file"],
+                    "pagina": n.get("pagina") or n.get("pagine") or "",
+                    "sezione": n.get("sezione") or "",
+                    "tipo_blocco": n.get("tipo_blocco") or "testo",
+                    "da_verificare": bool(n.get("da_verificare", False)),
+                }
+        self._avvisi_copertura: list[str] = list(self.indice_doc.get("avvisi_copertura") or ())
         self.figure_info = dict(figure_info or {
             "figure_rilevate": 0,
             "figure_analizzate": 0,
@@ -247,9 +265,50 @@ class _Base(Regia):
             scelte += [f for f in self.frasi if f.id not in visti][: n - len(scelte)]
         return scelte
 
+    def _aggiungi_avviso_copertura(self, messaggio: str) -> None:
+        if messaggio and messaggio not in self._avvisi_copertura:
+            self._avvisi_copertura.append(messaggio)
+
+    def riepilogo_copertura(self, confronto: dict | None = None) -> dict:
+        """Sintesi esplicita della copertura del corpus (tagli tabelle/blocchi, coppie confronto)."""
+        nodi = self.indice_doc.get("nodi") or ()
+        tabelle_troncate = []
+        righe_lette_tot = 0
+        righe_totali_tot = 0
+        blocchi_troncati = 0
+        for n in nodi:
+            if n.get("troncato"):
+                blocchi_troncati += 1
+            if n.get("tipo_blocco") == "tabella":
+                rl = int(n.get("righe_lette") or n.get("n_righe") or 0)
+                rt = int(n.get("righe_totali") or rl)
+                righe_lette_tot += rl
+                righe_totali_tot += rt
+                if rl < rt or n.get("troncato"):
+                    tabelle_troncate.append({
+                        "id": str(n.get("id_provenienza") or ""),
+                        "file": n.get("file") or "",
+                        "righe_lette": rl,
+                        "righe_totali": rt,
+                    })
+        cop: dict = {
+            "blocchi_totali": len(nodi),
+            "blocchi_troncati": blocchi_troncati,
+            "righe_tabelle_lette": righe_lette_tot,
+            "righe_tabelle_totali": righe_totali_tot,
+            "tabelle_troncate": tabelle_troncate,
+            "avvisi": list(self._avvisi_copertura),
+        }
+        if confronto is not None:
+            cop["coppie_valutate"] = int(confronto.get("coppie_valutate") or 0)
+            cop["coppie_candidate"] = int(confronto.get("coppie_candidate") or 0)
+            cop["coppie_fallite"] = int(confronto.get("coppie_fallite") or 0)
+        cop["completa"] = not self._avvisi_copertura and not (confronto and int(confronto.get("coppie_fallite") or 0) > 0)
+        return cop
+
     def _recupera_blocchi(self, query: str) -> tuple[list[dict], list[str], str]:
-        """Recupera blocchi strutturati (B#, T#, IMG#) con 1-salto e RRF opzionale, completando i
-        documenti brevi così che tabelle e figure restino sempre visibili entro budget."""
+        """Recupera blocchi strutturati (B#, T#, IMG#) con 1-salto e RRF opzionale, mantenendo
+        sempre gli ID globali univoci sull'intero corpus (mai resettati per sezione)."""
         rec = DM.recupera_mirato(
             self.indice_doc,
             query,
@@ -262,6 +321,8 @@ class _Base(Regia):
         )
         if rec.get("modalita_recupero") == "ibrido_rrf":
             self._modalita_recupero = "ibrido_rrf"
+        for av in rec.get("avvisi_copertura") or ():
+            self._aggiungi_avviso_copertura(av)
         blocchi = [dict(b) for b in (rec.get("blocchi") or [])]
         scelti_id = {b["id"] for b in blocchi}
         usati = sum(len(b.get("testo") or "") + 60 for b in blocchi)
@@ -274,14 +335,18 @@ class _Base(Regia):
             costo = len(n.get("testo") or "") + 60
             if usati + costo > BUDGET_BLOCCHI and blocchi:
                 continue
-            bid = f"B{len(blocchi) + 1}"
+            gid = str(n.get("id_provenienza") or f"B{len(blocchi) + 1}").upper()
             blocchi.append({
-                "bid": bid,
+                "bid": gid,
                 "id": n["id"],
-                "id_provenienza": n.get("id_provenienza") or bid,
+                "id_provenienza": gid,
                 "tipo_blocco": n.get("tipo_blocco") or "testo",
                 "colonne": list(n.get("colonne") or ()),
                 "n_righe": int(n.get("n_righe") or 0),
+                "righe_lette": int(n.get("righe_lette") or n.get("n_righe") or 0),
+                "righe_totali": int(n.get("righe_totali") or n.get("n_righe") or 0),
+                "troncato": bool(n.get("troncato", False)),
+                "avvisi_copertura": list(n.get("avvisi_copertura") or ()),
                 "da_verificare": bool(n.get("da_verificare", False)),
                 "file": n["file"],
                 "sezione": n["sezione"],
@@ -292,18 +357,22 @@ class _Base(Regia):
             usati += costo
         id_validi: list[str] = []
         parti: list[str] = []
-        cont_b = 0
         for b in blocchi:
-            if b.get("tipo_blocco") in ("tabella", "figura") and b.get("id_provenienza"):
-                id_breve = str(b["id_provenienza"]).upper()
-            else:
-                cont_b += 1
-                id_breve = f"B{cont_b}"
-                b["bid"] = id_breve
-                b["id_provenienza"] = id_breve
+            id_breve = str(b.get("id_provenienza") or b.get("bid") or "B1").upper()
+            b["bid"] = id_breve
+            b["id_provenienza"] = id_breve
+            b["id_breve"] = id_breve
             if b.get("da_verificare") or b.get("tipo_blocco") == "figura":
                 self._da_verificare_visivo = True
-            b["id_breve"] = id_breve
+            if id_breve not in self.fonti_globali:
+                self.fonti_globali[id_breve] = {
+                    "id": id_breve,
+                    "file": b["file"],
+                    "pagina": b.get("pagina") or "",
+                    "sezione": b.get("sezione") or "",
+                    "tipo_blocco": b.get("tipo_blocco") or "testo",
+                    "da_verificare": bool(b.get("da_verificare", False)),
+                }
             if id_breve not in id_validi:
                 id_validi.append(id_breve)
             parti.append(_formatta_blocco_breve(id_breve, b))
@@ -661,14 +730,17 @@ class RegiaFasi(_Base):
             raise ErroreRegia("nessuna fase completata" + (f" ({budget})" if budget else ""))
         stato = "verificato" if not motivi else "parziale"
         telemetria = self.telemetria_ia()
-        return self.monta(motivi, telemetria), {
+        copertura = self.riepilogo_copertura()
+        avvisi = list(copertura["avvisi"])
+        return self.monta(motivi, telemetria, copertura), {
             "braccio": "regia-fasi", "versione": VERSIONE, "metodologia": self.d["id"], "stato": stato,
             "motivi_parziale": motivi, "fasi": self.esiti, "stato_compatto": self.stato_compatto(),
+            "fonti_globali": self.fonti_globali, "copertura": copertura, "avvisi": avvisi,
             "riferimento": bool(self.riferimento), "passaggi_riferimento": len(self.passaggi_usati),
             "telemetria_ia": telemetria,
             "diario": {"pagine": {}}, "speso": self.speso()}
 
-    def monta(self, motivi, telemetria: dict | None = None) -> str:
+    def monta(self, motivi, telemetria: dict | None = None, copertura: dict | None = None) -> str:
         scale = D.scale_in_tabella(self.d)
         derivati = [c for c in self.d["campi_extra"] if "derivato" in c]
         rischio = D.colonne(self.d)["rischio"]
@@ -731,6 +803,9 @@ class RegiaFasi(_Base):
                 "- ⚠ Valori numerici non riscontrati nelle tabelle: "
                 + ", ".join(f"{x['valore']} in {x['tabella']}" for x in tel["valori_tabella_non_riscontrati"][:8]) + ".\n"
             )
+        cop = copertura or self.riepilogo_copertura()
+        if cop.get("avvisi"):
+            extra_controlli += "- ⚠ Copertura parziale del corpus: " + "; ".join(cop["avvisi"][:8]) + ".\n"
         controlli = ("### Controlli del programma\n\n"
                      "- Identificativi assegnati dal programma; ogni collegamento rimanda a una voce di una fase "
                      "precedente (verificato).\n- Citazioni [fonte: …] inserite dal programma dalle frasi numerate "
@@ -998,8 +1073,7 @@ class RevisoreBozza(_Base):
     VERSIONE = "revisione-2"
 
     def __init__(self, chiama, pagine, bozza_nome, bozza_testo, definizione, sistema, ambito, riferimento=None,
-                 budget=None, *, max_coppie_confronto: int | None = None,
-                 doppia_direzione: bool = False, **kw):
+                 budget=None, *, max_coppie_confronto: int | None = None, **kw):
         super().__init__(chiama, pagine, definizione, sistema, ambito, riferimento, budget, **kw)
         self.bozza_nome, self.bozza = bozza_nome, bozza_testo
         if max_coppie_confronto is None:
@@ -1010,17 +1084,27 @@ class RevisoreBozza(_Base):
             )
         else:
             self.max_coppie_confronto = max_coppie_confronto
-        self.doppia_direzione = doppia_direzione
-        self._blocchi_per_id: dict[str, dict] = {}
         self.SISTEMA = self.SISTEMA.replace("una fase alla volta", "per rivedere la bozza di un analista, una "
                                                                     "sezione alla volta")
 
     def _confronta_bozza_e_documenti(self) -> dict:
-        vuoto = {"conflitti": [], "coppie_valutate": 0, "confermati": 0, "da_verificare": 0,
-                 "da_verificare_visivo": False}
+        vuoto = {
+            "conflitti": [],
+            "coppie_candidate": 0,
+            "coppie_valutate": 0,
+            "coppie_fallite": 0,
+            "errori_confronto": [],
+            "confermati": 0,
+            "da_verificare": 0,
+            "da_verificare_visivo": False,
+            "passi_troncati": [],
+            "avvisi_copertura": [],
+        }
         if self.max_coppie_confronto <= 0 or not (self.bozza or "").strip():
             return vuoto
         ind_bozza = _costruisci_indice_documenti({self.bozza_nome: self.bozza})
+        for av_b in ind_bozza.get("avvisi_copertura") or ():
+            self._aggiungi_avviso_copertura(av_b)
         blocchi_bozza = []
         for idx, n in enumerate(ind_bozza.get("nodi") or (), 1):
             blocchi_bozza.append(dict(n) | {"id_breve": f"BZ{idx}"})
@@ -1041,15 +1125,20 @@ class RevisoreBozza(_Base):
             return r
 
         try:
-            return CP.esegui_confronto_passi(
+            res = CP.esegui_confronto_passi(
                 blocchi_bozza,
                 blocchi_prod,
                 _chiama_confronto,
                 max_coppie=self.max_coppie_confronto,
-                doppia_direzione=self.doppia_direzione,
             )
-        except (ErroreRegia, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
-            return vuoto
+            for av_c in res.get("avvisi_copertura") or ():
+                self._aggiungi_avviso_copertura(av_c)
+            return res
+        except Exception as exc:  # noqa: BLE001 — non fallire silenziosamente con stato verificato
+            return vuoto | {
+                "coppie_fallite": 1,
+                "errori_confronto": [{"errore": f"{type(exc).__name__}: {exc}"[:300]}],
+            }
 
     def regola(self, titolo: str) -> str:
         for f in self.d.get("fasi") or []:
@@ -1105,12 +1194,15 @@ class RevisoreBozza(_Base):
     def sezione(self, k: int, titolo: str, trovata: dict | None, controlli: list[dict]) -> dict:
         testo = trovata["testo"] if trovata else ""
         tagliato = len(testo) > MAX_SEZIONE_BOZZA
+        if tagliato:
+            self._aggiungi_avviso_copertura(
+                f"{self.bozza_nome} ({titolo}): letti {MAX_SEZIONE_BOZZA} caratteri su {len(testo)} "
+                f"(sezione bozza troncata per budget)"
+            )
         query_tot = f"{titolo} {self.regola(titolo)} {testo[:3000]}"
         cand = self.candidate(query_tot, CANDIDATE)
         ammesse = {x.id for x in cand}
         blocchi, id_validi, testo_blocchi = self._recupera_blocchi(query_tot)
-        for b in blocchi:
-            self._blocchi_per_id[b["id_breve"]] = b
         rif = self._riferimento(f"{titolo} {self.regola(titolo)}")
         propri = [c["messaggio"] for c in controlli if c.get("sezione") == titolo]
         bozza = (f"Testo della sezione nella bozza{' (prime parti: la sezione è più lunga)' if tagliato else ''} "
@@ -1181,7 +1273,6 @@ class RevisoreBozza(_Base):
                 motivi.append(f"sezione «{titolo}» " + ("saltata: " + budget if s["esito"] == "saltata"
                                                        else "non rivista dal modello: " + s.get("errore", "")))
             sezioni.append(s)
-        stato = "verificato" if not motivi else "parziale"
         for s in sezioni:
             for r in s["rilievi"]:
                 frasi_r = r.pop("frasi")
@@ -1191,43 +1282,96 @@ class RevisoreBozza(_Base):
                     r["fonti"] = [
                         {
                             "id": fid,
-                            "file": self._blocchi_per_id[fid]["file"],
-                            "sezione": self._blocchi_per_id[fid]["sezione"],
-                            "da_verificare": bool(self._blocchi_per_id[fid].get("da_verificare", False)),
+                            "file": self.fonti_globali[fid]["file"],
+                            "pagina": self.fonti_globali[fid]["pagina"],
+                            "sezione": self.fonti_globali[fid]["sezione"],
+                            "tipo_blocco": self.fonti_globali[fid]["tipo_blocco"],
+                            "da_verificare": bool(self.fonti_globali[fid].get("da_verificare", False)),
                         }
                         for fid in r.get("fonti_id") or ()
-                        if fid in self._blocchi_per_id
+                        if fid in self.fonti_globali
                     ]
                 r["problema"], r["correzione"] = self.cita(r["problema"]), self.cita(r["correzione"])
             s["giudizio"] = self.cita(s["giudizio"])
         res_confronto = (
             self._confronta_bozza_e_documenti()
             if not budget else
-            {"conflitti": [], "coppie_valutate": 0, "confermati": 0, "da_verificare": 0, "da_verificare_visivo": False}
+            {
+                "conflitti": [],
+                "coppie_candidate": 0,
+                "coppie_valutate": 0,
+                "coppie_fallite": 0,
+                "errori_confronto": [],
+                "confermati": 0,
+                "da_verificare": 0,
+                "da_verificare_visivo": False,
+                "passi_troncati": [],
+                "avvisi_copertura": [],
+            }
         )
+        coppie_fallite = int(res_confronto.get("coppie_fallite") or 0)
+        errori_confronto = list(res_confronto.get("errori_confronto") or ())
+        if coppie_fallite > 0:
+            tot_tentate = int(res_confronto.get("coppie_valutate") or 0) + coppie_fallite
+            motivo_cf = (
+                f"confronto cross-documento incompleto: {coppie_fallite} "
+                f"{'coppia fallita' if coppie_fallite == 1 else 'coppie fallite'} su {tot_tentate}"
+            )
+            motivi.append(motivo_cf)
+            self._aggiungi_avviso_copertura(motivo_cf)
         if res_confronto.get("da_verificare_visivo"):
             self._da_verificare_visivo = True
+        stato = "verificato" if not motivi else "parziale"
+        copertura = self.riepilogo_copertura(confronto=res_confronto)
+        avvisi = list(copertura["avvisi"])
         telemetria = self.telemetria_ia() | {
             "conflitti_rilevati": len(res_confronto["conflitti"]),
             "conflitti_confermati": res_confronto["confermati"],
             "conflitti_da_verificare": res_confronto["da_verificare"],
-            "coppie_confronto_valutate": res_confronto["coppie_valutate"],
+            "coppie_confronto_candidate": int(res_confronto.get("coppie_candidate") or 0),
+            "coppie_confronto_valutate": int(res_confronto.get("coppie_valutate") or 0),
+            "coppie_confronto_fallite": coppie_fallite,
         }
-        revisione = {"formato": 1, "tipo": "revisione_bozza", "metodologia": {"id": self.d["id"], "nome": self.d["nome"],
-                                                                            "con_matrice": self.con_matrice},
-                     "bozza": self.bozza_nome, "sistema": self.sistema_nome, "stato": stato, "motivi_parziale": motivi,
-                     "controlli": controlli, "sezioni": sezioni, "conflitti": res_confronto["conflitti"],
-                     "confronto_passi": {
-                         "coppie_valutate": res_confronto["coppie_valutate"],
-                         "confermati": res_confronto["confermati"],
-                         "da_verificare": res_confronto["da_verificare"],
-                     },
-                     "riferimento": bool(self.riferimento),
-                     "telemetria_ia": telemetria}
-        return self.monta(revisione), {"braccio": "revisione-bozza", "versione": self.VERSIONE,
-                                       "metodologia": self.d["id"], "stato": stato, "motivi_parziale": motivi,
-                                       "revisione": revisione, "telemetria_ia": telemetria,
-                                       "diario": {"pagine": {}}, "speso": self.speso()}
+        revisione = {
+            "formato": 1,
+            "tipo": "revisione_bozza",
+            "metodologia": {"id": self.d["id"], "nome": self.d["nome"], "con_matrice": self.con_matrice},
+            "bozza": self.bozza_nome,
+            "sistema": self.sistema_nome,
+            "stato": stato,
+            "motivi_parziale": motivi,
+            "controlli": controlli,
+            "sezioni": sezioni,
+            "fonti_globali": self.fonti_globali,
+            "conflitti": res_confronto["conflitti"],
+            "confronto_passi": {
+                "coppie_candidate": int(res_confronto.get("coppie_candidate") or 0),
+                "coppie_valutate": int(res_confronto.get("coppie_valutate") or 0),
+                "coppie_fallite": coppie_fallite,
+                "errori_confronto": errori_confronto,
+                "confermati": res_confronto["confermati"],
+                "da_verificare": res_confronto["da_verificare"],
+                "passi_troncati": list(res_confronto.get("passi_troncati") or ()),
+            },
+            "copertura": copertura,
+            "avvisi": avvisi,
+            "riferimento": bool(self.riferimento),
+            "telemetria_ia": telemetria,
+        }
+        return self.monta(revisione), {
+            "braccio": "revisione-bozza",
+            "versione": self.VERSIONE,
+            "metodologia": self.d["id"],
+            "stato": stato,
+            "motivi_parziale": motivi,
+            "copertura": copertura,
+            "avvisi": avvisi,
+            "fonti_globali": self.fonti_globali,
+            "revisione": revisione,
+            "telemetria_ia": telemetria,
+            "diario": {"pagine": {}},
+            "speso": self.speso(),
+        }
 
     @staticmethod
     def monta(rev: dict) -> str:
@@ -1281,4 +1425,14 @@ class RevisoreBozza(_Base):
         tel = rev.get("telemetria_ia") or {}
         if (tel.get("confidenza") or {}).get("confidenza_bassa"):
             parti += ["", "> ⚠ Confidenza modello bassa su una o più sezioni (logprobs): verifica i rilievi con attenzione."]
+        motivi_parz = rev.get("motivi_parziale") or []
+        cop = rev.get("copertura") or {}
+        avvisi_cop = cop.get("avvisi") or rev.get("avvisi") or []
+        if rev.get("stato") != "verificato" or motivi_parz:
+            dettaglio = "; ".join(motivi_parz) if motivi_parz else "revisione incompleta"
+            parti += ["", f"> ⚠ Revisione parziale: {dettaglio}."]
+        if avvisi_cop:
+            parti += ["", "## Copertura e avvisi", ""]
+            for av in avvisi_cop:
+                parti.append(f"- ⚠ Copertura: {av}")
         return "\n".join(parti).rstrip() + "\n"

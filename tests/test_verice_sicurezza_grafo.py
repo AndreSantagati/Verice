@@ -702,7 +702,7 @@ def test_la_sintesi_riceve_solo_il_digest_e_le_invenzioni_si_annotano(tmp_path, 
     m = modello(sintesi={"sintesi": "F1 si sfrutta con CVE-2099-9999 sulla porta 31337.",
                          "priorita": [{"id": "F99", "perche": "inventato", "azione": "niente"},
                                       {"id": "F1", "perche": "vero", "azione": "togli eval"}]})
-    ev, file, g = _esegui(tmp_path, f"PATH: {progetto}")
+    ev, file, g = _esegui(tmp_path, f"PATH: {progetto}", analisi="con_ia")
     assert len(m.richieste_sintesi) == 2                                         # tentativo 1 + 1 retry mirato (Fase 2)
     r = m.richieste_sintesi[0]
     ids = {f["id"] for f in g["fatti"]} | {c["id"] for c in g["catene"]}
@@ -727,7 +727,7 @@ def test_un_cve_inventato_nella_revisione_si_annota(tmp_path, progetto, comandi,
     def con_cve(testo, ids):
         return {k: {**v, "impatto": "Come CVE-2099-9999."} for k, v in vero(testo, ids).items()}
     monkeypatch.setattr(SC, "leggi_revisioni", con_cve)
-    _, file, _ = _esegui(tmp_path, f"PATH: {progetto}")
+    _, file, _ = _esegui(tmp_path, f"PATH: {progetto}", analisi="con_ia")
     impatti = [f["revisione"]["impatto"] for f in json.loads(file["risultati_vuln_scan.json"])["finding"] if f["revisione"]]
     assert impatti and all("CVE-2099-9999 [non supportato" in i for i in impatti)
 
@@ -742,7 +742,7 @@ def test_un_cve_vero_fuori_dal_digest_non_passa_per_inventato(tmp_path, comandi,
     vero = SC.leggi_revisioni
     monkeypatch.setattr(SC, "leggi_revisioni", lambda testo, ids: {
         k: {**v, "impatto": "Vedi CVE-2024-1027."} for k, v in vero(testo, ids).items()})
-    _, file, g = _esegui(tmp_path, json.dumps(t))
+    _, file, g = _esegui(tmp_path, json.dumps(t), analisi="con_ia")
     assert len(g["fatti"]) > CO.MAX_FATTI_DIGEST
     impatti = [f["revisione"]["impatto"] for f in json.loads(file["risultati_vuln_scan.json"])["finding"] if f["revisione"]]
     assert impatti and not any("non supportato" in i for i in impatti)
@@ -752,7 +752,7 @@ def test_un_cve_vero_fuori_dal_digest_non_passa_per_inventato(tmp_path, comandi,
 def test_sintesi_fallita_resta_il_rapporto(tmp_path, progetto, comandi, modello, kw):
     comandi(presenti=())
     modello(**kw)
-    ev, file, g = _esegui(tmp_path, f"PATH: {progetto}")
+    ev, file, g = _esegui(tmp_path, f"PATH: {progetto}", analisi="con_ia")
     assert g["fatti"] and g["sintesi"] is None and any("sintesi" in a for a in ev[-1]["avvisi"])
 
 

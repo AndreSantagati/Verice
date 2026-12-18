@@ -78,8 +78,8 @@ def test_manifest_valido_e_dichiarato_come_richiesto():
     opzioni = {o["id"]: o for o in m["opzioni_messaggio"]}
     assert [x["id"] for x in opzioni["ambito"]["valori"]] == ["auto", "codice", "configurazioni", "output_tool"]
     assert opzioni["ambito"]["predefinito"] == "auto"
-    assert [x["id"] for x in opzioni["analisi"]["valori"]] == ["con_ia", "solo_regole"]
-    assert opzioni["analisi"]["predefinito"] == "con_ia"
+    assert [x["id"] for x in opzioni["analisi"]["valori"]] == ["solo_regole", "con_ia"]
+    assert opzioni["analisi"]["predefinito"] == "solo_regole"
 
 
 def test_il_loader_carica_il_vestito_e_isola_le_regole_guaste(tmp_path, monkeypatch):
@@ -470,7 +470,7 @@ def test_solo_regole_nessuna_chiamata_e_deterministico(libreria, modello):
 
 def test_con_ia_rivede_solo_i_finding_trovati(libreria, modello):
     m = modello()
-    ev = _esegui(libreria)
+    ev = _esegui(libreria, analisi="con_ia")
     ris = _risultati(ev)
     n = len(ris["finding"])
     assert len(m.chiamate) == -(-n // SC.LOTTO)
@@ -492,7 +492,7 @@ def test_con_ia_rivede_solo_i_finding_trovati(libreria, modello):
                                 {"errore": TimeoutError("lento")}])
 def test_con_ia_fail_safe(libreria, modello, kw):
     modello(**kw)
-    ev = _esegui(libreria)
+    ev = _esegui(libreria, analisi="con_ia")
     ris = _risultati(ev)
     assert ris["finding"] and all(f["revisione"] is None for f in ris["finding"])
     assert ris["revisione_ia"]["lotti_falliti"] == ris["revisione_ia"]["lotti"] >= 1
@@ -527,7 +527,7 @@ def test_artefatti_e_segreti_nascosti(libreria, modello):
     assert [a["nome"] for a in ev[-1]["artefatti"]] == ["report_vuln_scan.md", "risultati_vuln_scan.json"]
     for testo in (md, json.dumps(ris), ev[-2]["testo"]):
         assert GITHUB not in testo
-    assert ris["versione_schema"] == 1 and ris["opzioni"] == {"ambito": "auto", "analisi": "con_ia"}
+    assert ris["versione_schema"] == 1 and ris["opzioni"] == {"ambito": "auto", "analisi": "solo_regole"}
     for sezione in ("## Riepilogo", "## Dettaglio", "## Materiale analizzato", "## Metodo e limiti"):
         assert sezione in md
 
@@ -547,9 +547,9 @@ def _eventi(r):
     return [json.loads(x[5:]) for x in r.text.split("\n\n") if x.startswith("data:")]
 
 
-@pytest.mark.parametrize("opzioni,etichetta,chiamate", [(None, "Auto · Con IA", True),
-                                                         ({"analisi": "solo_regole", "ambito": "codice"}, "Codice · Solo regole", False),
-                                                         ({"analisi": "tutto", "ambito": "x"}, "Auto · Con IA", True)])
+@pytest.mark.parametrize("opzioni,etichetta,chiamate", [(None, "Auto · Solo regole", False),
+                                                         ({"analisi": "con_ia", "ambito": "codice"}, "Codice · Con IA", True),
+                                                         ({"analisi": "tutto", "ambito": "x"}, "Auto · Solo regole", False)])
 def test_dal_server_con_artefatti_scaricabili(tmp_path, modello, opzioni, etichetta, chiamate):
     m = modello()
     c = _app(tmp_path)
@@ -650,7 +650,7 @@ def test_porta_in_una_frase_non_e_un_report(libreria, testo):
 
 def test_con_ia_senza_problemi_dice_che_il_modello_non_serviva(libreria, modello):
     m = modello()
-    ev = _esegui(libreria, testo=f"```python\n{PULITO}```")
+    ev = _esegui(libreria, testo=f"```python\n{PULITO}```", analisi="con_ia")
     md, ris, chat = ev[-1]["artefatti"][0]["contenuto"], _risultati(ev), ev[-2]["testo"]
     assert not m.chiamate and ris["revisione_ia"]["eseguita"] is False and ris["revisione_ia"]["non_necessaria"] is True
     for testo in (md, chat):
@@ -843,7 +843,7 @@ def test_revisione_classifica_la_riga_prima_dello_stato(libreria, modello):
     modello(risposta=json.dumps({"revisioni": [{"id": "F1", "che_cosa_e": "testo_in_una_stringa",
                                                 "stato": "probabile_falso_positivo", "impatto": "nessuno",
                                                 "fix_proposta": "nessuna"}]}))
-    ev = _esegui(libreria, testo='```python\nprint("Access-Control-Allow-Origin: *")\n```')
+    ev = _esegui(libreria, testo='```python\nprint("Access-Control-Allow-Origin: *")\n```', analisi="con_ia")
     ris = _risultati(ev)
     assert ris["finding"][0]["revisione"]["che_cosa_e"] == "testo_in_una_stringa"
     md = next(a["contenuto"] for a in ev[-1]["artefatti"] if a["nome"] == "report_vuln_scan.md")

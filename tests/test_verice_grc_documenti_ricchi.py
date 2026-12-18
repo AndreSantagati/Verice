@@ -763,8 +763,8 @@ def test_confronto_seleziona_coppie_candidate_numeriche_tematiche_tetto_e_no_ide
     from verice.vestiti.grc import confronto_passi as CP
 
     blocchi_a = [
-        {"id": "a1", "id_breve": "BZ1", "file": "bozza.md", "sezione": "Accessi",
-         "testo": "Il modulo contabilità legacy permette accesso con sola password statica."},
+        {"id": "a1", "id_breve": "BZ1", "file": "bozza.md", "sezione": "Autenticazione",
+         "testo": "Il modulo contabilità legacy permette autenticazione ai portali con sola password."},
         {"id": "a2", "id_breve": "BZ2", "file": "bozza.md", "sezione": "Soglie",
          "testo": "La rotazione delle chiavi crittografiche avviene ogni 365 giorni."},
         {"id": "a3", "id_breve": "BZ3", "file": "bozza.md", "sezione": "Mensa",
@@ -777,8 +777,8 @@ def test_confronto_seleziona_coppie_candidate_numeriche_tematiche_tetto_e_no_ide
          "testo": "La politica impone autenticazione a due fattori (MFA) obbligatoria su tutti i portali."},
         {"id": "b2", "id_breve": "T1", "file": "soglie.docx", "sezione": "Tabella T1", "tipo_blocco": "tabella",
          "testo": "[Tabella T1]\n| Parametro | Soglia |\n| --- | --- |\n| Rotazione chiavi | 90 giorni |"},
-        {"id": "b3", "id_breve": "B2", "file": "bozza.md", "sezione": "Accessi",
-         "testo": "Il modulo contabilità legacy permette accesso con sola password statica."},
+        {"id": "b3", "id_breve": "B2", "file": "bozza.md", "sezione": "Autenticazione",
+         "testo": "Il modulo contabilità legacy permette autenticazione ai portali con sola password."},
     ]
 
     coppie = CP.seleziona_coppie_candidate(blocchi_a, blocchi_b, max_coppie=6)
@@ -831,7 +831,7 @@ def test_confronto_contraddizione_implicita_passi_integri_e_schema_motivazione_p
             "schema_fallback": False,
         }
 
-    ris = CP.verifica_coppia_affiancata(passo_a, passo_b, finto_modello, doppia_direzione=False)
+    ris = CP.verifica_coppia_affiancata(passo_a, passo_b, finto_modello)
     assert len(chiamate) == 1
     assert chiamate[0]["logprobs"] is True
     # I due passi originali integri compaiono nel prompt (nessuna riduzione a tuple)
@@ -879,52 +879,41 @@ def test_confronto_span_inventato_degrada_a_da_verificare_e_propaga_visivo():
     assert ris["da_verificare_visivo"] is True
 
 
-def test_confronto_doppia_direzione_accordo_confermata_e_disaccordo_da_verificare():
+def test_confronto_errore_singola_coppia_conserva_conflitti_precedenti():
     from verice.vestiti.grc import confronto_passi as CP
 
-    passo_a = {
-        "id": "a", "id_breve": "BZ1", "file": "bozza.md", "sezione": "Soglie",
-        "testo": "La rotazione delle chiavi è fissata a 365 giorni.",
-    }
-    passo_b = {
-        "id": "b", "id_breve": "T1", "file": "policy.docx", "sezione": "Tabella T1",
-        "testo": "[Tabella T1]\n| Parametro | Soglia |\n| --- | --- |\n| Rotazione chiavi | 90 giorni |",
-    }
+    blocchi_a = [
+        {"id": "a1", "id_breve": "BZ1", "file": "bozza.md", "sezione": "Soglie",
+         "testo": "La rotazione delle chiavi è fissata a 365 giorni."},
+        {"id": "a2", "id_breve": "BZ2", "file": "bozza.md", "sezione": "Sessioni",
+         "testo": "Il timeout sessione è fissato a 120 minuti."},
+    ]
+    blocchi_b = [
+        {"id": "b1", "id_breve": "T1", "file": "policy.docx", "sezione": "Tabella T1",
+         "testo": "[Tabella T1]\n| Parametro | Soglia |\n| --- | --- |\n| Rotazione chiavi | 90 giorni |"},
+        {"id": "b2", "id_breve": "T2", "file": "policy.docx", "sezione": "Tabella T2",
+         "testo": "[Tabella T2]\n| Parametro | Soglia |\n| --- | --- |\n| Timeout sessione | 15 minuti |"},
+    ]
 
-    # 1. Accordo (A, B) e (B, A) -> confermata
-    chiamate_ok = []
+    chiamate = []
 
-    def modello_accordo(sistema, utente, *, schema_json=None, logprobs=False):
-        chiamate_ok.append(utente)
-        if len(chiamate_ok) == 1:
-            resp = {"motivazione": "365 giorni contraddice 90 giorni.", "span_a": "365 giorni",
-                    "span_b": "90 giorni", "esito": "contraddizione"}
-        else:
-            resp = {"motivazione": "90 giorni contraddice 365 giorni.", "span_a": "90 giorni",
-                    "span_b": "365 giorni", "esito": "contraddizione"}
-        return {"testo": json.dumps(resp, ensure_ascii=False)}
+    def modello_parziale(sistema, utente, *, schema_json=None, logprobs=False):
+        chiamate.append(utente)
+        if len(chiamate) == 1:
+            if "365 giorni" in utente:
+                resp = {"motivazione": "365 giorni contraddice 90 giorni.", "span_a": "365 giorni",
+                        "span_b": "90 giorni", "esito": "contraddizione"}
+            else:
+                resp = {"motivazione": "120 minuti contraddice 15 minuti.", "span_a": "120 minuti",
+                        "span_b": "15 minuti", "esito": "contraddizione"}
+            return {"testo": json.dumps(resp, ensure_ascii=False)}
+        raise RuntimeError("errore temporaneo sul secondo confronto")
 
-    ris_ok = CP.verifica_coppia_affiancata(passo_a, passo_b, modello_accordo, doppia_direzione=True)
-    assert len(chiamate_ok) == 2
-    assert ris_ok["stato"] == "confermata"
-    assert ris_ok["esito"] == "contraddizione_confermata"
-
-    # 2. Disaccordo tra (A, B) e (B, A) -> da_verificare
-    chiamate_dis = []
-
-    def modello_disaccordo(sistema, utente, *, schema_json=None, logprobs=False):
-        chiamate_dis.append(utente)
-        if len(chiamate_dis) == 1:
-            resp = {"motivazione": "365 giorni contraddice 90 giorni.", "span_a": "365 giorni",
-                    "span_b": "90 giorni", "esito": "contraddizione"}
-        else:
-            resp = {"motivazione": "Sembrano compatibili.", "span_a": "90 giorni",
-                    "span_b": "365 giorni", "esito": "coerenti"}
-        return {"testo": json.dumps(resp, ensure_ascii=False)}
-
-    ris_dis = CP.verifica_coppia_affiancata(passo_a, passo_b, modello_disaccordo, doppia_direzione=True)
-    assert len(chiamate_dis) == 2
-    assert ris_dis["stato"] == "da_verificare"
+    res = CP.esegui_confronto_passi(blocchi_a, blocchi_b, modello_parziale, max_coppie=4)
+    assert len(res["conflitti"]) == 1
+    assert res["conflitti"][0]["stato"] == "confermata"
+    assert res["coppie_fallite"] == 1
+    assert len(res["errori_confronto"]) == 1
 
 
 def test_revisiona_bozza_integra_confronto_passi_sezione_markdown_json_e_telemetria(tmp_path):
@@ -1067,10 +1056,9 @@ def test_seleziona_coppie_scarta_coerenza_banale_ma_tiene_conflitti_numerici_e_s
 
     coppie = CP.seleziona_coppie_candidate(blocchi_bozza, blocchi_doc, max_coppie=6)
     id_coppie = [(c["passo_a"]["id_breve"], c["passo_b"]["id_breve"]) for c in coppie]
-    # Le coppie banalmente coerenti (BZ1-T1 e BZ2-T2) vengono scartate
+    # La coppia numericamente identica (BZ1-T1: 15 minuti / 12 caratteri) viene scartata
     assert ("BZ1", "T1") not in id_coppie
-    assert ("BZ2", "T2") not in id_coppie
-    # I veri candidati a conflitto (365g vs 90g, password statica vs MFA) restano selezionati
+    # I veri candidati a conflitto (365g vs 90g, accessi amministratori vs accessi amministrativi) restano selezionati
     assert ("BZ3", "T3") in id_coppie
     assert ("BZ4", "B1") in id_coppie
 

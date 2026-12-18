@@ -27,10 +27,10 @@
     {
       "id": "analisi",
       "nome": "Analisi",
-      "predefinito": "con_ia",
+      "predefinito": "solo_regole",
       "valori": [
-        {"id": "con_ia", "nome": "Con IA", "aiuto": "Regole fisse, poi il modello rivede i problemi trovati: scarta i falsi allarmi probabili e propone come correggere."},
-        {"id": "solo_regole", "nome": "Solo regole", "aiuto": "Solo regole fisse: immediata e sempre uguale, senza usare il modello."}
+        {"id": "solo_regole", "nome": "Solo regole", "aiuto": "Solo regole fisse: immediata e sempre uguale, senza usare il modello."},
+        {"id": "con_ia", "nome": "Con IA", "aiuto": "Regole fisse, poi il modello rivede i problemi trovati: scarta i falsi allarmi probabili e propone come correggere."}
       ]
     },
     {

@@ -428,8 +428,14 @@ def da_finding(finding: list[dict], radice: str | Path | None = None) -> list[Ri
             out.append(_rilievo_rete(f, rete, file, comune))
         elif f.get("riferimento"):
             pacchetto, versione = f.get("pacchetto") or "sconosciuto", f.get("versione") or ""
-            dipendenza = ("dipendenza", f"{pacchetto}@{versione}" if versione else pacchetto,
-                          {"pacchetto": pacchetto, "versione": versione})
+            meta_dip = {"pacchetto": pacchetto, "versione": versione}
+            if f.get("ecosistema"):
+                meta_dip["ecosistema"] = str(f["ecosistema"]).strip().lower()
+            if f.get("classe_pacchetto"):
+                meta_dip["classe_pacchetto"] = str(f["classe_pacchetto"]).strip().lower()
+            if file:
+                meta_dip["manifest"] = file
+            dipendenza = ("dipendenza", f"{pacchetto}@{versione}" if versione else pacchetto, meta_dip)
             out.append(Rilievo(dipendenza[0], dipendenza[1], cve=f["riferimento"], sorgente=file, metadati=dipendenza[2],
                                relazioni=[(("file", file, {}), dipendenza, "usa_dipendenza")], **comune))
         else:

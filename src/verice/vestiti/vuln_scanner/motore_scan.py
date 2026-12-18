@@ -1113,13 +1113,21 @@ def leggi_bandit(testo: str, nome: str) -> list[dict]:
     return out
 
 
-def _trivy_finding(pacchetto, vid, sev, installata, corretta, titolo, bersaglio, nome) -> dict:
+def _trivy_finding(
+    pacchetto, vid, sev, installata, corretta, titolo, bersaglio, nome,
+    *, ecosistema: str = "", classe_pacchetto: str = "",
+) -> dict:
     rimedio = (f"Aggiorna {pacchetto} alla versione {corretta} o successiva." if corretta else
                f"Non c'è ancora una versione corretta di {pacchetto}: valuta se sostituirlo o limitare l'uso della parte vulnerabile.")
+    extra = {}
+    if ecosistema:
+        extra["ecosistema"] = ecosistema
+    if classe_pacchetto:
+        extra["classe_pacchetto"] = classe_pacchetto
     return _finding(f"trivy_{vid}".lower().replace("-", "_"), f"{vid} in {pacchetto} {installata}".strip()
                     + (f": {titolo}" if titolo else ""), "dipendenze", _sev(sev), "CWE-1395", bersaglio or nome, 0,
                     f"{pacchetto} {installata} → {corretta or 'nessuna correzione'}", rimedio, "trivy", riferimento=vid,
-                    pacchetto=pacchetto, versione=installata)
+                    pacchetto=pacchetto, versione=installata, **extra)
 
 
 def _trivy_configurazione(m: dict, bersaglio: str) -> dict:
@@ -1140,11 +1148,13 @@ def leggi_trivy(testo: str, nome: str) -> list[dict]:
     if t[:1] == "{":
         for risultato in _voci(_da_json(t), "Results"):
             bersaglio = str(risultato.get("Target") or "")
+            ecosistema = str(risultato.get("Type") or "")
+            classe_pkg = str(risultato.get("Class") or "")
             for v in _voci(risultato, "Vulnerabilities"):
                 campo = lambda k, v=v: str(v.get(k) or "")  # noqa: E731
                 out.append(_trivy_finding(campo("PkgName"), campo("VulnerabilityID"), v.get("Severity"),
                                           campo("InstalledVersion"), campo("FixedVersion"), campo("Title")[:120],
-                                          bersaglio, nome))
+                                          bersaglio, nome, ecosistema=ecosistema, classe_pacchetto=classe_pkg))
             out += [_trivy_configurazione(m, bersaglio or nome) for m in _voci(risultato, "Misconfigurations")
                     if m.get("Status", "FAIL") == "FAIL"]
         return out

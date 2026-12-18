@@ -2,7 +2,7 @@
 Vulnerability Scanner: orchestrazione, revisione IA e testi d'uscita.
 
 1. `motore_scan.scansiona` trova i problemi con regole e controlli deterministici.
-2. Con «Con IA» (predefinito), se ci sono problemi, il modello locale li rivede a lotti di
+2. Con «Con IA» (su richiesta esplicita; predefinito «Solo regole»), se ci sono problemi, il modello locale li rivede a lotti di
    LOTTO: per ciascuno `stato` (confermato | probabile_falso_positivo | da_verificare),
    `impatto` e `fix_proposta`, in JSON vincolato. Riceve solo i problemi già trovati, con 4
    righe prima e 4 dopo (segreti nascosti, riga del problema segnata «>>>»), per distinguere il
@@ -279,7 +279,7 @@ def esegui(motore, modello: str, testo: str, opzioni: dict, libreria, *, num_ctx
 
 def _esegui(motore, modello, testo, opzioni, libreria, num_ctx, ora, orologio, traccia, g, annullato, avvisi_grafo):
     ambito = opzioni.get("ambito") if opzioni.get("ambito") in MS.AMBITI else "auto"
-    analisi = opzioni.get("analisi") if opzioni.get("analisi") in NOMI_ANALISI else "con_ia"
+    analisi = opzioni.get("analisi") if opzioni.get("analisi") in NOMI_ANALISI else "solo_regole"
     motori_opt = opzioni.get("motori") if opzioni.get("motori") in NOMI_MOTORI else "nativo"
     nome = etichetta(ambito, analisi)
     finestra = num_ctx if getattr(motore, "tipo", None) == "ollama" else None
@@ -542,7 +542,7 @@ def _righe_catene(catene: list[dict], passi: bool) -> list[str]:
         righe.append(f"- **{c['id']} · {c['severita']} · {certezza}** — {_cella(c['titolo'], 300)} "
                      f"({', '.join(c['fatti'])})")
         if passi:
-            righe += [f"  - {p['da']} → {p['a']}{' [ipotesi]' if p.get('legame') == 'stesso_materiale' else ''}: "
+            righe += [f"  - {p['da']} → {p['a']}{' [ipotesi]' if p.get('legame') in ('stesso_materiale', 'libreria_client') else ''}: "
                       f"{_cella(p['motivo'], 300)}" for p in c["passi"]]
     return righe
 

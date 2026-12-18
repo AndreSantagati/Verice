@@ -54,6 +54,48 @@ def _dove(f: dict) -> str:
 # Una porta scritta in una riga di codice o di configurazione: port=5000, EXPOSE 5000, listen 80, host:8080.
 _PORTA_IN_RIGA = re.compile(r"(?i)(?:\bport\w*[\"']?\s*[=:,]\s*|\bEXPOSE\s+|\blisten\s+|[\w.\"']:)(\d{2,5})\b")
 
+# Ecosistemi e manifest di librerie applicative (non pacchetti OS/demoni server).
+_ECOSISTEMI_LIBRERIA = frozenset({
+    "pip", "pypi", "poetry", "pipenv", "conda",
+    "npm", "yarn", "pnpm", "node-pkg",
+    "cargo", "gomod", "gobinary",
+    "maven", "pom", "gradle", "jar",
+    "bundler", "gemspec", "composer",
+    "nuget", "dotnet", "pub", "hex", "cocoapods", "swift", "conan",
+})
+_MANIFEST_LIBRERIA = re.compile(
+    r"(?i)(?:^|/)(?:requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|pipfile(?:\.lock)?|"
+    r"setup\.(?:py|cfg)|package(?:-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|"
+    r"go\.(?:mod|sum)|cargo\.(?:toml|lock)|pom\.xml|build\.gradle(?:\.kts)?|"
+    r"gemfile(?:\.lock)?|composer\.(?:json|lock)|packages\.config|[^/]+\.csproj)$"
+)
+# Pacchetti libreria che implementano essi stessi il server applicativo esposto (es. Werkzeug httpd).
+_SERVER_IN_LIBRERIA = frozenset({
+    "werkzeug", "gunicorn", "uvicorn", "waitress", "hypercorn", "tornado",
+    "flask", "django", "fastapi", "starlette", "bottle", "cherrypy", "twisted",
+    "express", "koa", "fastify", "hapi",
+    "jetty", "tomcat", "undertow", "netty",
+    "puma", "unicorn", "thin", "webrick",
+    "kestrel", "actix", "rocket", "axum", "warp",
+})
+_LEGAMI_IPOTESI = frozenset({"stesso_materiale", "libreria_client"})
+
+
+def _e_dipendenza_libreria(d: dict, meta_d: dict) -> tuple[bool, str]:
+    """Vero se la dipendenza appartiene a un ecosistema di libreria applicativa (es. pip/npm/cargo/gomod/maven
+    o manifest `requirements.txt`, `package.json`, ecc.) anziché a un pacchetto OS/demone server."""
+    classe = str(meta_d.get("classe_pacchetto") or "").strip().lower()
+    eco = str(meta_d.get("ecosistema") or "").strip().lower()
+    if classe == "lang-pkgs" or eco in _ECOSISTEMI_LIBRERIA:
+        return True, eco or classe
+    sorgenti = [str(meta_d.get("manifest") or "")] + [
+        str(r.get("sorgente") or "") for r in (d.get("ricevute") or ())
+    ]
+    for s in sorgenti:
+        if s and _MANIFEST_LIBRERIA.search(s.replace("\\", "/")):
+            return True, s.rsplit("/", 1)[-1]
+    return False, ""
+
 
 def _esposizioni(grafo: GrafoFatti, sid: int, fatti: list[dict]) -> tuple[list[dict], set]:
     """(catene, archi fra asset): una catena per ogni servizio con un legame osservato, e una sola
@@ -98,8 +140,24 @@ def _esposizioni(grafo: GrafoFatti, sid: int, fatti: list[dict]) -> tuple[list[d
         nel_codice = codice_per_porta.get(porta, [])[:MAX_PER_PASSO]
         passi, membri = [], [e]
         for d in dirette:
-            passi.append(passo(e, d, "stesso_prodotto", f"il servizio si presenta come «{m.get('servizio')} {m.get('versione')}» e fra le "
-                                                        f"dipendenze c'è {d['asset']}"))
+            e_lib, eco = _e_dipendenza_libreria(d, meta[d["asset_pk"]])
+            mod_d = moduli[d["asset_pk"]]
+            if e_lib and mod_d not in _SERVER_IN_LIBRERIA:
+                passi.append(passo(
+                    e,
+                    d,
+                    "libreria_client",
+                    f"possibile omonimia: il servizio esposto è «{m.get('servizio')} {m.get('versione')}», "
+                    f"mentre {d['asset']} è una libreria applicativa/client ({eco}) e non il demone server",
+                ))
+            else:
+                passi.append(passo(
+                    e,
+                    d,
+                    "stesso_prodotto",
+                    f"il servizio si presenta come «{m.get('servizio')} {m.get('versione')}» e fra le "
+                    f"dipendenze c'è {d['asset']}",
+                ))
             membri.append(d)
         for c in nel_codice:
             passi.append(passo(e, c, "porta_nel_codice", f"la porta {porta} è scritta in {_dove(c)}"))
@@ -140,7 +198,7 @@ def _catena_esposizione(esposti: list[dict], membri: list[dict], passi: list[dic
     membri = membri[:len(esposti) + MAX_MEMBRI]
     ids = {m["id"] for m in membri}
     passi = [p for p in passi if p["da"] in ids and p["a"] in ids]
-    certa = bool(passi) and all(p["legame"] != "stesso_materiale" for p in passi)
+    certa = bool(passi) and all(p["legame"] not in _LEGAMI_IPOTESI for p in passi)
     cve = [m for m in membri if m["cve"]]
     codice = [m for m in membri if m["asset_tipo"] == "file"]
     parti = ([f"{len(cve)} dipendenze vulnerabili" if len(cve) > 1 else "una dipendenza vulnerabile"] if cve else []) + \

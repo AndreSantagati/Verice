@@ -110,7 +110,8 @@ def test_ferma_chiude_il_socket_anche_dentro_un_vestito(tmp_path, monkeypatch, v
     monkeypatch.setattr(modulo, "chat_completa", modello)
     app = _app(tmp_path)
     cid = _conversazione(app, vid)
-    _chat_e_stacca_quando(app, {"conversazione": cid, "testo": testo, "modo": vid, **MANUALE}, in_corso)
+    extra_opt = {"opzioni": {"analisi": "con_ia"}} if vid == "vuln_scanner" else {}
+    _chat_e_stacca_quando(app, {"conversazione": cid, "testo": testo, "modo": vid, **extra_opt, **MANUALE}, in_corso)
     for _ in range(150):
         if chiuse_in:
             break
@@ -280,8 +281,9 @@ def test_il_prompt_troncato_arriva_alla_pagina(tmp_path, monkeypatch, vid):
     monkeypatch.setattr(modulo, "chat_completa", lambda *a, **k: (
         RISPOSTE[vid], {"tipo": "fine", "motivo": "stop", "avvisi": [AVVISO_PROMPT_TRONCATO]}))
     app = _app(tmp_path)
+    extra_opt = {"opzioni": {"analisi": "con_ia"}} if vid == "vuln_scanner" else {}
     ev = _eventi(_client(app).post("/api/chat", json={"conversazione": _conversazione(app, vid), "testo": testo,
-                                                      "modo": vid, **MANUALE}))
+                                                      "modo": vid, **extra_opt, **MANUALE}))
     fine = _fine(ev)
     assert fine["tipo"] == "fine" and fine["avvisi"].count(AVVISO_PROMPT_TRONCATO) == 1
 

@@ -7,8 +7,10 @@
 - Compatibile con Python 3.11+.
 """
 import csv
+from datetime import date, timedelta
 import importlib
 import io
+import math
 import re
 import xml.etree.ElementTree as ET
 import zipfile
@@ -80,18 +82,47 @@ def costruisci_tabella(
     pagina: int | None = None,
     sezione: str | None = None,
     sorgente: str = "csv",
+    righe_totali: int | None = None,
+    colonne_totali: int | None = None,
+    avvisi_extra: list[str] | None = None,
 ) -> dict:
-    """Costruisce la rappresentazione canonica di una tabella estratta."""
-    colonne = min(
-        MAX_COLONNE,
-        max(len(intestazioni), max((len(r) for r in righe), default=0)),
-    )
+    """Costruisce la rappresentazione canonica di una tabella estratta con contatori di copertura."""
+    col_raw = max(len(intestazioni), max((len(r) for r in righe), default=0))
+    colonne_totali_eff = max(col_raw, int(colonne_totali)) if colonne_totali is not None else col_raw
+    colonne = min(MAX_COLONNE, col_raw)
     head = [pulisci_cella(intestazioni[i] if i < len(intestazioni) else "") for i in range(colonne)]
+
+    righe_non_vuote_all = 0
     righe_pulite: list[list[str]] = []
-    for riga in righe[:MAX_RIGHE_TABELLA]:
-        celle = [pulisci_cella(riga[i] if i < len(riga) else "") for i in range(colonne)]
-        if any(celle):
-            righe_pulite.append(celle)
+    for riga in righe:
+        if not any(pulisci_cella(c) for c in riga):
+            continue
+        righe_non_vuote_all += 1
+        if len(righe_pulite) < MAX_RIGHE_TABELLA:
+            celle = [pulisci_cella(riga[i] if i < len(riga) else "") for i in range(colonne)]
+            if any(celle):
+                righe_pulite.append(celle)
+
+    righe_totali_eff = max(righe_non_vuote_all, int(righe_totali)) if righe_totali is not None else righe_non_vuote_all
+    righe_lette = len(righe_pulite)
+    colonne_lette = colonne
+    troncata = (righe_lette < righe_totali_eff) or (colonne_lette < colonne_totali_eff)
+
+    avvisi_copertura: list[str] = []
+    if righe_lette < righe_totali_eff:
+        avvisi_copertura.append(
+            f"{nome_file} (Tabella {tid}): lette {righe_lette} righe su {righe_totali_eff} "
+            f"(troncata per limite di sicurezza)"
+        )
+    if colonne_lette < colonne_totali_eff:
+        avvisi_copertura.append(
+            f"{nome_file} (Tabella {tid}): lette {colonne_lette} colonne su {colonne_totali_eff} "
+            f"(troncata per limite di sicurezza)"
+        )
+    for av in avvisi_extra or ():
+        if av and av not in avvisi_copertura:
+            avvisi_copertura.append(av)
+
     # Per le strutture JSON conserviamo i valori leggibili senza backslash prima del pipe
     head_dati = [c.replace(r"\|", "|") for c in head]
     righe_dati = [[c.replace(r"\|", "|") for c in r] for r in righe_pulite]
@@ -103,13 +134,20 @@ def costruisci_tabella(
         "sezione": sezione,
         "intestazioni": head_dati,
         "righe": righe_dati,
+        "righe_totali": righe_totali_eff,
+        "righe_lette": righe_lette,
+        "colonne_totali": colonne_totali_eff,
+        "colonne_lette": colonne_lette,
+        "troncata": troncata,
+        "avvisi_copertura": avvisi_copertura,
         "markdown": md,
         "sorgente": sorgente,
     }
 
 
 def formatta_blocco_tabella(tab: dict, *, prefisso_sezione: str = "") -> str:
-    """Formatta il blocco testuale con marcatore esplicito ``[Tabella T# ...]`` + Markdown."""
+    """Formatta il blocco testuale con marcatore esplicito ``[Tabella T# ...]`` + Markdown
+    e, in caso di taglio, nota esplicita di copertura immediatamente allegata al blocco."""
     parti_meta = [f"Tabella {tab['id']}"]
     if tab.get("pagina") is not None:
         parti_meta.append(f"Pagina {tab['pagina']}")
@@ -117,7 +155,12 @@ def formatta_blocco_tabella(tab: dict, *, prefisso_sezione: str = "") -> str:
         etichetta = f"{prefisso_sezione}{tab['sezione']}" if prefisso_sezione else str(tab["sezione"])
         parti_meta.append(etichetta)
     intestazione = "[" + " · ".join(parti_meta) + "]"
-    return f"{intestazione}\n{tab['markdown']}"
+    corpo = f"{intestazione}\n{tab['markdown']}"
+    avvisi = tab.get("avvisi_copertura") or []
+    if avvisi:
+        note = "\n".join(f"> ⚠ Copertura: {av}" for av in avvisi)
+        corpo = f"{corpo}\n{note}"
+    return corpo
 
 
 # ---------- Sicurezza ZIP e XML (anti path-traversal, zip-bomb, XXE) ----------
@@ -199,23 +242,37 @@ def _rileva_delimitatore_csv(testo: str) -> str:
 
 
 def estrai_csv_strutturato(nome_file: str, testo: str) -> tuple[str, list[dict]]:
-    """Converte un CSV in tabella canonica ``T1`` + blocco Markdown strutturato."""
+    """Converte un CSV in tabella canonica ``T1`` + blocco Markdown strutturato senza perdite silenziose."""
     norm = (testo or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not norm:
         return "", []
     delim = _rileva_delimitatore_csv(norm)
-    righe_raw: list[list[str]] = []
+    intestazioni: list[str] | None = None
+    righe_tenute: list[list[str]] = []
+    righe_dati_totali = 0
+    colonne_totali = 0
     lettore = csv.reader(io.StringIO(norm), delimiter=delim)
     for riga in lettore:
-        if any(c.strip() for c in riga):
-            righe_raw.append(riga[:MAX_COLONNE])
-        if len(righe_raw) >= MAX_RIGHE_TABELLA + 1:
-            break
-    if not righe_raw:
+        if not any(c.strip() for c in riga):
+            continue
+        colonne_totali = max(colonne_totali, len(riga))
+        if intestazioni is None:
+            intestazioni = riga[:MAX_COLONNE]
+        else:
+            righe_dati_totali += 1
+            if len(righe_tenute) < MAX_RIGHE_TABELLA:
+                righe_tenute.append(riga[:MAX_COLONNE])
+    if intestazioni is None:
         return norm, []
-    intestazioni = righe_raw[0]
-    righe = righe_raw[1:]
-    tab = costruisci_tabella("T1", nome_file, intestazioni, righe, sorgente="csv")
+    tab = costruisci_tabella(
+        "T1",
+        nome_file,
+        intestazioni,
+        righe_tenute,
+        sorgente="csv",
+        righe_totali=righe_dati_totali,
+        colonne_totali=colonne_totali,
+    )
     return formatta_blocco_tabella(tab), [tab]
 
 
@@ -243,7 +300,114 @@ def _leggi_shared_strings(zf: zipfile.ZipFile, budget: list[int]) -> list[str]:
     return out
 
 
-def _mappa_fogli_xlsx(zf: zipfile.ZipFile, budget: list[int]) -> list[tuple[str, str]]:
+_NUMFMT_DATA_BUILTIN = frozenset({
+    14, 15, 16, 17, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+    50, 51, 52, 53, 54, 55, 56, 57, 58,
+})
+_NUMFMT_ORA_BUILTIN = frozenset({18, 19, 20, 21, 45, 46, 47})
+_NUMFMT_DATAORA_BUILTIN = frozenset({22})
+_RE_FMT_LETTERALI = re.compile(r'"[^"]*"|\\.|\[[^\]]*\]|_.|\*.')
+
+
+def _classifica_format_code_xlsx(format_code: str) -> str | None:
+    """Classifica un ``formatCode`` custom Excel come ``'date'``, ``'time'``, ``'datetime'`` o ``None``.
+    Ignora le stringhe letterali tra virgolette, i caratteri escapati e i modificatori tra parentesi quadre."""
+    sezione = (format_code or "").split(";", 1)[0]
+    pulito = _RE_FMT_LETTERALI.sub("", sezione).lower()
+    if not pulito:
+        return None
+    ha_data = bool(re.search(r"[yd]", pulito))
+    ha_ora = bool(re.search(r"[hs]", pulito))
+    if ha_data and ha_ora:
+        return "datetime"
+    if ha_data:
+        return "date"
+    if ha_ora:
+        return "time"
+    if "m" in pulito and not re.search(r"[#0?]", pulito):
+        return "date"
+    return None
+
+
+def _leggi_stili_data_xlsx(zf: zipfile.ZipFile, budget: list[int]) -> dict[int, str]:
+    """Legge ``xl/styles.xml`` e restituisce ``{indice_stile_s: 'date'|'time'|'datetime'}``."""
+    if "xl/styles.xml" not in zf.namelist():
+        return {}
+    raw = leggi_membro_zip_sicuro(zf, "xl/styles.xml", budget_rimasto=budget)
+    root = parse_xml_sicuro(raw)
+
+    custom_fmts: dict[int, str] = {}
+    num_fmts = root.find(f"{_NS_S}numFmts")
+    if num_fmts is not None:
+        for nf in num_fmts.findall(f"{_NS_S}numFmt"):
+            try:
+                nf_id = int(nf.attrib.get("numFmtId", ""))
+            except ValueError:
+                continue
+            code = nf.attrib.get("formatCode") or ""
+            tipo = _classifica_format_code_xlsx(code)
+            if tipo:
+                custom_fmts[nf_id] = tipo
+
+    stili: dict[int, str] = {}
+    cell_xfs = root.find(f"{_NS_S}cellXfs")
+    if cell_xfs is not None:
+        for idx, xf in enumerate(cell_xfs.findall(f"{_NS_S}xf")):
+            if xf.attrib.get("applyNumberFormat") == "0":
+                continue
+            try:
+                nf_id = int(xf.attrib.get("numFmtId", "0"))
+            except ValueError:
+                continue
+            if nf_id in _NUMFMT_DATA_BUILTIN:
+                stili[idx] = "date"
+            elif nf_id in _NUMFMT_DATAORA_BUILTIN:
+                stili[idx] = "datetime"
+            elif nf_id in _NUMFMT_ORA_BUILTIN:
+                stili[idx] = "time"
+            elif nf_id in custom_fmts:
+                stili[idx] = custom_fmts[nf_id]
+    return stili
+
+
+def _seriale_excel_a_iso(val_str: str, tipo_data: str, *, date1904: bool = False) -> str | None:
+    """Converte un seriale numerico Excel in stringa ISO (gestendo il bug 1900-02-29 e l'epoch 1904)."""
+    try:
+        num = float(val_str.strip())
+    except ValueError:
+        return None
+    if not math.isfinite(num) or num < 0 or num > 2_958_465:
+        return None
+    giorni = math.floor(num)
+    secondi = round((num - giorni) * 86400)
+    if secondi >= 86400:
+        giorni += 1
+        secondi -= 86400
+
+    ore = secondi // 3600
+    minuti = (secondi % 3600) // 60
+    sec = secondi % 60
+    if tipo_data == "time":
+        return f"{giorni * 24 + ore:02d}:{minuti:02d}:{sec:02d}"
+
+    if date1904:
+        data_iso = (date(1904, 1, 1) + timedelta(days=giorni)).isoformat()
+    else:
+        if giorni == 60:
+            data_iso = "1900-02-29"
+        elif giorni >= 61:
+            data_iso = (date(1899, 12, 30) + timedelta(days=giorni)).isoformat()
+        elif giorni >= 1:
+            data_iso = (date(1899, 12, 31) + timedelta(days=giorni)).isoformat()
+        else:
+            data_iso = "1899-12-31"
+
+    if tipo_data == "datetime" and secondi > 0:
+        return f"{data_iso} {ore:02d}:{minuti:02d}:{sec:02d}"
+    return data_iso
+
+
+def _mappa_fogli_xlsx(zf: zipfile.ZipFile, budget: list[int]) -> tuple[list[tuple[str, str]], bool]:
     nomi_zip = set(zf.namelist())
     rels: dict[str, str] = {}
     if "xl/_rels/workbook.xml.rels" in nomi_zip:
@@ -258,9 +422,14 @@ def _mappa_fogli_xlsx(zf: zipfile.ZipFile, budget: list[int]) -> list[tuple[str,
                 rels[rid] = target
 
     fogli: list[tuple[str, str]] = []
+    date1904 = False
     if "xl/workbook.xml" in nomi_zip:
         raw_wb = leggi_membro_zip_sicuro(zf, "xl/workbook.xml", budget_rimasto=budget)
         root_wb = parse_xml_sicuro(raw_wb)
+        wb_pr = root_wb.find(f"{_NS_S}workbookPr")
+        if wb_pr is not None:
+            d1904 = (wb_pr.attrib.get("date1904") or "").strip().lower()
+            date1904 = d1904 in ("1", "true")
         for sh in root_wb.iter(f"{_NS_S}sheet"):
             nome = (sh.attrib.get("name") or "").strip() or f"Foglio{len(fogli) + 1}"
             rid = sh.attrib.get(f"{_NS_R}id")
@@ -273,21 +442,31 @@ def _mappa_fogli_xlsx(zf: zipfile.ZipFile, budget: list[int]) -> list[tuple[str,
             1,
         ):
             fogli.append((f"Foglio{idx}", zname))
-    return fogli
+    return fogli, date1904
 
 
-def _estrai_righe_foglio_xlsx(root: ET.Element, shared: list[str]) -> list[list[str]]:
+def _estrai_righe_foglio_xlsx(
+    root: ET.Element,
+    shared: list[str],
+    stili_data: dict[int, str] | None = None,
+    *,
+    date1904: bool = False,
+) -> tuple[list[list[str]], int, int]:
+    """Restituisce ``(righe_tenute, righe_dati_totali, colonne_totali)`` convertendo le date seriali."""
+    stili = stili_data or {}
     righe: list[list[str]] = []
+    righe_non_vuote_totali = 0
+    colonne_totali = 0
     for row_el in root.iter(f"{_NS_S}row"):
         valori: dict[int, str] = {}
         col_seq = 0
+        ha_valore_riga = False
+        max_idx_riga = -1
         for c_el in row_el.findall(f"{_NS_S}c"):
             idx = _indice_colonna_xlsx(c_el.attrib.get("r", ""))
             if idx is None:
                 idx = col_seq
             col_seq = idx + 1
-            if idx >= MAX_COLONNE:
-                continue
             tipo = c_el.attrib.get("t", "")
             val = ""
             if tipo == "s":
@@ -308,16 +487,33 @@ def _estrai_righe_foglio_xlsx(root: ET.Element, shared: list[str]) -> list[list[
                 v_el = c_el.find(f"{_NS_S}v")
                 if v_el is not None and v_el.text is not None:
                     val = v_el.text
-            if val:
-                valori[idx] = val
-        if valori:
-            max_c = min(MAX_COLONNE - 1, max(valori))
-            riga = [valori.get(i, "") for i in range(max_c + 1)]
-            if any(x.strip() for x in riga):
-                righe.append(riga)
-        if len(righe) >= MAX_RIGHE_TABELLA + 1:
-            break
-    return righe
+                    if tipo in ("", "n") and stili:
+                        s_attr = c_el.attrib.get("s")
+                        if s_attr is not None:
+                            try:
+                                tipo_d = stili.get(int(s_attr))
+                            except ValueError:
+                                tipo_d = None
+                            if tipo_d:
+                                conv = _seriale_excel_a_iso(val, tipo_d, date1904=date1904)
+                                if conv is not None:
+                                    val = conv
+            if val and val.strip():
+                ha_valore_riga = True
+                if idx > max_idx_riga:
+                    max_idx_riga = idx
+                if idx < MAX_COLONNE:
+                    valori[idx] = val
+        if ha_valore_riga:
+            righe_non_vuote_totali += 1
+            colonne_totali = max(colonne_totali, max_idx_riga + 1)
+            if len(righe) < MAX_RIGHE_TABELLA + 1 and valori:
+                max_c = min(MAX_COLONNE - 1, max(valori))
+                riga = [valori.get(i, "") for i in range(max_c + 1)]
+                if any(x.strip() for x in riga):
+                    righe.append(riga)
+    righe_dati_totali = max(0, righe_non_vuote_totali - 1) if righe else 0
+    return righe, righe_dati_totali, colonne_totali
 
 
 def estrai_xlsx_strutturato(nome_file: str, dati: bytes) -> tuple[str, list[dict]]:
@@ -331,16 +527,21 @@ def estrai_xlsx_strutturato(nome_file: str, dati: bytes) -> tuple[str, list[dict
         valida_zip_sicuro(zf)
         budget = [MAX_BYTE_DECOMPRESSI_ZIP]
         shared = _leggi_shared_strings(zf, budget)
-        fogli = _mappa_fogli_xlsx(zf, budget)
+        stili_data = _leggi_stili_data_xlsx(zf, budget)
+        fogli, date1904 = _mappa_fogli_xlsx(zf, budget)
         tabelle: list[dict] = []
         blocchi: list[str] = []
+        fogli_non_vuoti_totali = 0
         for nome_foglio, percorso_xml in fogli:
-            if len(tabelle) >= MAX_TABELLE_FILE:
-                break
             raw_sh = leggi_membro_zip_sicuro(zf, percorso_xml, budget_rimasto=budget)
             root_sh = parse_xml_sicuro(raw_sh)
-            righe = _estrai_righe_foglio_xlsx(root_sh, shared)
+            righe, righe_dati_tot, col_tot = _estrai_righe_foglio_xlsx(
+                root_sh, shared, stili_data, date1904=date1904
+            )
             if not righe:
+                continue
+            fogli_non_vuoti_totali += 1
+            if len(tabelle) >= MAX_TABELLE_FILE:
                 continue
             tid = f"T{len(tabelle) + 1}"
             tab = costruisci_tabella(
@@ -350,9 +551,19 @@ def estrai_xlsx_strutturato(nome_file: str, dati: bytes) -> tuple[str, list[dict
                 righe[1:],
                 sezione=nome_foglio,
                 sorgente="xlsx",
+                righe_totali=righe_dati_tot,
+                colonne_totali=col_tot,
             )
             tabelle.append(tab)
             blocchi.append(formatta_blocco_tabella(tab, prefisso_sezione="Foglio "))
+        if fogli_non_vuoti_totali > len(tabelle) and tabelle:
+            av_file = (
+                f"{nome_file}: lette {len(tabelle)} tabelle/fogli su {fogli_non_vuoti_totali} "
+                f"(troncato per limite di sicurezza)"
+            )
+            tabelle[-1]["avvisi_copertura"].append(av_file)
+            tabelle[-1]["troncata"] = True
+            blocchi.append(f"> ⚠ Copertura: {av_file}")
     if not tabelle:
         raise ErroreTabella(f"Nessun dato leggibile trovato nel foglio Excel «{nome_file}».")
     return "\n\n".join(blocchi), tabelle
@@ -383,22 +594,93 @@ def _e_heading_xml(p_el: ET.Element) -> bool:
     return val.startswith(("heading", "titolo", "title"))
 
 
-def _righe_tabella_xml(tbl_el: ET.Element) -> list[list[str]]:
+def _iter_elementi_docx(contenitore: ET.Element, tag_attesi: tuple[str, ...]):
+    """Itera i figli diretti con tag in ``tag_attesi``, entrando ricorsivamente in ``w:sdt/w:sdtContent``."""
+    tag_sdt = f"{_NS_W}sdt"
+    tag_sdt_content = f"{_NS_W}sdtContent"
+    for figlio in list(contenitore):
+        if figlio.tag in tag_attesi:
+            yield figlio
+        elif figlio.tag == tag_sdt:
+            sdt_c = figlio.find(tag_sdt_content)
+            if sdt_c is not None:
+                yield from _iter_elementi_docx(sdt_c, tag_attesi)
+
+
+def _testo_cella_xml(tc: ET.Element) -> str:
+    par = [
+        _testo_paragrafo_xml(p)
+        for p in _iter_elementi_docx(tc, (f"{_NS_W}p",))
+    ]
+    return " ".join(x for x in par if x)
+
+
+def _righe_tabella_xml(tbl_el: ET.Element) -> tuple[list[list[str]], int, int]:
+    """Ricostruisce le righe di una tabella DOCX gestendo ``w:gridSpan``, ``w:vMerge`` e ``w:sdt``.
+    Restituisce ``(righe_tenute, righe_dati_totali, colonne_totali)``."""
     righe: list[list[str]] = []
-    for tr in tbl_el.findall(f"{_NS_W}tr"):
-        celle = []
-        for tc in tr.findall(f"{_NS_W}tc")[:MAX_COLONNE]:
-            par = [_testo_paragrafo_xml(p) for p in tc.findall(f"{_NS_W}p")]
-            celle.append(" ".join(x for x in par if x))
-        if any(c.strip() for c in celle):
-            righe.append(celle)
-        if len(righe) >= MAX_RIGHE_TABELLA + 1:
-            break
-    return righe
+    righe_non_vuote_totali = 0
+    colonne_totali = 0
+    vmerge_attivi: dict[int, str] = {}
+
+    for tr in _iter_elementi_docx(tbl_el, (f"{_NS_W}tr",)):
+        celle_riga: list[str] = []
+        tr_pr = tr.find(f"{_NS_W}trPr")
+        if tr_pr is not None:
+            gb = tr_pr.find(f"{_NS_W}gridBefore")
+            if gb is not None:
+                try:
+                    n_before = max(0, int(gb.attrib.get(f"{_NS_W}val", "0")))
+                except ValueError:
+                    n_before = 0
+                celle_riga.extend([""] * n_before)
+
+        for tc in _iter_elementi_docx(tr, (f"{_NS_W}tc",)):
+            col = len(celle_riga)
+            tc_pr = tc.find(f"{_NS_W}tcPr")
+            span = 1
+            vmerge_stato: str | None = None
+            if tc_pr is not None:
+                gs = tc_pr.find(f"{_NS_W}gridSpan")
+                if gs is not None:
+                    try:
+                        span = max(1, int(gs.attrib.get(f"{_NS_W}val", "1")))
+                    except ValueError:
+                        span = 1
+                vm = tc_pr.find(f"{_NS_W}vMerge")
+                if vm is not None:
+                    vval = (vm.attrib.get(f"{_NS_W}val") or "").strip().lower()
+                    vmerge_stato = "restart" if vval == "restart" else "continue"
+
+            txt = _testo_cella_xml(tc)
+            if vmerge_stato == "restart":
+                vmerge_attivi[col] = txt
+                for c_idx in range(col + 1, col + span):
+                    vmerge_attivi[c_idx] = ""
+                val_col = txt
+            elif vmerge_stato == "continue":
+                val_col = txt if txt else vmerge_attivi.get(col, "")
+            else:
+                for c_idx in range(col, col + span):
+                    vmerge_attivi.pop(c_idx, None)
+                val_col = txt
+
+            celle_riga.append(val_col)
+            if span > 1:
+                celle_riga.extend([""] * (span - 1))
+
+        if any(c.strip() for c in celle_riga):
+            righe_non_vuote_totali += 1
+            colonne_totali = max(colonne_totali, len(celle_riga))
+            if len(righe) < MAX_RIGHE_TABELLA + 1:
+                righe.append(celle_riga[:MAX_COLONNE])
+
+    righe_dati_totali = max(0, righe_non_vuote_totali - 1) if righe else 0
+    return righe, righe_dati_totali, colonne_totali
 
 
 def estrai_docx_strutturato(nome_file: str, dati: bytes) -> tuple[str, list[dict]]:
-    """Estrae paragrafi e tabelle da ``.docx`` preservando l'ordine reale nel documento."""
+    """Estrae paragrafi e tabelle da ``.docx`` preservando l'ordine reale, merge e content control."""
     try:
         zf_ctx = zipfile.ZipFile(io.BytesIO(dati), "r")
     except zipfile.BadZipFile as e:
@@ -418,9 +700,10 @@ def estrai_docx_strutturato(nome_file: str, dati: bytes) -> tuple[str, list[dict
 
     blocchi: list[str] = []
     tabelle: list[dict] = []
+    tabelle_totali = 0
     sezione_corrente: str | None = None
 
-    for figlio in list(body):
+    for figlio in _iter_elementi_docx(body, (f"{_NS_W}p", f"{_NS_W}tbl")):
         if figlio.tag == f"{_NS_W}p":
             txt = _testo_paragrafo_xml(figlio)
             if txt:
@@ -428,10 +711,11 @@ def estrai_docx_strutturato(nome_file: str, dati: bytes) -> tuple[str, list[dict
                     sezione_corrente = txt[:100]
                 blocchi.append(txt)
         elif figlio.tag == f"{_NS_W}tbl":
-            if len(tabelle) >= MAX_TABELLE_FILE:
-                continue
-            righe = _righe_tabella_xml(figlio)
+            righe, righe_dati_tot, col_tot = _righe_tabella_xml(figlio)
             if not righe:
+                continue
+            tabelle_totali += 1
+            if len(tabelle) >= MAX_TABELLE_FILE:
                 continue
             tid = f"T{len(tabelle) + 1}"
             tab = costruisci_tabella(
@@ -441,9 +725,20 @@ def estrai_docx_strutturato(nome_file: str, dati: bytes) -> tuple[str, list[dict
                 righe[1:],
                 sezione=sezione_corrente,
                 sorgente="docx",
+                righe_totali=righe_dati_tot,
+                colonne_totali=col_tot,
             )
             tabelle.append(tab)
             blocchi.append(formatta_blocco_tabella(tab))
+
+    if tabelle_totali > len(tabelle) and tabelle:
+        av_file = (
+            f"{nome_file}: lette {len(tabelle)} tabelle su {tabelle_totali} "
+            f"(troncato per limite di sicurezza)"
+        )
+        tabelle[-1]["avvisi_copertura"].append(av_file)
+        tabelle[-1]["troncata"] = True
+        blocchi.append(f"> ⚠ Copertura: {av_file}")
 
     testo = "\n\n".join(blocchi).strip()
     if not testo:
@@ -460,18 +755,18 @@ def _importa_pdfplumber():
         return None
 
 
-def _split_riga_layout(riga: str) -> list[str]:
+def _split_riga_layout(riga: str) -> tuple[list[str], int]:
     s = riga.strip()
     if not s:
-        return []
+        return [], 0
     if "|" in s and s.count("|") >= 2:
         celle = [c.strip() for c in s.strip("|").split("|")]
         if len(celle) >= 2 and any(celle):
-            return celle[:MAX_COLONNE]
+            return celle[:MAX_COLONNE], len(celle)
     parti = [p.strip() for p in _RE_SEPARATORE_LAYOUT.split(s) if p.strip()]
     if len(parti) >= 2:
-        return parti[:MAX_COLONNE]
-    return []
+        return parti[:MAX_COLONNE], len(parti)
+    return [], 0
 
 
 def _estrai_tabelle_da_layout(
@@ -479,6 +774,8 @@ def _estrai_tabelle_da_layout(
     nome_file: str,
     pagina: int,
     prossimo_idx: int,
+    *,
+    tabelle_omesse: list[int] | None = None,
 ) -> tuple[str, list[dict]]:
     """Riconosce blocchi tabellari contigui nel testo ``layout`` di una pagina PDF lasciando
     intatta la prosa fuori dalla griglia."""
@@ -497,16 +794,21 @@ def _estrai_tabelle_da_layout(
             prosa_buf.clear()
 
     while i < n:
-        celle = _split_riga_layout(righe[i])
+        celle, col_raw = _split_riga_layout(righe[i])
         if len(celle) >= 2:
-            # Raccoglie righe contigue con struttura a colonne coerente
+            # Raccoglie righe contigue con struttura a colonne coerente (contando tutte le righe)
             gruppo = [celle]
+            righe_gruppo_totali = 1
+            colonne_totali = col_raw
             j = i + 1
             col_ref = len(celle)
-            while j < n and len(gruppo) < MAX_RIGHE_TABELLA + 1:
-                c_next = _split_riga_layout(righe[j])
+            while j < n:
+                c_next, c_raw = _split_riga_layout(righe[j])
                 if len(c_next) >= 2 and abs(len(c_next) - col_ref) <= 1:
-                    gruppo.append(c_next)
+                    righe_gruppo_totali += 1
+                    colonne_totali = max(colonne_totali, c_raw)
+                    if len(gruppo) < MAX_RIGHE_TABELLA + 1:
+                        gruppo.append(c_next)
                     j += 1
                 else:
                     break
@@ -522,9 +824,13 @@ def _estrai_tabelle_da_layout(
                         gruppo[1:],
                         pagina=pagina,
                         sorgente="pdf_layout",
+                        righe_totali=max(0, righe_gruppo_totali - 1),
+                        colonne_totali=colonne_totali,
                     )
                     tabelle.append(tab)
                     out_blocchi.append(formatta_blocco_tabella(tab))
+                elif tabelle_omesse is not None:
+                    tabelle_omesse[0] += 1
                 i = j
                 continue
         prosa_buf.append(righe[i])
@@ -546,6 +852,7 @@ def estrai_pdf_strutturato(
     plumber = _importa_pdfplumber()
     if plumber is not None:
         try:
+            tabelle_totali = 0
             with plumber.open(io.BytesIO(dati)) as pdf:
                 for num_pag, page in enumerate(pdf.pages, 1):
                     testo_p = (page.extract_text() or "").strip()
@@ -556,15 +863,21 @@ def estrai_pdf_strutturato(
                     if testo_p:
                         parti_p.append(testo_p)
                     for raw_tab in tabs_p:
-                        if len(tabelle) >= MAX_TABELLE_FILE:
-                            break
-                        righe_val = [
-                            [pulisci_cella(c) for c in (row or [])[:MAX_COLONNE]]
+                        righe_non_vuote = [
+                            list(row or [])
                             for row in (raw_tab or [])
                             if row and any((str(c or "").strip()) for c in row)
                         ]
-                        if len(righe_val) < 2:
+                        if len(righe_non_vuote) < 2:
                             continue
+                        tabelle_totali += 1
+                        if len(tabelle) >= MAX_TABELLE_FILE:
+                            continue
+                        col_tot = max(len(r) for r in righe_non_vuote)
+                        righe_val = [
+                            [pulisci_cella(c) for c in row[:MAX_COLONNE]]
+                            for row in righe_non_vuote[: MAX_RIGHE_TABELLA + 1]
+                        ]
                         tid = f"T{len(tabelle) + 1}"
                         tab = costruisci_tabella(
                             tid,
@@ -573,11 +886,21 @@ def estrai_pdf_strutturato(
                             righe_val[1:],
                             pagina=num_pag,
                             sorgente="pdf_pdfplumber",
+                            righe_totali=len(righe_non_vuote) - 1,
+                            colonne_totali=col_tot,
                         )
                         tabelle.append(tab)
                         parti_p.append(formatta_blocco_tabella(tab))
                     if parti_p:
                         blocchi_pagina.append("\n\n".join(parti_p))
+            if tabelle_totali > len(tabelle) and tabelle:
+                av_file = (
+                    f"{nome_file}: lette {len(tabelle)} tabelle su {tabelle_totali} "
+                    f"(troncato per limite di sicurezza)"
+                )
+                tabelle[-1]["avvisi_copertura"].append(av_file)
+                tabelle[-1]["troncata"] = True
+                blocchi_pagina.append(f"> ⚠ Copertura: {av_file}")
             testo = "\n\n".join(blocchi_pagina).strip()
             if testo:
                 return testo, tabelle
@@ -607,6 +930,7 @@ def estrai_pdf_strutturato(
     except Exception as e:  # noqa: BLE001
         raise ErroreTabella(f"Impossibile leggere il PDF «{nome_file}»: {type(e).__name__}.") from e
 
+    tabelle_omesse = [0]
     for num_pag, page in enumerate(lettore.pages, 1):
         try:
             testo_p = page.extract_text(extraction_mode="layout") or ""
@@ -618,13 +942,23 @@ def estrai_pdf_strutturato(
         if not testo_p:
             continue
         corpo_p, tabs_p = _estrai_tabelle_da_layout(
-            testo_p, nome_file, num_pag, len(tabelle) + 1
+            testo_p, nome_file, num_pag, len(tabelle) + 1, tabelle_omesse=tabelle_omesse
         )
         tabelle.extend(tabs_p)
         if numera_pagine:
             blocchi_pagina.append(f"[Pagina {num_pag}]\n{corpo_p}")
         else:
             blocchi_pagina.append(corpo_p)
+
+    if tabelle_omesse[0] > 0 and tabelle:
+        tot_t = len(tabelle) + tabelle_omesse[0]
+        av_file = (
+            f"{nome_file}: lette {len(tabelle)} tabelle su {tot_t} "
+            f"(troncato per limite di sicurezza)"
+        )
+        tabelle[-1]["avvisi_copertura"].append(av_file)
+        tabelle[-1]["troncata"] = True
+        blocchi_pagina.append(f"> ⚠ Copertura: {av_file}")
 
     testo_finale = "\n\n".join(blocchi_pagina).strip()
     if not testo_finale:

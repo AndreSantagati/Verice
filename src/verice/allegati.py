@@ -284,6 +284,14 @@ def estrai_allegato(
         risultato["pagine"] = len(re.findall(r"(?m)^\[Pagina \d+\]$", testo)) if est == ".pdf" else 0
     if includi_struttura:
         risultato["tabelle"] = tabelle
+        avvisi_cop: list[str] = []
+        for tab in tabelle:
+            for av in tab.get("avvisi_copertura") or ():
+                if av and av not in avvisi_cop:
+                    avvisi_cop.append(av)
+        if avviso and avviso not in avvisi_cop:
+            avvisi_cop.append(avviso)
+        risultato["avvisi_copertura"] = avvisi_cop
     return risultato
 
 

@@ -3147,6 +3147,9 @@ def test_console_grafo_sicurezza_filtri_ricevute_xss_avanzata_e_layout(pagina, m
       impostaModo("vuln_scanner");
       await aspetta(() => document.querySelectorAll("#scelte .segmenti").length >= 3);
       const etichetteScelte = [...document.querySelectorAll("#scelte .segmenti")].map((g) => g.getAttribute("aria-label"));
+      // Il predefinito di vuln_scanner è "Solo regole": seleziona esplicitamente "Con IA" per verificare la telemetria IA
+      const btnIa = [...document.querySelectorAll('#scelte .segmenti[aria-label="Analisi"] button')].find((b) => b.textContent.includes("Con IA"));
+      if (btnIa) btnIa.click();
       $("#testo").value = {json.dumps(prompt_demo)};
       await invia();
       await aspetta(() => document.querySelector(".gs-apri"));

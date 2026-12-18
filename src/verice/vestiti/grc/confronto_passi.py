@@ -4,20 +4,19 @@ Rilevamento contraddizioni cross-documento a passi affiancati per GRC.
 Principi:
 - MAI ridurre la prosa o le tabelle a tuple rigide: i due passi vengono presentati al modello
   integri e affiancati (testo naturale o tabella Markdown completa).
-- Pre-selezione 100% deterministica (0 chiamate LLM) con tetto rigoroso `max_coppie` per evitare
-  esplosioni quadratiche su CPU.
+- Pre-selezione 100% deterministica (0 chiamate LLM) con criteri generici puliti (entità/sigle,
+  grandezze numeriche con confini stretti, sovrapposizione lessicale reale) e tetto `max_coppie`.
 - Decoding vincolato (`schema_json`, `logprobs=True`) con regola obbligatoria: `motivazione`,
   `span_a`, `span_b` PRIMA di `esito`.
 - Controllo deterministico anti-invenzione sugli span: se uno dei due estratti non compare nel
   passo originale, lo stato viene degradato deterministicamente a `da_verificare`.
-- Opzione `doppia_direzione=True` per controllo simmetrico `(A, B)` e `(B, A)`: conferma solo su
-  accordo con span verificati.
+- Gestione resiliente per singola coppia: un errore su una coppia non cancella mai i conflitti
+  già rilevati e registra sempre `coppie_fallite`, `errori_confronto` e `avvisi_copertura`.
 - Propagazione obbligatoria `da_verificare_visivo=True` se almeno un passo proviene da `IMG#`.
 
 Solo libreria standard + moduli locali di Verice; compatibile strettamente con Python 3.11+.
 """
 import inspect
-import json
 import re
 import unicodedata
 
@@ -59,12 +58,16 @@ SISTEMA_CONFRONTO = (
 _RE_FONTE_CIT = re.compile(r"\[fonte:[^\]]*\]", re.IGNORECASE)
 _RE_SIGLA = re.compile(r"\b([A-Z]{2,6}[-_]\d{1,5}(?:[-_.][A-Za-z0-9]+)*)\b")
 _RE_TOKEN = re.compile(r"[a-zà-ù0-9]{3,}")
+_RE_NUM_CORE = r"(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
 _RE_GRANDEZZA = re.compile(
-    r"(?<!\w)(?:(€|\$|eur|usd)\s*)?(\d+(?:[.,]\d+)?)\s*"
-    r"(giorni|giorno|days?|ore|ora|hours?|minuti|minuto|min|minutes?|"
-    r"secondi|secondo|sec|seconds?|mesi|mese|months?|anni|anno|years?|"
-    r"caratteri|carattere|chars?|characters?|gradi|grado|celsius|bar|psi|kpa|"
-    r"%|euro|eur|usd|€|\$|gb|mb|kb|tb|bit|bits)\b",
+    rf"(?:"
+    rf"(?P<val_pre>€|\$|£|(?<![A-Za-z])(?:eur|usd))\s*(?<![0-9.,])(?P<num_pre>{_RE_NUM_CORE})(?![0-9]|[.,][0-9])"
+    rf"|"
+    rf"(?<![0-9.,])(?P<num>{_RE_NUM_CORE})(?![0-9]|[.,][0-9])\s*"
+    rf"(?P<unita>%|€|\$|£|(?:giorni|giorno|days?|ore|ora|hours?|minuti|minuto|min|minutes?|"
+    rf"secondi|secondo|sec|seconds?|mesi|mese|months?|anni|anno|years?|"
+    rf"caratteri|carattere|chars?|characters?|euro|eur|usd|gb|mb|kb|tb|bit|bits)\b)"
+    rf")",
     re.IGNORECASE,
 )
 
@@ -77,10 +80,8 @@ _GRUPPO_UNITA = {
     "anni": "tempo", "anno": "tempo", "year": "tempo", "years": "tempo",
     "caratteri": "lunghezza", "carattere": "lunghezza", "char": "lunghezza", "chars": "lunghezza",
     "character": "lunghezza", "characters": "lunghezza",
-    "gradi": "temperatura", "grado": "temperatura", "celsius": "temperatura",
-    "bar": "pressione", "psi": "pressione", "kpa": "pressione",
     "%": "percentuale",
-    "euro": "valuta", "eur": "valuta", "usd": "valuta", "€": "valuta", "$": "valuta",
+    "euro": "valuta", "eur": "valuta", "usd": "valuta", "€": "valuta", "$": "valuta", "£": "valuta",
     "gb": "dimensione", "mb": "dimensione", "kb": "dimensione", "tb": "dimensione",
     "bit": "dimensione", "bits": "dimensione",
 }
@@ -94,62 +95,7 @@ _UNITA_CANONICA = {
     "anno": "anni", "year": "anni", "years": "anni",
     "carattere": "caratteri", "char": "caratteri", "chars": "caratteri",
     "character": "caratteri", "characters": "caratteri",
-    "grado": "gradi", "celsius": "gradi",
-    "€": "euro", "eur": "euro", "$": "usd", "bits": "bit",
-}
-
-_RE_PROTOCOLLO = re.compile(
-    r"\b(?:tls\s*1\.[0-3]|mtls|ssl\s*[23](?:\.0)?|aes[-_\s]?(?:128|192|256)|rsa[-_\s]?\d{3,4}|"
-    r"sha[-_\s]?(?:1|256|384|512)|ssh|https?|sftp|ftp|oauth2?|saml|oidc)\b",
-    re.IGNORECASE,
-)
-
-_SEGNALI_CONTRASTO_REGEX: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("non_implementato", re.compile(
-        r"(?i)\b(?:non_implementat\w*|non\s+(?:implementat\w*|attiv\w*|conform\w*|applicat\w*|previst\w*|cifrat\w*)|"
-        r"disabilitat\w*|parzialmente\s+conform\w*)\b"
-    )),
-    ("assenza_negazione", re.compile(
-        r"(?i)\b(?:assent[ei]|mancant[ei]|priv[oaie]|senza|nessun[aoe]?|alcun[aoe]?\s+(?:eccezion|derog|esenzion)|vietat\w*)\b"
-    )),
-    ("password_debole", re.compile(
-        r"(?i)\b(?:password\s+static[ao]|static[ao]\s+password|sol[ao]\s+(?:nome\s+utente\s+e\s+)?password)\b"
-    )),
-    ("facoltativo", re.compile(r"(?i)\b(?:facoltativ\w*|opzional\w*)\b")),
-    ("in_chiaro", re.compile(r"(?i)\b(?:in\s+chiaro|plaintext|non\s+cifrat\w*|file\s+di\s+testo)\b")),
-    ("eccezione_deroga", re.compile(r"(?i)\b(?:derog\w*|eccezion\w*|esent\w*|esenzion\w*|esclus[aoie])\b")),
-)
-
-_RE_MFA = re.compile(r"(?i)\b(?:mfa|2fa|due\s+fattori|multifattor\w*|multi-fattor\w*|otp|passkey|biometri\w*)\b")
-_RE_PASSWORD = re.compile(r"(?i)\b(?:password|credenziali)\b")
-_RE_CIFRATURA = re.compile(r"(?i)\b(?:cifrat\w*|crittograf\w*|aes[-_\s]?\d*|tls|mtls|encrypted)\b")
-_RE_CADENZA = re.compile(
-    r"(?i)\b(giornalier\w*|quotidian\w*|settimanal\w*|mensil\w*|bimestral\w*|trimestral\w*|semestral\w*|annual\w*|orari[ao]|continu[ao])\b"
-)
-
-_TEMI_SICUREZZA: dict[str, frozenset[str]] = {
-    "autenticazione": frozenset({
-        "mfa", "2fa", "fattori", "fattore", "password", "credenziali", "autenticazione",
-        "authentication", "login", "otp", "token", "biometria", "sso", "passkey",
-    }),
-    "cifratura": frozenset({
-        "cifratura", "cifrato", "cifrati", "crittografia", "crittografico", "crittografiche",
-        "encryption", "encrypted", "tls", "ssl", "aes", "rsa", "plaintext", "chiaro",
-        "certificato", "certificati", "chiavi", "chiave",
-    }),
-    "logging_retention": frozenset({
-        "log", "logs", "logging", "retention", "audit", "siem", "tracciamento",
-    }),
-    "accessi_ruoli": frozenset({
-        "rbac", "privilegi", "privilegiato", "privilegiati", "amministratore",
-        "amministratori", "admin", "permessi", "segregazione", "autorizzazione", "ruoli",
-    }),
-    "rete_segmentazione": frozenset({
-        "firewall", "dmz", "vlan", "segmentazione", "vpn", "esposto", "internet", "isolamento",
-    }),
-    "backup_continuita": frozenset({
-        "backup", "rto", "rpo", "ripristino", "failover", "ridondanza", "disastro",
-    }),
+    "€": "euro", "eur": "euro", "$": "usd", "£": "gbp", "bits": "bit",
 }
 
 _STOPWORD = frozenset({
@@ -160,6 +106,7 @@ _STOPWORD = frozenset({
     "questo", "questa", "questi", "queste", "quello", "quella", "secondo", "sistema",
     "documento", "documenti", "bozza", "sezione", "tabella", "figura", "requisito",
     "requisiti", "verifica", "valutazione", "applicabili", "parametro", "soglia", "valore",
+    "usa", "viene", "vengono", "avviene", "fissato", "fissata", "attivo", "attiva",
     "the", "and", "for", "with", "that", "this", "from", "are", "only", "when", "each",
     "before", "after", "unit", "system", "page", "section", "table",
 })
@@ -188,12 +135,23 @@ def _testo_pulito_segnali(testo: str) -> str:
 
 
 def _normalizza_numero(val: str) -> str:
-    s = val.replace(",", ".").strip()
+    s = (val or "").strip()
+    if "." in s and "," in s:
+        s = s.replace(".", "").replace(",", ".") if s.rfind(",") > s.rfind(".") else s.replace(",", "")
+    elif "," in s:
+        s = s.replace(",", "") if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+", s) else s.replace(",", ".")
+    elif "." in s and re.fullmatch(r"[1-9]\d{0,2}(?:\.\d{3})+", s):
+        s = s.replace(".", "")
     try:
         f = float(s)
         return str(int(f)) if f.is_integer() else f"{f:g}"
     except ValueError:
         return s
+
+
+def _radice_lessicale(tok: str) -> str:
+    """Radice generica a 6 caratteri per aggregare flessioni comuni (es. accesso/accessi)."""
+    return tok[:6] if len(tok) >= 6 else tok
 
 
 def _segnali_passo(p: dict) -> dict:
@@ -203,67 +161,35 @@ def _segnali_passo(p: dict) -> dict:
     tot_low = tot.lower()
     sigle = {m.group(1).upper() for m in _RE_SIGLA.finditer(tot)}
     tokens = {t for t in _RE_TOKEN.findall(tot_low) if t not in _STOPWORD and not t.isdigit()}
+    radici = {_radice_lessicale(t) for t in tokens if len(t) >= 4}
     grandezze: list[tuple[str, str, str]] = []
     for m in _RE_GRANDEZZA.finditer(raw):
-        unita = (m.group(3) or m.group(1) or "").lower()
+        num_raw = m.group("num_pre") or m.group("num") or ""
+        unita = (m.group("unita") or m.group("val_pre") or "").lower()
         gruppo = _GRUPPO_UNITA.get(unita)
-        if gruppo:
+        if gruppo and num_raw:
             unita_can = _UNITA_CANONICA.get(unita, unita)
-            grandezze.append((gruppo, _normalizza_numero(m.group(2)), unita_can))
-    temi = {nome for nome, kw in _TEMI_SICUREZZA.items() if tokens & kw}
+            grandezze.append((gruppo, _normalizza_numero(num_raw), unita_can))
     norm_testo = re.sub(r"\s+", " ", raw.strip().lower())
-    negativi = {etichetta for etichetta, pat in _SEGNALI_CONTRASTO_REGEX if pat.search(tot_low)}
-    protocolli = {re.sub(r"[\s_-]+", "", m.group(0).lower()) for m in _RE_PROTOCOLLO.finditer(tot_low)}
-    cadenze = {m.group(1).lower()[:6] for m in _RE_CADENZA.finditer(tot_low)}
     return {
         "sigle": sigle,
         "tokens": tokens,
+        "radici": radici,
         "grandezze": grandezze,
-        "temi": temi,
         "norm": norm_testo,
-        "negativi": negativi,
-        "protocolli": protocolli,
-        "cadenze": cadenze,
-        "ha_mfa": bool(_RE_MFA.search(tot_low)),
-        "ha_password": bool(_RE_PASSWORD.search(tot_low)),
-        "ha_cifratura": bool(_RE_CIFRATURA.search(tot_low)),
     }
 
 
-def _ha_contrasto_semantico(sa: dict, sb: dict) -> bool:
-    """Rileva segnali deterministici di possibile tensione semantica tra due passi:
-    negazioni/debolezze/deroghe asimmetriche, MFA vs sola password, cifratura vs chiaro,
-    cadenze o protocolli discordanti."""
-    if sa["negativi"] ^ sb["negativi"]:
-        return True
-    if (sa["ha_mfa"] and sb["ha_password"] and not sb["ha_mfa"]) or (
-        sb["ha_mfa"] and sa["ha_password"] and not sa["ha_mfa"]
-    ):
-        return True
-    if (sa["ha_cifratura"] and "in_chiaro" in sb["negativi"]) or (
-        sb["ha_cifratura"] and "in_chiaro" in sa["negativi"]
-    ):
-        return True
-    if sa["cadenze"] and sb["cadenze"] and not (sa["cadenze"] <= sb["cadenze"] or sb["cadenze"] <= sa["cadenze"]):
-        return True
-    if sa["protocolli"] and sb["protocolli"] and not (
-        sa["protocolli"] <= sb["protocolli"] or sb["protocolli"] <= sa["protocolli"]
-    ):
-        return True
-    return False
-
-
-def seleziona_coppie_candidate(
+def _seleziona_coppie_con_totale(
     blocchi_a: list[dict],
     blocchi_b: list[dict],
     max_coppie: int = MAX_COPPIE_PREDEFINITO,
-) -> list[dict]:
-    """Selezione 100% deterministica (0 chiamate LLM) di coppie candidate tra documenti/sorgenti
-    distinti, ordinata per rilevanza (sigle, grandezze numeriche confrontabili, temi di sicurezza,
-    termini condivisi), con filtro anti-ridondanza su coppie banalmente coerenti, deduplicazione
-    simmetrica e tetto rigoroso `max_coppie`."""
+) -> tuple[list[dict], int]:
+    """Selezione 100% deterministica di coppie candidate tra documenti distinti con criteri generici
+    (sigle/codici condivisi, grandezze numeriche confrontabili, sovrapposizione lessicale reale).
+    Restituisce ``(coppie_selezionate, totale_coppie_candidate)``."""
     if not blocchi_a or not blocchi_b or max_coppie <= 0:
-        return []
+        return [], 0
 
     seg_a = [_segnali_passo(p) for p in blocchi_a]
     seg_b = [_segnali_passo(p) for p in blocchi_b]
@@ -294,27 +220,25 @@ def seleziona_coppie_candidate(
             visti_simmetrici.add(chiave)
 
             sigle_com = sa["sigle"] & sb["sigle"]
-            temi_com = sa["temi"] & sb["temi"]
             tok_com = sa["tokens"] & sb["tokens"]
+            rad_com = sa["radici"] & sb["radici"]
             gruppi_a = {g for g, _, _ in sa["grandezze"]}
             gruppi_b = {g for g, _, _ in sb["grandezze"]}
             gruppi_com = gruppi_a & gruppi_b
-            contrasto = _ha_contrasto_semantico(sa, sb)
 
             val_a = {(g, v, u) for g, v, u in sa["grandezze"] if g in gruppi_com}
             val_b = {(g, v, u) for g, v, u in sb["grandezze"] if g in gruppi_com}
             valori_coerenti = bool(gruppi_com) and (val_a <= val_b or val_b <= val_a)
             valori_diversi = bool(gruppi_com) and not valori_coerenti
-            prot_coerenti = bool(sa["protocolli"] and sb["protocolli"]) and (
-                sa["protocolli"] <= sb["protocolli"] or sb["protocolli"] <= sa["protocolli"]
-            )
 
-            # Controllo deterministico di coerenza banale: se i valori numerici o i protocolli
-            # coincidono esattamente senza alcun contrasto semantico asimmetrico, evita chiamate LLM
-            # ridondanti.
-            if valori_coerenti and not contrasto:
+            # Scarta coppie con grandezze numeriche identiche senza alcuna discrepanza numerica
+            if valori_coerenti:
                 continue
-            if prot_coerenti and not valori_diversi and not contrasto:
+
+            # Scarta coppie banalmente ridondanti (tutti i token significativi di un passo sono già nell'altro)
+            if not valori_diversi and sa["tokens"] and sb["tokens"] and (
+                sa["tokens"] <= sb["tokens"] or sb["tokens"] <= sa["tokens"]
+            ):
                 continue
 
             punteggio = 0.0
@@ -324,8 +248,8 @@ def seleziona_coppie_candidate(
                 punteggio += 14.0 * len(sigle_com)
                 motivi.append("sigle:" + ",".join(sorted(sigle_com)[:4]))
 
-            # Grandezze confrontabili pesano solo se i due passi condividono almeno un aggancio tematico/lessicale
-            if gruppi_com and (sigle_com or temi_com or tok_com):
+            # Grandezze confrontabili pesano quando condividono almeno un aggancio lessicale/sigla
+            if gruppi_com and (sigle_com or tok_com or rad_com):
                 punteggio += 10.0 * len(gruppi_com)
                 if valori_diversi:
                     punteggio += 8.0
@@ -333,27 +257,15 @@ def seleziona_coppie_candidate(
                 else:
                     motivi.append("grandezze:" + ",".join(sorted(gruppi_com)))
 
-            if temi_com:
-                punteggio += 8.0 * len(temi_com)
-                motivi.append("temi:" + ",".join(sorted(temi_com)))
-
-            if contrasto and (sigle_com or temi_com or len(tok_com) >= 2):
-                punteggio += 10.0
-                motivi.append("contrasto_semantico")
-
-            if len(tok_com) >= 2:
-                punteggio += min(10.0, 2.5 * len(tok_com))
-                motivi.append("termini:" + ",".join(sorted(tok_com)[:5]))
-            elif len(tok_com) == 1 and (sigle_com or (gruppi_com and valori_diversi) or temi_com):
+            n_less = max(len(tok_com), len(rad_com))
+            if n_less >= 2:
+                punteggio += min(12.0, 3.0 * n_less)
+                etichette = sorted(tok_com) if len(tok_com) >= 2 else sorted(rad_com)
+                motivi.append("termini:" + ",".join(etichette[:5]))
+            elif n_less == 1 and (sigle_com or (gruppi_com and valori_diversi)):
                 punteggio += 2.0
 
-            # Senza sigle condivise, senza valori numerici diversi e senza contrasto semantico,
-            # evita coppie deboli tra sezioni e paragrafi introduttivi generici.
-            if not sigle_com and not valori_diversi and not contrasto:
-                if not (len(temi_com) >= 2 or (temi_com and len(tok_com) >= 3)):
-                    continue
-
-            if punteggio < 5.0:
+            if punteggio < 6.0:
                 continue
 
             if pa.get("tipo_blocco") == "tabella" or pb.get("tipo_blocco") == "tabella":
@@ -372,7 +284,17 @@ def seleziona_coppie_candidate(
             ))
 
     candidati.sort(key=lambda x: (-x[0], x[1], x[2]))
-    return [c[3] for c in candidati[:max_coppie]]
+    return [c[3] for c in candidati[:max_coppie]], len(candidati)
+
+
+def seleziona_coppie_candidate(
+    blocchi_a: list[dict],
+    blocchi_b: list[dict],
+    max_coppie: int = MAX_COPPIE_PREDEFINITO,
+) -> list[dict]:
+    """Selezione 100% deterministica (0 chiamate LLM) di coppie candidate tra documenti distinti."""
+    scelte, _ = _seleziona_coppie_con_totale(blocchi_a, blocchi_b, max_coppie=max_coppie)
+    return scelte
 
 
 def _normalizza_per_span(testo: str) -> str:
@@ -459,14 +381,32 @@ def span_presente_nel_passo(span: str, testo_passo: str) -> bool:
     return False
 
 
-def _formatta_passo_prompt(etichetta: str, p: dict, ripiego_id: str) -> str:
+def _formatta_passo_prompt(etichetta: str, p: dict, ripiego_id: str) -> tuple[str, dict | None]:
     pid = _id_passo(p, ripiego_id)
     fname = p.get("file") or "documento"
     sez = p.get("sezione") or ""
     vis = " · estratto visivo da verificare" if _passo_e_visivo(p) else ""
     meta = f"{fname} · {sez}{vis}" if sez else f"{fname}{vis}"
-    corpo = (p.get("testo") or "").strip()[:MAX_CARATTERI_PASSO]
-    return f"### {etichetta} [{pid}] ({meta})\n<<<\n{corpo}\n>>>"
+    raw = (p.get("testo") or "").strip()
+    taglio_info: dict | None = None
+    if len(raw) > MAX_CARATTERI_PASSO:
+        corpo = raw[:MAX_CARATTERI_PASSO]
+        nota_taglio = f"\n[… troncato: letti {len(corpo)} caratteri su {len(raw)}]"
+        taglio_info = {
+            "id": pid,
+            "file": fname,
+            "caratteri_letti": len(corpo),
+            "caratteri_totali": len(raw),
+            "troncato": True,
+            "avviso": (
+                f"{fname} ({pid}): letti {len(corpo)} caratteri su {len(raw)} "
+                f"(passo troncato nel confronto cross-documento)"
+            ),
+        }
+        corpo = corpo + nota_taglio
+    else:
+        corpo = raw
+    return f"### {etichetta} [{pid}] ({meta})\n<<<\n{corpo}\n>>>", taglio_info
 
 
 def _invoca_modello(chiama_modello, sistema: str, utente: str) -> tuple[dict | None, dict]:
@@ -504,9 +444,11 @@ def _invoca_modello(chiama_modello, sistema: str, utente: str) -> tuple[dict | N
 
 
 def _valuta_direzione(passo_a: dict, passo_b: dict, chiama_modello) -> dict:
+    txt_a, taglio_a = _formatta_passo_prompt("Passo A", passo_a, "A1")
+    txt_b, taglio_b = _formatta_passo_prompt("Passo B", passo_b, "B1")
+    tagli = [t for t in (taglio_a, taglio_b) if t is not None]
     utente = (
-        f"{_formatta_passo_prompt('Passo A', passo_a, 'A1')}\n\n"
-        f"{_formatta_passo_prompt('Passo B', passo_b, 'B1')}\n\n"
+        f"{txt_a}\n\n{txt_b}\n\n"
         "Confronta i due passi originali qui sopra. Compila prima 'motivazione', 'span_a' e 'span_b', "
         "poi scegli 'esito' fra: coerenti, contraddizione, non_confrontabili."
     )
@@ -520,6 +462,7 @@ def _valuta_direzione(passo_a: dict, passo_b: dict, chiama_modello) -> dict:
             "span_a_verificato": False,
             "span_b_verificato": False,
             "meta": meta,
+            "tagli": tagli,
         }
     esito_raw = str(dato.get("esito") or "").strip().lower()
     esito = esito_raw if esito_raw in ESITI_CONFRONTO else "non_confrontabili"
@@ -534,6 +477,7 @@ def _valuta_direzione(passo_a: dict, passo_b: dict, chiama_modello) -> dict:
         "span_a_verificato": span_presente_nel_passo(span_a, passo_a.get("testo") or ""),
         "span_b_verificato": span_presente_nel_passo(span_b, passo_b.get("testo") or ""),
         "meta": meta,
+        "tagli": tagli,
     }
 
 
@@ -541,10 +485,9 @@ def verifica_coppia_affiancata(
     passo_a: dict,
     passo_b: dict,
     chiama_modello,
-    doppia_direzione: bool = False,
 ) -> dict:
     """Valuta una coppia di passi originali integri con schema vincolato e verifica deterministica
-    degli span letterali. Con `doppia_direzione=True` verifica sia (A, B) sia (B, A)."""
+    degli span letterali."""
     id_a = _id_passo(passo_a, "A1")
     id_b = _id_passo(passo_b, "B1")
     visivo = _passo_e_visivo(passo_a) or _passo_e_visivo(passo_b)
@@ -553,49 +496,22 @@ def verifica_coppia_affiancata(
     tracce = [ab["meta"]] if ab["meta"] else []
     motivo_degrado = ""
 
-    if doppia_direzione:
-        ba = _valuta_direzione(passo_b, passo_a, chiama_modello)
-        if ba["meta"]:
-            tracce.append(ba["meta"])
-        # In ordine inverso (B, A): ba["span_a"] è su passo_b e ba["span_b"] è su passo_a
-        span_a = ab["span_a"] if ab["span_a_verificato"] else ba["span_b"]
-        span_b = ab["span_b"] if ab["span_b_verificato"] else ba["span_a"]
-        span_a_ok = ab["span_a_verificato"] or ba["span_b_verificato"]
-        span_b_ok = ab["span_b_verificato"] or ba["span_a_verificato"]
-        motivazione = ab["motivazione"] or ba["motivazione"]
-
-        if ab["esito"] == "contraddizione" and ba["esito"] == "contraddizione":
-            if span_a_ok and span_b_ok:
-                stato = "confermata"
-                esito_finale = "contraddizione_confermata"
-            else:
-                stato = "da_verificare"
-                esito_finale = "da_verificare"
-                motivo_degrado = "span non riscontrato nel testo originale"
-        elif ab["esito"] == "contraddizione" or ba["esito"] == "contraddizione":
+    span_a = ab["span_a"]
+    span_b = ab["span_b"]
+    span_a_ok = ab["span_a_verificato"]
+    span_b_ok = ab["span_b_verificato"]
+    motivazione = ab["motivazione"]
+    if ab["esito"] == "contraddizione":
+        if span_a_ok and span_b_ok:
+            stato = "confermata"
+            esito_finale = "contraddizione_confermata"
+        else:
             stato = "da_verificare"
             esito_finale = "da_verificare"
-            motivo_degrado = "disaccordo tra ordine diretto e inverso"
-        else:
-            stato = None
-            esito_finale = ab["esito"]
+            motivo_degrado = "span non riscontrato nel testo originale"
     else:
-        span_a = ab["span_a"]
-        span_b = ab["span_b"]
-        span_a_ok = ab["span_a_verificato"]
-        span_b_ok = ab["span_b_verificato"]
-        motivazione = ab["motivazione"]
-        if ab["esito"] == "contraddizione":
-            if span_a_ok and span_b_ok:
-                stato = "confermata"
-                esito_finale = "contraddizione_confermata"
-            else:
-                stato = "da_verificare"
-                esito_finale = "da_verificare"
-                motivo_degrado = "span non riscontrato nel testo originale"
-        else:
-            stato = None
-            esito_finale = ab["esito"]
+        stato = None
+        esito_finale = ab["esito"]
 
     return {
         "id_a": id_a,
@@ -613,6 +529,7 @@ def verifica_coppia_affiancata(
         "motivazione": motivazione,
         "da_verificare_visivo": visivo,
         "motivo_degrado": motivo_degrado,
+        "tagli": ab.get("tagli") or [],
         "tracce": tracce,
     }
 
@@ -622,23 +539,51 @@ def esegui_confronto_passi(
     blocchi_b: list[dict],
     chiama_modello,
     max_coppie: int = MAX_COPPIE_PREDEFINITO,
-    doppia_direzione: bool = False,
 ) -> dict:
     """Seleziona le coppie candidate in modo deterministico e le verifica affiancate.
-    Ritorna conflitti `CF1..CFk`, conteggi e tracce per telemetria."""
-    coppie = seleziona_coppie_candidate(blocchi_a, blocchi_b, max_coppie=max_coppie)
+    Gestisce le eccezioni per singola coppia senza mai scartare i conflitti già rilevati."""
+    coppie, coppie_candidate = _seleziona_coppie_con_totale(blocchi_a, blocchi_b, max_coppie=max_coppie)
     conflitti: list[dict] = []
     tracce: list[dict] = []
+    errori_confronto: list[dict] = []
+    passi_troncati: list[dict] = []
+    avvisi_copertura: list[str] = []
+    coppie_valutate = 0
+    coppie_fallite = 0
     visivo = False
 
-    for coppia in coppie:
-        ris = verifica_coppia_affiancata(
-            coppia["passo_a"],
-            coppia["passo_b"],
-            chiama_modello,
-            doppia_direzione=doppia_direzione,
+    if coppie_candidate > len(coppie):
+        avvisi_copertura.append(
+            f"Confronto cross-documento: selezionate {len(coppie)} coppie su {coppie_candidate} candidate "
+            f"(tetto max_coppie={max_coppie})"
         )
+
+    for coppia in coppie:
+        pa = coppia["passo_a"]
+        pb = coppia["passo_b"]
+        try:
+            ris = verifica_coppia_affiancata(pa, pb, chiama_modello)
+        except Exception as exc:  # noqa: BLE001 — conserva conflitti già trovati e segnala stato parziale
+            coppie_fallite += 1
+            err_msg = f"{type(exc).__name__}: {exc}"[:300]
+            errori_confronto.append({
+                "id_a": _id_passo(pa, "A"),
+                "id_b": _id_passo(pb, "B"),
+                "file_a": pa.get("file") or "",
+                "file_b": pb.get("file") or "",
+                "errore": err_msg,
+            })
+            if "budget superato" in str(exc).lower():
+                break
+            continue
+
+        coppie_valutate += 1
         tracce.extend(ris.pop("tracce", []))
+        for taglio in ris.pop("tagli", ()):
+            passi_troncati.append(taglio)
+            av = taglio.get("avviso")
+            if av and av not in avvisi_copertura:
+                avvisi_copertura.append(av)
         if ris["da_verificare_visivo"]:
             visivo = True
         if ris["stato"] in ("confermata", "da_verificare"):
@@ -646,9 +591,14 @@ def esegui_confronto_passi(
 
     return {
         "conflitti": conflitti,
-        "coppie_valutate": len(coppie),
+        "coppie_candidate": coppie_candidate,
+        "coppie_valutate": coppie_valutate,
+        "coppie_fallite": coppie_fallite,
+        "errori_confronto": errori_confronto,
         "confermati": sum(1 for c in conflitti if c["stato"] == "confermata"),
         "da_verificare": sum(1 for c in conflitti if c["stato"] == "da_verificare"),
         "da_verificare_visivo": visivo,
+        "passi_troncati": passi_troncati,
+        "avvisi_copertura": avvisi_copertura,
         "tracce": tracce,
     }

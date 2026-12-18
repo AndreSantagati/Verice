@@ -761,8 +761,6 @@ def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, te
                         fine["prompt_cache_hit"] = bool(dato["prompt_cache_hit"])
                     if schema:
                         fine["schema_fallback"] = False
-                    if logprobs:
-                        fine["confidenza"] = {"disponibile": False}
                     yield fine
                     return
             # Flusso chiuso senza l'evento finale: la risposta può essere incompleta.
@@ -774,8 +772,6 @@ def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, te
                     "avvisi": ["Il server ha chiuso il flusso prima della fine: risposta forse incompleta."], **extra()}
             if schema:
                 fine["schema_fallback"] = False
-            if logprobs:
-                fine["confidenza"] = {"disponibile": False}
             yield fine
             return
 

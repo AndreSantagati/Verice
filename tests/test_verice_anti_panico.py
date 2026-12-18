@@ -471,7 +471,7 @@ def test_lotto_incompleto_o_tagliato_si_dice_con_la_causa(libreria, monkeypatch)
         return '{"revisioni": [{"id": "F6", "stato": "conf', {"motivo": "length",
                                                               "avvisi": [motori.AVVISO_RISPOSTA_TAGLIATA]}
     monkeypatch.setattr(SC, "chat_completa", modello)
-    ev = list(SC.esegui(OLLAMA, "m", f"```python\nimport os\n{VULNERABILE}\n```", {}, libreria, num_ctx=8192))
+    ev = list(SC.esegui(OLLAMA, "m", f"```python\nimport os\n{VULNERABILE}\n```", {"analisi": "con_ia"}, libreria, num_ctx=8192))
     fine, ris = ev[-1], json.loads(next(a["contenuto"] for a in ev[-1]["artefatti"] if a["nome"].endswith(".json")))
     rev = ris["revisione_ia"]
     assert rev["lotti"] >= 2 and rev["lotti_incompleti"] == 1 and rev["lotti_falliti"] == rev["lotti"] - 1

@@ -42,10 +42,73 @@ _RE_MARCATORE_TAB_TESTO = re.compile(r"\[Tabella\s+(T\d+)\b", re.IGNORECASE)
 _RE_MARCATORE_FIG_TESTO = re.compile(r"\[Figura\s+(IMG\d+)\b", re.IGNORECASE)
 _RE_FILE_DOC = re.compile(r"\b([\w.-]+\.(?:pdf|md|txt|docx|xlsx|csv|json|ya?ml))\b", re.IGNORECASE)
 _RE_PAG_CITATA = re.compile(r"\bpag\.?\s*(\d+)\b", re.IGNORECASE)
+_RE_NUM_CORE = r"(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+_RE_NUMERO_STRETTO = re.compile(rf"(?<![0-9.,])({_RE_NUM_CORE})(?![0-9]|[.,][0-9])")
 _RE_VALORE_NUM_UNITA = re.compile(
-    r"\b(\d+(?:[.,]\d+)?)\s*(?:giorni|giorno|ore|ora|minuti|minuto|secondi|secondo|mesi|mese|anni|anno|%)\b",
+    rf"(?:"
+    rf"(?P<val_pre>€|\$|£|(?<![A-Za-z])(?:eur|usd))\s*(?<![0-9.,])(?P<num_pre>{_RE_NUM_CORE})(?![0-9]|[.,][0-9])"
+    rf"|"
+    rf"(?<![0-9.,])(?P<num>{_RE_NUM_CORE})(?![0-9]|[.,][0-9])\s*"
+    rf"(?P<unita>%|€|\$|£|(?:giorni|giorno|days?|ore|ora|hours?|minuti|minuto|min|minutes?|"
+    rf"secondi|secondo|sec|seconds?|mesi|mese|months?|anni|anno|years?|"
+    rf"caratteri|carattere|euro|eur|usd|gb|mb|kb|tb|bit|bits)\b)"
+    rf")",
     re.IGNORECASE,
 )
+
+
+def _normalizza_numeri_varianti(raw_num: str) -> set[str]:
+    """Restituisce le forme canoniche di un numero (gestendo virgola/punto decimale e migliaia)."""
+    s = (raw_num or "").strip()
+    if not s:
+        return set()
+    varianti = {s}
+
+    def _fmt(v: float) -> str:
+        return str(int(v)) if v.is_integer() else f"{v:g}"
+
+    if "." in s and "," in s:
+        if s.rfind(",") > s.rfind("."):
+            # Formato europeo: 1.250,50
+            cand = s.replace(".", "").replace(",", ".")
+        else:
+            # Formato anglosassone: 1,250.50
+            cand = s.replace(",", "")
+        try:
+            varianti.add(_fmt(float(cand)))
+        except ValueError:
+            pass
+    elif "," in s:
+        if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+", s):
+            varianti.add(s.replace(",", ""))
+        try:
+            varianti.add(_fmt(float(s.replace(",", "."))))
+        except ValueError:
+            pass
+    elif "." in s:
+        if re.fullmatch(r"[1-9]\d{0,2}(?:\.\d{3})+", s):
+            varianti.add(s.replace(".", ""))
+        try:
+            varianti.add(_fmt(float(s)))
+        except ValueError:
+            pass
+    else:
+        try:
+            varianti.add(str(int(s)))
+        except ValueError:
+            pass
+    return varianti
+
+
+def _numeri_nel_testo(testo: str) -> tuple[set[str], set[str]]:
+    """Estrae tutti i numeri con confini stretti da ``testo``: ``(raw_set, varianti_normalizzate)``."""
+    raw_set: set[str] = set()
+    norm_set: set[str] = set()
+    for m in _RE_NUMERO_STRETTO.finditer(testo or ""):
+        g = m.group(1)
+        raw_set.add(g)
+        norm_set.update(_normalizza_numeri_varianti(g))
+    return raw_set, norm_set
 
 _LIBRERIA_SICUREZZA: UV.Libreria | None = None
 
@@ -178,6 +241,7 @@ def aggiorna_indice_documenti(cartella_sorgente: str | Path, cartella_cache: str
         "sigle_indicizzate": sigle_idx,
         "etichette_indicizzate": etichette_idx,
         "avvisi": indice.get("avvisi") or [],
+        "avvisi_copertura": indice.get("avvisi_copertura") or [],
         "statistiche": indice.get("statistiche") or {"da_cache": 0, "aggiornati": 0, "rimossi": 0},
     }
 
@@ -226,6 +290,10 @@ def recupera_mirato(
     """Recupero mirato ibrido (match esatto sigle/riferimenti + BM25 + RRF embedding opzionale)
     con espansione a 1 salto."""
     nodi = indice.get("nodi") or []
+    avvisi_copertura: list[str] = []
+    for av in indice.get("avvisi_copertura") or ():
+        if av and av not in avvisi_copertura:
+            avvisi_copertura.append(av)
     if not nodi or budget_caratteri <= 0:
         return {
             "blocchi": [],
@@ -234,6 +302,13 @@ def recupera_mirato(
             "rimandi_aggiunti": [],
             "fonti_ammesse": [],
             "modalita_recupero": "bm25_1salto",
+            "avvisi_copertura": avvisi_copertura,
+            "copertura": {
+                "blocchi_selezionati": 0,
+                "blocchi_totali": len(nodi),
+                "blocchi_troncati": 0,
+                "avvisi": avvisi_copertura,
+            },
         }
 
     nodi_per_id = {n["id"]: n for n in nodi}
@@ -270,6 +345,11 @@ def recupera_mirato(
             parti_testo.append(formattato)
             usati += sep + len(formattato)
             scelti_set.add(nid)
+            av_n = list(n.get("avvisi_copertura") or ())
+            for av in av_n:
+                if av and av not in avvisi_copertura:
+                    avvisi_copertura.append(av)
+            testo_n = n.get("testo") or ""
             blocchi.append({
                 "bid": bid,
                 "id": nid,
@@ -277,12 +357,18 @@ def recupera_mirato(
                 "tipo_blocco": tipo_b,
                 "colonne": list(n.get("colonne") or ()),
                 "n_righe": int(n.get("n_righe") or 0),
+                "righe_lette": int(n.get("righe_lette") or n.get("n_righe") or 0),
+                "righe_totali": int(n.get("righe_totali") or n.get("n_righe") or 0),
+                "caratteri_letti": int(n.get("caratteri_letti") or len(testo_n)),
+                "caratteri_totali": int(n.get("caratteri_totali") or len(testo_n)),
+                "troncato": bool(n.get("troncato", False)),
+                "avvisi_copertura": av_n,
                 "da_verificare": da_ver,
                 "file": n["file"],
                 "sezione": n["sezione"],
                 "pagina": n.get("pagina") or "",
                 "ruolo": ruolo,
-                "testo": n.get("testo") or "",
+                "testo": testo_n,
             })
             return True
         if forza_taglio and budget_caratteri - usati - sep >= 160:
@@ -291,7 +377,19 @@ def recupera_mirato(
             coda = "\n[… troncato per budget]"
             disp = budget_caratteri - usati - sep - len(testa) - len(coda)
             if disp >= 60:
-                ridotto = (n.get("testo") or "")[:disp].rstrip()
+                testo_orig = n.get("testo") or ""
+                ridotto = testo_orig[:disp].rstrip()
+                car_tot = max(int(n.get("caratteri_totali") or len(testo_orig)), len(testo_orig))
+                av_n = list(n.get("avvisi_copertura") or ())
+                av_taglio = (
+                    f"{n['file']} ({n['sezione']}): letti {len(ridotto)} caratteri su {car_tot} "
+                    f"(blocco troncato per budget)"
+                )
+                if av_taglio not in av_n:
+                    av_n.append(av_taglio)
+                for av in av_n:
+                    if av and av not in avvisi_copertura:
+                        avvisi_copertura.append(av)
                 parti_testo.append(testa + ridotto + coda)
                 usati = budget_caratteri
                 scelti_set.add(nid)
@@ -302,6 +400,12 @@ def recupera_mirato(
                     "tipo_blocco": tipo_b,
                     "colonne": list(n.get("colonne") or ()),
                     "n_righe": int(n.get("n_righe") or 0),
+                    "righe_lette": int(n.get("righe_lette") or n.get("n_righe") or 0),
+                    "righe_totali": int(n.get("righe_totali") or n.get("n_righe") or 0),
+                    "caratteri_letti": len(ridotto),
+                    "caratteri_totali": car_tot,
+                    "troncato": True,
+                    "avvisi_copertura": av_n,
                     "da_verificare": da_ver,
                     "file": n["file"],
                     "sezione": n["sezione"],
@@ -341,6 +445,13 @@ def recupera_mirato(
         "rimandi_aggiunti": rimandi_aggiunti,
         "fonti_ammesse": fonti_ammesse,
         "modalita_recupero": modalita_recupero,
+        "avvisi_copertura": avvisi_copertura,
+        "copertura": {
+            "blocchi_selezionati": len(blocchi),
+            "blocchi_totali": len(nodi),
+            "blocchi_troncati": sum(1 for b in blocchi if b.get("troncato")),
+            "avvisi": avvisi_copertura,
+        },
     }
 
 
@@ -605,7 +716,7 @@ def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict]) ->
             if etichetta not in citazioni_certe:
                 citazioni_certe.append(etichetta)
 
-    # Verifica leggera sui valori numerici esplicitamente associati a una tabella citata nella frase
+    # Verifica rigorosa sui valori numerici esplicitamente associati a una tabella citata nella frase
     for frase in re.split(r"(?<=[.!?])\s+|\n+", testo or ""):
         tags_tab = list(dict.fromkeys(
             m.group(1).upper()
@@ -615,11 +726,13 @@ def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict]) ->
         if len(tags_tab) != 1:
             continue
         tid = tags_tab[0]
-        testo_tab = (mappa[tid].get("testo") or "").lower()
+        testo_tab = mappa[tid].get("testo") or ""
+        raw_tab, norm_tab = _numeri_nel_testo(testo_tab)
         for mv in _RE_VALORE_NUM_UNITA.finditer(frase):
-            val_num = mv.group(1)
-            if val_num not in testo_tab:
-                voce = {"tabella": f"[{tid}]", "valore": mv.group(0)}
+            val_num = mv.group("num_pre") or mv.group("num") or ""
+            varianti = _normalizza_numeri_varianti(val_num)
+            if val_num not in raw_tab and not (varianti & norm_tab):
+                voce = {"tabella": f"[{tid}]", "valore": mv.group(0).strip()}
                 if voce not in valori_tabella_non_riscontrati:
                     valori_tabella_non_riscontrati.append(voce)
 

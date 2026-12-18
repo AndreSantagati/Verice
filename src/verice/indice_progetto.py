@@ -51,6 +51,8 @@ _DELIMITATORE_FILE = re.compile(r"(?m)^([ \t]*)(--- (?:File (?:di progetto|alleg
 _RE_PAGINA = re.compile(r"^\[Pagina\s+(\d+)\]$")
 _RE_BLOCCO_TABELLA = re.compile(r"^\[Tabella\s+(T\d+)(?:\s*·\s*(.+?))?\]$", re.IGNORECASE)
 _RE_BLOCCO_FIGURA = re.compile(r"^\[Figura\s+(IMG\d+)(?:\s*·\s*(.+?))?\]$", re.IGNORECASE)
+_RE_NOTA_COPERTURA = re.compile(r"^>\s*⚠\s*Copertura:\s*(.+)$", re.MULTILINE)
+_RE_RIGHE_COPERTURA = re.compile(r"lette\s+(\d+)\s+righe\s+su\s+(\d+)", re.IGNORECASE)
 _RE_PAGINA_IN_META = re.compile(r"\bPagina\s+(\d+)\b", re.IGNORECASE)
 _RE_ID_STRUTT = re.compile(r"(?<!\w)\[?(T\d+|IMG\d+)\]?(?!\w)")
 _RE_MD_TITOLO = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
@@ -564,6 +566,7 @@ def spezza_documento(doc_id: str, nome_file: str, testo: str) -> dict:
     nodi: list[dict] = []
     titoli_toc: list[dict] = []
     pila: list[tuple[int, str]] = []  # (livello, node_id)
+    avvisi_doc: list[str] = []
     contatore = 0
     cont_testo = 0
 
@@ -575,15 +578,47 @@ def spezza_documento(doc_id: str, nome_file: str, testo: str) -> dict:
         padre_sezione = pila[-1][1] if pila else None
 
         testo_sez = sez["testo"] or sez["titolo"]
+        caratteri_totali_sez = len(testo_sez)
+        avvisi_sez: list[str] = []
+        for av_m in _RE_NOTA_COPERTURA.findall(testo_sez):
+            av_s = av_m.strip()
+            if av_s and av_s not in avvisi_sez:
+                avvisi_sez.append(av_s)
+
+        troncato_caratteri = False
         if tipo_blocco in ("tabella", "figura"):
-            # Blocco atomico: mai spezzato a metà entro il tetto di sicurezza
-            parti = [testo_sez[:MAX_CARATTERI_BLOCCO_ATOMICO]]
+            # Blocco atomico: mai spezzato a metà entro il tetto di sicurezza, ma ogni taglio è dichiarato
+            if caratteri_totali_sez > MAX_CARATTERI_BLOCCO_ATOMICO:
+                parte_atomica = testo_sez[:MAX_CARATTERI_BLOCCO_ATOMICO]
+                troncato_caratteri = True
+                av_taglio = (
+                    f"{nome_file} ({sez['titolo']}): letti {len(parte_atomica)} caratteri su "
+                    f"{caratteri_totali_sez} (blocco troncato per limite di sicurezza)"
+                )
+                if av_taglio not in avvisi_sez:
+                    avvisi_sez.append(av_taglio)
+            else:
+                parte_atomica = testo_sez
+            parti = [parte_atomica]
             chiavi = _chiavi_blocco_atomico(tipo_blocco, sez["id_provenienza"], sez.get("meta_atomico") or "")
         else:
             parti = _dividi_testo_lungo(testo_sez)
             chiavi = _chiavi_da_titolo(sez["titolo"])
 
+        for av_s in avvisi_sez:
+            if av_s not in avvisi_doc:
+                avvisi_doc.append(av_s)
+
         colonne, n_righe = _estrai_meta_tabella_md(testo_sez) if tipo_blocco == "tabella" else ([], 0)
+        righe_lette = n_righe
+        righe_totali = n_righe
+        for av_s in avvisi_sez:
+            m_rig = _RE_RIGHE_COPERTURA.search(av_s)
+            if m_rig:
+                righe_lette = int(m_rig.group(1))
+                righe_totali = max(righe_totali, int(m_rig.group(2)))
+        nodo_troncato = bool(troncato_caratteri or avvisi_sez or (righe_lette < righe_totali))
+
         id_primario = None
         for idx_p, parte in enumerate(parti, 1):
             contatore += 1
@@ -615,6 +650,12 @@ def spezza_documento(doc_id: str, nome_file: str, testo: str) -> dict:
                 "id_provenienza": id_prov,
                 "colonne": colonne if idx_p == 1 else [],
                 "n_righe": n_righe if idx_p == 1 else 0,
+                "righe_lette": righe_lette if idx_p == 1 else 0,
+                "righe_totali": righe_totali if idx_p == 1 else 0,
+                "caratteri_letti": len(parte),
+                "caratteri_totali": caratteri_totali_sez if len(parti) == 1 else len(parte),
+                "troncato": nodo_troncato if idx_p == 1 else False,
+                "avvisi_copertura": list(avvisi_sez) if idx_p == 1 else [],
                 "da_verificare": bool(sez.get("da_verificare", False)),
                 "testo": parte,
             })
@@ -627,6 +668,8 @@ def spezza_documento(doc_id: str, nome_file: str, testo: str) -> dict:
         "titoli": titoli_toc[:40],
         "nodi": nodi,
         "testo_intero": testo_norm,
+        "troncato": bool(avvisi_doc),
+        "avvisi_copertura": avvisi_doc,
     }
 
 
@@ -836,12 +879,20 @@ def aggiorna_indice(progetto: dict, cartella_progetto: Path) -> dict:
         )
 
     tutti_nodi = [n for d in documenti for n in d.get("nodi", [])]
+    avvisi_copertura: list[str] = []
+    for d in documenti:
+        for av_c in d.get("avvisi_copertura") or ():
+            if av_c and av_c not in avvisi_copertura:
+                avvisi_copertura.append(av_c)
+            if av_c and av_c not in avvisi:
+                avvisi.append(av_c)
     grafo = costruisci_grafo(tutti_nodi)
     return {
         "documenti": documenti,
         "nodi": tutti_nodi,
         "grafo": grafo,
         "avvisi": avvisi,
+        "avvisi_copertura": avvisi_copertura,
         "statistiche": {"da_cache": da_cache, "aggiornati": aggiornati, "rimossi": rimossi},
     }
 
@@ -1216,11 +1267,17 @@ def seleziona_contesto(
             coda = f"\n[… passaggio abbreviato per limite di spazio]\n--- Fine file: {n['file']} ---"
             disp = spazio_resid - sep - len(testa) - len(coda)
             if disp >= 80:
-                corpo = _neutralizza_delimitatori(n.get("testo") or "")[:disp]
+                testo_orig = _neutralizza_delimitatori(n.get("testo") or "")
+                corpo = testo_orig[:disp]
                 blocchi_passaggi.append(testa + corpo + coda)
                 scelti_id.append(nid)
                 scelti_set.add(nid)
                 spazio_resid = 0
+                if len(corpo) < len(testo_orig):
+                    avvisi.append(
+                        f"{n['file']} ({n['sezione']}): letti {len(corpo)} caratteri su {len(testo_orig)} "
+                        f"(passaggio abbreviato per budget)"
+                    )
                 return True
         return False
 

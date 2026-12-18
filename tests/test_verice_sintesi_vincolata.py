@@ -278,7 +278,8 @@ def test_motori_ollama_riceve_format_schema_json_e_degrada_logprobs():
         )
     assert testo == '{"ok": true}'
     assert catturati[0]["format"] == schema
-    assert fine["confidenza"] == {"disponibile": False}
+    assert "logprobs" not in catturati[0]
+    assert "confidenza" not in fine
     assert fine["prompt_tokens"] == 120 and fine["eval_tokens"] == 15
     assert fine["durata_ms"] == 800.0 and fine["tok_s"] == 30.0
     assert fine["schema_fallback"] is False

@@ -15,7 +15,7 @@ import io
 import os
 import re
 
-from . import tabelle_doc
+from . import figure_doc, tabelle_doc
 
 ESTENSIONI_TESTO = frozenset({
     ".txt", ".md", ".markdown", ".py", ".js", ".ts", ".jsx", ".tsx", ".json", ".csv", ".log",
@@ -210,6 +210,36 @@ def _taglia(testo: str, massimo: int) -> tuple[str, bool]:
     return testo[:massimo], True
 
 
+def _rileva_avvisi_figure(nome: str, est: str, dati: bytes) -> tuple[int, list[str]]:
+    """Rilevamento deterministico (zero Vision, zero rendering) delle immagini/figure non lette."""
+    if est not in (".docx", ".pdf"):
+        return 0, []
+    try:
+        rilev = (
+            figure_doc.rileva_figure_docx(nome, dati)
+            if est == ".docx"
+            else figure_doc.rileva_figure_pdf(nome, dati, renderizza_scansioni=False)
+        )
+    except Exception:  # noqa: BLE001 — mai bloccare l'estrazione del testo per un errore sul media
+        return 0, []
+    n_fig = int(rilev.get("figure_rilevate") or 0)
+    pag_fig = sorted({int(p) for p in (rilev.get("pagine_con_figure") or ()) if isinstance(p, int)})
+    pag_scan = sorted({int(p) for p in (rilev.get("pagine_scansionate") or ()) if isinstance(p, int)})
+    avvisi: list[str] = []
+    if n_fig > 0:
+        dettaglio_pag = f" (pag. {', '.join(str(p) for p in pag_fig[:8])})" if pag_fig else ""
+        if n_fig == 1:
+            avvisi.append(f"«{nome}»: rilevata 1 immagine non letta{dettaglio_pag}.")
+        else:
+            avvisi.append(f"«{nome}»: rilevate {n_fig} immagini non lette{dettaglio_pag}.")
+    if pag_scan:
+        pags = ", ".join(str(p) for p in pag_scan[:8])
+        avvisi.append(
+            f"«{nome}»: rilevate pagine scansionate o a bassa densità di testo (pag. {pags})."
+        )
+    return n_fig, avvisi
+
+
 def _estrai_xlsx(nome: str, dati: bytes) -> tuple[str, list[dict]]:
     try:
         return tabelle_doc.estrai_xlsx_strutturato(nome, dati)
@@ -289,8 +319,13 @@ def estrai_allegato(
             for av in tab.get("avvisi_copertura") or ():
                 if av and av not in avvisi_cop:
                     avvisi_cop.append(av)
+        n_fig, avvisi_fig = _rileva_avvisi_figure(sicuro, est, dati)
+        for av in avvisi_fig:
+            if av and av not in avvisi_cop:
+                avvisi_cop.append(av)
         if avviso and avviso not in avvisi_cop:
             avvisi_cop.append(avviso)
+        risultato["figure_rilevate"] = n_fig
         risultato["avvisi_copertura"] = avvisi_cop
     return risultato
 
@@ -331,6 +366,18 @@ def prepara_allegati(allegati: list[dict], testo_utente: str = "") -> tuple[str,
             )
             if msg not in avvisi:
                 avvisi.append(msg)
+        avvisi_voce = voce.get("avvisi_copertura")
+        if isinstance(avvisi_voce, list):
+            for av_c in avvisi_voce[:10]:
+                if isinstance(av_c, str):
+                    pulito = av_c.replace("\x00", "").strip()[:300]
+                    if pulito and pulito not in avvisi:
+                        avvisi.append(pulito)
+        else:
+            for m_cop in re.finditer(r"(?m)^>\s*⚠\s*Copertura:\s*(.+)$", testo):
+                pulito = m_cop.group(1).strip()[:300]
+                if pulito and pulito not in avvisi:
+                    avvisi.append(pulito)
         if est in LINGUE_CODICE:
             blocchi.append(_recinto(testo, f"{LINGUE_CODICE[est]} file={sicuro}"))
         else:

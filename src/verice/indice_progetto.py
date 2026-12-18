@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import allegati
 
-VERSIONE_INDICE = 1
+VERSIONE_INDICE = 2
 MAX_FILE_CARTELLA = 200
 MAX_VOCI_SCANSIONE = 8000
 MAX_CARATTERI_FILE_PROGETTO = 3_000_000
@@ -784,10 +784,24 @@ def aggiorna_indice(progetto: dict, cartella_progetto: Path) -> dict:
                 return doc
             except (OSError, ValueError):
                 pass
-        testo = estrai_fn()
+        estratto_raw = estrai_fn()
+        if estratto_raw is None:
+            return None
+        if isinstance(estratto_raw, tuple):
+            testo, avvisi_extra = estratto_raw
+        else:
+            testo, avvisi_extra = estratto_raw, []
         if testo is None:
             return None
         doc = spezza_documento(doc_id, nome, testo)
+        if avvisi_extra:
+            av_doc = list(doc.get("avvisi_copertura") or [])
+            for av_e in avvisi_extra:
+                if av_e and av_e not in av_doc:
+                    av_doc.append(av_e)
+            doc["avvisi_copertura"] = av_doc
+            if av_doc:
+                doc["troncato"] = True
         _scrivi_atomico(file_doc, json.dumps(doc, ensure_ascii=False))
         manifest_nuovo[chiave] = {
             "doc_id": doc_id, "nome": nome, "mtime_ns": mtime_ns, "size": size,
@@ -840,7 +854,7 @@ def aggiorna_indice(progetto: dict, cartella_progetto: Path) -> dict:
                         numera_pagine=True,
                         includi_struttura=usa_struttura,
                     )
-                    return estr["testo"]
+                    return estr["testo"], list(estr.get("avvisi_copertura") or [])
 
                 try:
                     doc = _carica_o_ricostruisci(

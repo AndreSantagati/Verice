@@ -74,8 +74,21 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         corpo = await corpo_json(request, srv.MAX_CORPO_ALLEGATO)
         dati = base64_file(corpo)
         try:
-            return await run_in_threadpool(allegati.estrai_allegato, corpo["nome"], dati)
+            estr = await run_in_threadpool(allegati.estrai_allegato, corpo["nome"], dati, includi_struttura=True)
         except allegati.ErroreAllegato as e:
             raise HTTPException(e.stato_http, str(e))
+        risposta = {
+            "nome": estr["nome"],
+            "estensione": estr["estensione"],
+            "testo": estr["testo"],
+            "caratteri": estr["caratteri"],
+            "troncato": estr["troncato"],
+            "avviso": estr["avviso"],
+        }
+        if estr.get("avvisi_copertura"):
+            risposta["avvisi_copertura"] = estr["avvisi_copertura"]
+        if estr.get("figure_rilevate"):
+            risposta["figure_rilevate"] = estr["figure_rilevate"]
+        return risposta
 
     return router

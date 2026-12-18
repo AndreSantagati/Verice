@@ -1357,7 +1357,7 @@ def test_immagini_chip_miniatura_rimozione_incolla_invio_e_badge_senza_errori(pa
     esito = json.loads(pagina.valuta(ASPETTA_JS + f"""(async () => {{
       const byte = Uint8Array.from(atob("{PNG_1X1}"), (c) => c.charCodeAt(0));
       const png = (n) => new File([byte], n, {{ type: "image/png" }});
-      const r = {{ accetta: $("#allega-input").accept.includes(".webp") }};
+      const r = {{ accetta: $("#allega-input").accept.includes(".webp") && $("#allega-input").accept.includes(".xlsx") && $("#allega-input").accept.includes(".csv") }};
       impostaModo("vuln_scanner");
       await leggiFileAllegati([png("fuori.png")]);
       r.notaFuori = $("#nota").textContent; r.chipFuori = stato.immagini.length;

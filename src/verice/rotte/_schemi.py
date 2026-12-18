@@ -15,6 +15,7 @@ class AllegatoChat(BaseModel):
     nome: str
     testo: str
     troncato: bool = False
+    avvisi_copertura: list[str] = []
 
 
 class ImmagineChat(BaseModel):

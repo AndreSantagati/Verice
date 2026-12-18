@@ -1322,9 +1322,9 @@ async function apriProgetto(pid) {
       <div class="pd-testa"><b>File di progetto</b> <span class="pd-conta" id="pd-file-conta"></span></div>
       <div id="pd-file-elenco"></div>
       <div class="pd-aggiungi">
-        <input type="file" id="pd-file-input" multiple hidden accept=".txt,.md,.markdown,.csv,.json,.log,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.toml,.ini,.cfg,.conf,.sql,.sh,.pdf,.docx">
+        <input type="file" id="pd-file-input" multiple hidden accept=".txt,.md,.markdown,.csv,.json,.log,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.toml,.ini,.cfg,.conf,.sql,.sh,.pdf,.docx,.xlsx">
         <button type="button" class="bottone secondario" id="pd-file-aggiungi">Aggiungi file</button>
-        <span class="pd-aiuto">oppure trascinali qui · testo, codice, PDF o Word · al massimo ${MAX_FILE_PROGETTO} file</span>
+        <span class="pd-aiuto">oppure trascinali qui · testo, codice, CSV, PDF, Word o Excel · al massimo ${MAX_FILE_PROGETTO} file</span>
       </div>
     </div>
     <div class="pd-nota" id="pd-nota" role="status"></div>
@@ -1663,7 +1663,10 @@ async function leggiFileAllegati(files) {
           body: JSON.stringify({ nome: f.name, contenuto_b64: await fileABase64(f) }),
         });
         stato.allegati.push({ ...d, byte: f.size });
-        if (d.avviso) avvisi.push(d.avviso);
+        if (d.avviso && !avvisi.includes(d.avviso)) avvisi.push(d.avviso);
+        for (const av of d.avvisi_copertura || []) {
+          if (av && !avvisi.includes(av)) avvisi.push(av);
+        }
       } catch (e) {
         avvisi.push(`File non allegato (${f.name}): ${e.message}`);
       }
@@ -2439,7 +2442,10 @@ async function invia() {
   try {
     const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", "X-Verice": "1" }, signal: stato.inCorso.signal,
       body: JSON.stringify({ conversazione: conv.id, testo, modo: v.id, selezione, opzioni: scelteDi(v),
-        allegati: allegatiInviati.map((a) => ({ nome: a.nome, testo: a.testo, troncato: !!a.troncato })),
+        allegati: allegatiInviati.map((a) => ({
+          nome: a.nome, testo: a.testo, troncato: !!a.troncato,
+          avvisi_copertura: Array.isArray(a.avvisi_copertura) ? a.avvisi_copertura : [],
+        })),
         immagini: immaginiInviate.map((a) => ({ nome: a.nome, mime: a.mime, contenuto_b64: a.b64 })),
         ragionamento: ragiona, ...scelta, keep_alive: keepAlive() }) });
     if (!r.ok) {

@@ -301,6 +301,8 @@ def chiudi_alla_fine(stato) -> None:
     ancora aperta (con --resta-aperto non è registrata e resta), poi scarica i modelli usati da Ollama.
     Un secondo Ctrl+C durante la chiusura della finestra non salta lo scarico."""
     sessione = getattr(stato, "sessione", None)
+    if getattr(stato, "sottofondo", None) is not None:
+        stato.sottofondo.chiudi()               # prima dello scarico: non deve ricaricare un modello
     try:
         if sessione is not None:
             sessione.chiudi_finestra()

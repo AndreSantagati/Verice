@@ -185,10 +185,13 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         rileva_ram_libera=rileva_ram_libera,
     )
     registra_rotte(app, ctx)
+    _motori.ATTIVITA.al_primo_piano = ctx.sottofondo.cedi
+    ctx.riprendi_prove()
 
     app.state.sessione = sessione
     app.state.registro = registro
     app.state.memoria = memoria
+    app.state.sottofondo = ctx.sottofondo
     app.state.download = ctx.download
     app.state.artefatti = artefatti
     app.state.registratore_llm = registratore_llm

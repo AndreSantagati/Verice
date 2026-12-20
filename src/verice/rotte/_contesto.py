@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request
 
-from .. import allegati, calibrazione, catalogo_remoto, hardware, prova_avvio, titoli
+from .. import allegati, calibrazione, catalogo_remoto, hardware, prova_avvio, prove_lunghe, titoli
 from .. import vestiti as V
 from ..artefatti import Artefatti
 from ..conversazioni import Archivio
@@ -25,6 +25,7 @@ from ..motori import (KEEP_ALIVE_AMMESSI, SERVER_NOTI, Motore, esperti_in_ram, k
 from ..progetti import Progetti, budget_caratteri
 from ..registratore_llm import RegistratoreLLM
 from ..sessione import Sessione
+from ..sottofondo import ASPETTA, PRONTO, TOGLI, Sottofondo
 from ._schemi import (AllegatoChat, ImmagineChat, RichiestaCalibrazione, RichiestaChat,
                       RichiestaConversazione, RichiestaLavoro, RichiestaMemoria,
                       RichiestaProgetto, RichiestaProva, RichiestaRevisioneAmbigui, RichiestaScarica,
@@ -151,6 +152,11 @@ class ContestoApp:
     calibrazione_stato: dict = field(default_factory=lambda: {"lock": threading.Lock(), "corrente": None, "modelli": None, "prova": None})
     cache_motori_sicurezza: dict = field(default_factory=lambda: {"scadenza": 0.0, "dati": None})
     lock_motori_sicurezza: threading.Lock = field(default_factory=threading.Lock)
+    sottofondo: Sottofondo | None = None
+
+    def __post_init__(self):
+        if self.sottofondo is None:
+            self.sottofondo = Sottofondo(self.lavora_sottofondo, self.posto_sottofondo)
 
     def docker_stato(self) -> tuple[bool, str]:
         if self.docker is not None:
@@ -253,11 +259,119 @@ class ContestoApp:
                                        if p.get("finestra_max")}
 
     def ferma_prova(self) -> None:
-        """Interrompe la prova di avvio in corso: la precedenza è di chi usa Verice."""
+        """Interrompe la prova di avvio in corso e quelle in sottofondo: la precedenza è di chi usa Verice."""
         with self.calibrazione_stato["lock"]:
             controllo = self.calibrazione_stato.get("prova")
         if controllo is not None:
             controllo.annulla()
+        self.sottofondo.cedi()
+
+    # ---------- prove lunghe in sottofondo ----------
+
+    def _ollama_con(self, modello: str) -> tuple[list[Motore], Motore | None, str]:
+        """(gli Ollama accesi, quello che ha `modello`, il nome com'è scritto lì). La coda può avere il nome
+        normalizzato con cui il file della calibrazione indicizza le voci."""
+        accesi = [m for m in self.scopri_motori() if m.tipo == "ollama"]
+        for m in accesi:
+            for n in m.modelli:
+                if calibrazione.normalizza(n) == calibrazione.normalizza(modello):
+                    return accesi, m, n
+        return accesi, None, modello
+
+    def finestre_lunghe(self, motore: Motore, modello: str) -> list[int]:
+        """Le finestre in cui `modello` può fare le prove lunghe: ci sta secondo la stima, e la prova di avvio
+        non ha trovato un limite più basso. Serve la cache riempita da consiglio()."""
+        with self.lock_cache:
+            voce = self.cache["modelli"].get((motore.url, modello))
+        if voce is None or hardware.analizza_tag(modello, voce["info"])["non_generativo"]:
+            return []
+        p = self.prove_avvio(motore).get(calibrazione.normalizza(modello)) or {}
+        if p.get("esito") == "non_parte":
+            return []
+        limite = p.get("finestra_fluida") or p.get("finestra_max") or max(prove_lunghe.FINESTRE.values())
+        return [f for f in prova_avvio.finestre_da_provare(
+            lambda f: hardware.dove_gira(voce, self.hw(), f, self.kv()["tipo"]) != "non_entra",
+            hardware.analizza_tag(modello, voce["info"])["contesto"])
+            if f <= limite and f in prove_lunghe.FINESTRE.values()]
+
+    def prove_da_fare(self, modello: str, digest: str) -> bool:
+        v = calibrazione.voce(self.dati, modello) or {}
+        return calibrazione.stato_voce(v, digest) != "calibrato" or \
+            len(calibrazione.prove_lunghe_di(v, digest)) < len(calibrazione.PROVE_LUNGHE)
+
+    def accoda_prove(self, motore: Motore, modelli: list[str], da_capo: bool = False) -> None:
+        for n in modelli:
+            calibrazione.segna_attesa(self.dati, n, True, (motore.digests or {}).get(n, ""), da_capo=da_capo)
+        self.sottofondo.accoda(modelli)
+
+    def riprendi_prove(self) -> None:
+        """All'avvio: le prove rimaste a metà quando Verice si è chiuso."""
+        self.sottofondo.accoda([n for n, v in calibrazione.leggi(self.dati)["modelli"].items()
+                                if calibrazione.lunghe_in_attesa(v)])
+
+    def ferma_sottofondo(self) -> None:
+        """«Ferma»: si toglie tutto dalla coda, anche per i prossimi avvii. Le prove già finite restano."""
+        for n in self.sottofondo.svuota():
+            v = calibrazione.voce(self.dati, n) or {}
+            calibrazione.segna_attesa(self.dati, n, False, (v.get("prove_lunghe") or {}).get("digest") or "")
+
+    def posto_sottofondo(self, modello: str) -> str:
+        with self.calibrazione_stato["lock"]:
+            if self.calibrazione_stato["corrente"] is not None:
+                return ASPETTA
+        accesi, motore, _nome = self._ollama_con(modello)
+        if not accesi:
+            return ASPETTA
+        if motore is None:
+            return TOGLI
+        # Un modello caricato che Verice non ha usato è di un altro programma: caricarne un secondo gli
+        # toglierebbe la memoria a metà lavoro, e falserebbe le misure.
+        miei = {calibrazione.normalizza(n) for u, n in self.memoria.usati() if u == motore.url}
+        altrui = [v["nome"] for v in self.in_memoria(motore)["modelli"] if calibrazione.normalizza(v["nome"]) not in miei]
+        return ASPETTA if altrui else PRONTO
+
+    def lavora_sottofondo(self, modello: str, controllo, avanza) -> None:
+        """Le micro-prove, se mancano, poi le prove lunghe non ancora fatte. Senza le prime le seconde non
+        conterebbero: nel confronto fra modelli entra solo chi ha il punteggio breve."""
+        self.consiglio()                             # riempie la cache con i metadati che servono alla stima
+        _accesi, motore, modello = self._ollama_con(modello)
+        if motore is None:
+            return
+        digest = (motore.digests or {}).get(modello, "")
+        finestre = self.finestre_lunghe(motore, modello)
+        if not finestre:
+            calibrazione.segna_attesa(self.dati, modello, False, digest)
+            return
+        pulito = Motore(motore.tipo, motore.nome, motore.url)
+        pulito.keep_alive = keep_alive_ollama(hardware.keep_alive_predefinito(self.hw()))
+        gia_caricato = any(calibrazione.normalizza(v["nome"]) == calibrazione.normalizza(modello)
+                           for v in self.in_memoria(motore)["modelli"])
+
+        def chat(*a, **kw):
+            return self.srv._chat_completa_server(*a, **{"traccia": controllo.traccia, **kw})
+
+        self.memoria.registra(pulito, modello)
+        self.prepara_memoria(pulito, modello, "rapporto", max(finestre))
+        eventi = []
+        voce = calibrazione.voce(self.dati, modello) or {}
+        if calibrazione.stato_voce(voce, digest) != "calibrato":
+            eventi.append(calibrazione.calibra_modello(pulito, modello, digest=digest, cartella=self.dati,
+                                                       annulla=controllo.annullato, chat=chat))
+        eventi.append(prove_lunghe.esegui(pulito, modello, finestre, digest=digest,
+                                          versione=getattr(motore, "versione", ""), cartella=self.dati, controllo=controllo,
+                                          chat=chat, gia=tuple(calibrazione.prove_lunghe_di(voce, digest))))
+        for serie in eventi:
+            for ev in serie:
+                if ev["tipo"] == "progresso":
+                    avanza(ev["testo"])
+                elif ev["tipo"] == "annullato":
+                    return
+                elif ev["tipo"] == "errore":         # resta in attesa sul disco: riprova al prossimo avvio
+                    _log.warning("prove in sottofondo di %s interrotte: %s", modello, ev["testo"])
+                    return
+        calibrazione.segna_attesa(self.dati, modello, False, digest)
+        if not gia_caricato:
+            self.scarica_memoria(motore, modello)
 
     def avvisi_motore(self, motori: list[Motore]) -> list[dict]:
         try:

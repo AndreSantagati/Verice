@@ -38,12 +38,16 @@ Ogni voce è indicizzata per nome normalizzato del modello e porta il `digest` d
 cambia (lo stesso tag riscaricato ha pesi diversi) la voce è «stantia» e si può ricalibrare. I motori
 compatibili OpenAI (LM Studio, llama.cpp) non hanno digest: lì vale `digest: ""`, che non è mai stantio.
 
+Le prove lunghe (prove_lunghe.py: un documento da 16K o 32K, un ciclo di strumenti) stanno nella stessa voce,
+ma con digest e versione propri: cambiarle non fa scadere le micro-prove, e viceversa.
+
 Uso da riga di comando: `python -m verice.calibrazione` stampa una tabella leggibile (modello,
-JSON, Codice, Fedeltà, tok/s, verdetto per compito).
+JSON, Codice, Fedeltà, tok/s, verdetto per compito); `--lunghe` esegue anche le prove lunghe.
 """
 from __future__ import annotations
 
 import ast
+import importlib
 import json
 import logging
 import os
@@ -102,6 +106,16 @@ SOGLIA_PROMOZIONE = 50.0
 # modello che entra in GPU, non la velocità: un 4B da 70 tok/s non deve battere un 12B da 35.
 MARGINE_PARITA = 5.0
 SOGLIA_FLUIDA = 25.0
+
+# Prove lunghe. Per ogni compito la prova che gli somiglia e la quota del punteggio che prende: il resto
+# rimane al punteggio delle micro-prove. Giudizi dell'autore del 20/12/2026, non misure. Il documento pesa di
+# più dove Verice legge testi lunghi. Gli strumenti pesano poco e solo sul codice: il Programmatore lavora a
+# testo, quindi la prova dice solo quanto il modello tiene conto di ciò che è successo al passo prima.
+PROVE_LUNGHE = ("documento_16k", "strumenti", "documento_32k")
+VERSIONE_PROVE_LUNGHE = 1
+PESI_LUNGHI = {"rapporto": ("documento", 0.40), "sicurezza_report": ("documento", 0.30), "chat": ("documento", 0.25),
+               "sicurezza_analisi": ("documento", 0.20), "codice": ("strumenti", 0.15)}
+COMPITI_32K = ("rapporto",)         # gli unici che lavorano a 32K: solo lì conta la prova a 32K
 
 # Ripartizione dei 100 punti di ciascuna prova (v2).
 PUNTI_JSON = {"formato": 10, "chiavi": 10, "tipi": 10, "ordine": 20, "conteggio": 15, "soglia": 15,
@@ -179,7 +193,8 @@ def voce(cartella, modello) -> dict | None:
     return leggi(cartella)["modelli"].get(normalizza(modello))
 
 
-def _aggiorna(cartella, modello, cambi: dict, digest: str | None) -> dict:
+def _aggiorna(cartella, modello, cambi, digest: str | None) -> dict:
+    """`cambi`: le chiavi da scrivere, o una funzione che le calcola dalla voce attuale (sotto lo stesso lock)."""
     chiave = normalizza(modello)
     if not chiave:
         raise ValueError("nome di modello vuoto")
@@ -188,7 +203,7 @@ def _aggiorna(cartella, modello, cambi: dict, digest: str | None) -> dict:
         v = dict(dati["modelli"].get(chiave) or {"digest": digest or ""})
         if digest is not None:
             v["digest"] = digest
-        v.update(cambi)
+        v.update(cambi(v) if callable(cambi) else cambi)
         v.setdefault("digest", "")
         dati["modelli"][chiave] = v
         _scrivi(cartella, dati)
@@ -323,6 +338,60 @@ def prova_avvio_di(v, configurazione: dict) -> dict | None:
     return {**p, "da_riprovare": diversa("versione")}
 
 
+# ---------- prove lunghe (prove_lunghe.py) ----------
+
+def _lunghe_valide(v, digest) -> dict:
+    """Il blocco «prove_lunghe» della voce, se è di questa versione e di questi pesi; altrimenti {}. Un digest
+    vuoto non si può confrontare e non fa scadere nulla, come in e_stantia."""
+    b = v.get("prove_lunghe") if isinstance(v, dict) else None
+    if not isinstance(b, dict) or b.get("versione") != VERSIONE_PROVE_LUNGHE or not isinstance(b.get("prove"), dict):
+        return {}
+    return {} if b.get("digest") and digest and b["digest"] != digest else b
+
+
+def prove_lunghe_di(v, digest: str = "") -> dict[str, dict]:
+    """{prova: esito} delle prove lunghe ancora valide. Un esito con «punteggio» None è una prova fatta ma non
+    misurata (testo troncato, strumenti non previsti): non conta nel punteggio, e non si ripete da sola."""
+    return {p: e for p, e in (_lunghe_valide(v, digest).get("prove") or {}).items()
+            if p in PROVE_LUNGHE and isinstance(e, dict)}
+
+
+def lunghe_in_attesa(v, digest: str = "") -> bool:
+    return _lunghe_valide(v, digest).get("in_attesa") is True
+
+
+def salva_prova_lunga(cartella, modello, prova: str, esito: dict, digest: str = "") -> dict:
+    def cambi(v):
+        b = _lunghe_valide(v, digest)
+        return {"prove_lunghe": {**b, "versione": VERSIONE_PROVE_LUNGHE, "digest": digest or "",
+                                 "prove": {**(b.get("prove") or {}), prova: esito}}}
+    return _aggiorna(cartella, modello, cambi, None)
+
+
+def segna_attesa(cartella, modello, in_attesa: bool, digest: str = "", *, da_capo: bool = False) -> dict:
+    """Ricorda sul disco che le prove lunghe sono da fare (o da finire): se Verice si chiude, riprendono al
+    prossimo avvio. `da_capo`: butta quelle già fatte, perché l'utente ha chiesto di rifarle."""
+    def cambi(v):
+        b = _lunghe_valide(v, digest)
+        return {"prove_lunghe": {"versione": VERSIONE_PROVE_LUNGHE, "digest": digest or "", "in_attesa": in_attesa,
+                                 "prove": {} if da_capo else b.get("prove") or {}}}
+    return _aggiorna(cartella, modello, cambi, None)
+
+
+def voto_lungo(lunghe: dict, compito: str, con_32k: bool = True) -> float | None:
+    """Il voto della prova lunga che conta per `compito`, o None. `con_32k` falso: anche per i compiti a 32K si
+    usa la prova a 16K, perché uno dei modelli a confronto non ha l'altra."""
+    famiglia = (PESI_LUNGHI.get(compito) or PESI_LUNGHI["chat"])[0]
+    nomi = ["strumenti"] if famiglia == "strumenti" else ["documento_16k"]
+    if famiglia == "documento" and con_32k and compito in COMPITI_32K:
+        nomi.insert(0, "documento_32k")
+    for nome in nomi:
+        x = (lunghe.get(nome) or {}).get("punteggio")
+        if isinstance(x, (int, float)) and not isinstance(x, bool):
+            return float(x)
+    return None
+
+
 # ---------- punteggio per compito ----------
 
 def punteggio_velocita(tok_s) -> float | None:
@@ -337,14 +406,22 @@ def _prova(v, nome: str) -> float:
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0.0
 
 
-def punteggio_compito(v, compito: str) -> float | None:
+def punteggio_compito(v, compito: str, lungo: float | None = None, velocita: bool = True) -> float | None:
     """0-100 per `compito` dai pesi di PESI; None se la voce non ha nessuna micro-prova (i soli
     `tok/s` non sono una calibrazione). Una prova mancante vale 0, i `tok/s` mai misurati valgono
     neutri (VELOCITA_NEUTRA). Un compito sconosciuto (il vestito di domani) vale «chat», come in
-    `hardware.modello_per_compito`."""
+    `hardware.modello_per_compito`.
+
+    `lungo`: il voto della prova lunga (voto_lungo), che prende la quota di PESI_LUNGHI. `velocita` falso:
+    contano solo le micro-prove, senza tok/s né malus; serve a confrontare un modello che ha le prove lunghe
+    con uno che non le ha (hardware._scelta_calibrata)."""
     if not ha_prove(v):
         return None
     pesi = PESI.get(compito) or PESI["chat"]
+    if not velocita:
+        pesi = {n: p for n, p in pesi.items() if n != "velocita"}
+        totale = sum(pesi.values())
+        return max(0.0, min(100.0, sum(p * _prova(v, n) for n, p in pesi.items()) / totale))
     punti = 0.0
     for nome, peso in pesi.items():
         if nome == "velocita":
@@ -356,11 +433,17 @@ def punteggio_compito(v, compito: str) -> float | None:
     if compito in COMPITI_INTERATTIVI and isinstance(tok_s, (int, float)) and not isinstance(tok_s, bool) \
             and 0 < tok_s < VELOCITA_LENTA:
         punti -= MALUS_LENTO
-    return max(0.0, min(100.0, punti))
+    punti = max(0.0, min(100.0, punti))
+    if lungo is None:
+        return punti
+    quota = (PESI_LUNGHI.get(compito) or PESI_LUNGHI["chat"])[1]
+    return (1 - quota) * punti + quota * lungo
 
 
-def punteggi_per_compito(v) -> dict:
-    return {c: punteggio_compito(v, c) for c in PESI}
+def punteggi_per_compito(v, digest: str = "") -> dict:
+    """Il punteggio di ogni compito, con le prove lunghe quando ci sono e sono di questi pesi."""
+    lunghe = prove_lunghe_di(v, digest)
+    return {c: punteggio_compito(v, c, voto_lungo(lunghe, c)) for c in PESI}
 
 
 # ---------- prova (a) v2: JSON annidato, ordinato, con conteggio, soglia e virgolette ----------
@@ -581,6 +664,75 @@ def estrai_codice(testo: str) -> str:
     return (m.group(1) if m else (testo or "")).strip()
 
 
+# Il codice scritto dal modello gira con i permessi dell'utente, e dopo un download parte senza che nessuno lo
+# chieda: prima di eseguirlo si guarda che cosa usa. La funzione chiesta lavora su stringhe e numeri, quindi
+# quello che resta fuori non le serve. Riduce il rischio, non è una sandbox: il processo resta isolato solo
+# dalla cartella temporanea e dal tempo massimo.
+# Per modulo: i nomi ammessi, o None per tutti quelli pubblici. L'elenco è esplicito dove il modulo offre una
+# strada per aggirare il controllo: operator.attrgetter e string.Formatter leggono attributi dal nome scritto in
+# una stringa, typing.get_type_hints e functools.singledispatch valutano le annotazioni.
+MODULI_AMMESSI: dict[str, frozenset | None] = {
+    "bisect": None, "heapq": None, "itertools": None, "math": None, "re": None,
+    "collections": frozenset({"Counter", "OrderedDict", "defaultdict", "deque"}),
+    "collections.abc": frozenset({"Callable", "Iterable", "Iterator", "Mapping", "Sequence"}),
+    "functools": frozenset({"cache", "cmp_to_key", "lru_cache", "partial", "reduce"}),
+    "operator": frozenset({"itemgetter"}),
+    "string": frozenset({"ascii_letters", "ascii_lowercase", "ascii_uppercase", "digits", "punctuation", "whitespace"}),
+    "typing": frozenset({"Any", "Callable", "Dict", "Final", "FrozenSet", "Iterable", "Iterator", "List", "Optional",
+                         "Sequence", "Set", "Tuple", "Union"}),
+}
+# Attributi da cui si arriva ai nomi globali dell'interprete (frame, generatori, traceback, codice).
+ATTRIBUTI_VIETATI = ("_", "gi_", "cr_", "ag_", "tb_", "f_", "co_")
+NOMI_VIETATI = frozenset({"open", "exec", "eval", "compile", "input", "breakpoint", "globals", "locals", "vars", "dir",
+                          "getattr", "setattr", "delattr", "help", "memoryview", "exit", "quit"})
+
+
+def _pubblico(modulo: str, nome: str) -> bool:
+    """Vero se `nome` è ammesso. Dove valgono tutti i nomi pubblici si escludono i moduli importati dal modulo
+    stesso: `heapq` e simili possono cambiare fra una versione di Python e l'altra."""
+    ammessi = MODULI_AMMESSI[modulo]
+    if ammessi is not None:
+        return nome in ammessi
+    m = importlib.import_module(modulo)
+    return nome in (getattr(m, "__all__", None) or [n for n in dir(m) if not n.startswith("_")
+                                                    and not isinstance(getattr(m, n), type(m))])
+
+
+def codice_non_ammesso(albero: ast.AST) -> str:
+    """Perché il codice non si esegue, o "" se si può."""
+    moduli: dict[str, str] = {}             # nome usato nel codice -> modulo
+    for n in ast.walk(albero):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                if a.name not in MODULI_AMMESSI or "." in a.name:     # «import a.b» dà accesso a tutto «a»
+                    return f"importa «{a.name}»"
+                moduli[a.asname or a.name] = a.name
+        elif isinstance(n, ast.ImportFrom) and n.module != "__future__":
+            if n.level or n.module not in MODULI_AMMESSI:
+                return f"importa «{n.module}»"
+            for a in n.names:
+                if a.name == "*" or not _pubblico(n.module, a.name):
+                    return f"importa «{n.module}.{a.name}»"
+    leciti = set()                          # i nomi di modulo usati nel solo modo ammesso: modulo.nome_pubblico
+    for n in ast.walk(albero):
+        if isinstance(n, ast.Attribute):
+            if n.attr.startswith(ATTRIBUTI_VIETATI):
+                return f"usa «.{n.attr}»"
+            if isinstance(n.value, ast.Name) and n.value.id in moduli:
+                if not _pubblico(moduli[n.value.id], n.attr):
+                    return f"usa «{n.value.id}.{n.attr}»"
+                leciti.add(id(n.value))
+    for n in ast.walk(albero):
+        if isinstance(n, ast.MatchClass) and any(a.startswith(ATTRIBUTI_VIETATI) for a in n.kwd_attrs):
+            return "legge attributi interni con «match»"
+        if isinstance(n, ast.Name):
+            if n.id in NOMI_VIETATI or (n.id.startswith("__") and n.id != "__name__"):
+                return f"usa «{n.id}»"
+            if n.id in moduli and id(n) not in leciti:
+                return f"usa il modulo «{n.id}» come valore"
+    return ""
+
+
 def _sorgente_prova(codice: str) -> str:
     casi = "CASI = " + repr(_CASI) + "\n"
     return codice + "\n\n" + casi + _CORRIDOIO
@@ -588,7 +740,8 @@ def _sorgente_prova(codice: str) -> str:
 
 def valuta_codice(testo: str, timeout: float = 20.0, esegui: bool = True) -> dict:
     """0-100: 0 se non si compila, se manca la funzione chiesta o se il controllo anti-stub del
-    Programmatore (`funzioni_stub`) la dichiara finta; altrimenti `100 * superati / CASI_CODICE`
+    Programmatore (`funzioni_stub`) la dichiara finta, o se usa qualcosa che non si esegue senza che l'utente
+    lo chieda (`codice_non_ammesso`); altrimenti `100 * superati / CASI_CODICE`
     (arrotondato) sui SEI casi limite eseguiti in un sottoprocesso isolato, con timeout breve (un
     ciclo infinito non blocca la calibrazione)."""
     codice = estrai_codice(testo)
@@ -605,6 +758,8 @@ def valuta_codice(testo: str, timeout: float = 20.0, esegui: bool = True) -> dic
     finte = [f for f in funzioni_stub(codice) if f.startswith(FUNZIONE_CODICE)]
     if finte:
         return {**base, "stub": True, "motivo": f"funzione finta: {'; '.join(finte)}"}
+    if vietato := codice_non_ammesso(albero):
+        return {**base, "motivo": f"codice non eseguito per prudenza: {vietato}"}
     if not esegui:
         return {**base, "motivo": "esecuzione non richiesta"}
     esiti, motivo = _esegui_casi(codice, timeout)
@@ -857,7 +1012,10 @@ def _voce_pubblica(modello: str, v: dict, digest: str = "") -> dict:
             "tok_s_misure": v.get("tok_s_misure") or 0, "aggiornato": v.get("aggiornato"),
             "lento": bool(isinstance(v.get("tok_s"), (int, float)) and 0 < v["tok_s"] < VELOCITA_LENTA),
             "dettagli": {p: v.get(f"{p}_dettaglio") or "" for p in PROVE},
-            "punteggi": punteggi_per_compito(v)}
+            "lunghe": {p: {k: e.get(k) for k in ("punteggio", "motivo", "token_letti", "aggiornato")}
+                       for p, e in prove_lunghe_di(v, digest).items()},
+            "lunghe_in_attesa": lunghe_in_attesa(v, digest),
+            "punteggi": punteggi_per_compito(v, digest)}
 
 
 def calibra(motore, modelli, cartella, *, annulla=None, chat=None, scarica=None, digests=None,
@@ -922,12 +1080,14 @@ def _num(x) -> str:
 
 def tabella(voci: list[dict]) -> str:
     """Una tabella leggibile: modello, JSON, Codice, Fedeltà, tok/s e il verdetto per compito."""
-    intestazione = ["Modello", "JSON", "Codice", "Fedeltà", "tok/s", "Stato"] + \
+    intestazione = ["Modello", "JSON", "Codice", "Fedeltà", "tok/s", "Doc 16K", "Doc 32K", "Strumenti", "Stato"] + \
                    [c[:12] for c in PESI]
     righe = [intestazione]
     for v in voci:
+        lunghe = [_num((v.get("lunghe", {}).get(p) or {}).get("punteggio"))
+                  for p in ("documento_16k", "documento_32k", "strumenti")]
         righe.append([v["nome"], _num(v["json"]), _num(v["codice"]), _num(v["fedelta"]),
-                      "—" if v["tok_s"] is None else f"{v['tok_s']:.1f}", v["stato"]] +
+                      "—" if v["tok_s"] is None else f"{v['tok_s']:.1f}", *lunghe, v["stato"]] +
                      [_num(v["punteggi"].get(c)) for c in PESI])
     larghezze = [max(len(r[i]) for r in righe) for i in range(len(intestazione))]
     fuori = []
@@ -936,6 +1096,27 @@ def tabella(voci: list[dict]) -> str:
         if n == 0:
             fuori.append("  ".join("-" * l for l in larghezze))
     return "\n".join(fuori)
+
+
+def _lunghe_da_riga(motore, modelli, cartella, digests: dict, rifai: bool) -> None:
+    """Le prove lunghe di `modelli`, uno alla volta. Qui la finestra non si stima: se la memoria non basta, il
+    motore dà errore e la prova resta senza voto."""
+    from . import prove_lunghe
+    from .motori import scarica_modello
+
+    for nome in modelli:
+        digest = digests.get(nome, "")
+        gia = () if rifai else tuple(prove_lunghe_di(voce(cartella, nome), digest))
+        if len(gia) == len(PROVE_LUNGHE):
+            continue
+        for ev in prove_lunghe.esegui(motore, nome, tuple(prove_lunghe.FINESTRE.values()), digest=digest,
+                                      versione=getattr(motore, "versione", ""), cartella=cartella, gia=gia):
+            if ev["tipo"] in ("progresso", "errore"):
+                print(ev["testo"], flush=True)
+            elif ev["tipo"] == "prova":
+                e = ev["esito"]
+                print(f"  {ev['prova']}: {_num(e['punteggio'])} {e.get('motivo') or ''}".rstrip(), flush=True)
+        scarica_modello(motore, nome)
 
 
 def main(argv=None) -> int:
@@ -951,6 +1132,9 @@ def main(argv=None) -> int:
     p.add_argument("modelli", nargs="*", help="modelli da calibrare (vuoto = quelli non ancora calibrati)")
     p.add_argument("--stato", action="store_true", help="stampa solo la calibrazione già registrata")
     p.add_argument("--tutti", action="store_true", help="ricalibra anche i modelli già calibrati")
+    p.add_argument("--lunghe", action="store_true",
+                   help="esegue anche le prove lunghe che mancano (documento da 16K e 32K, strumenti): alcuni minuti "
+                        "per modello")
     p.add_argument("--dati", default=None, help="cartella dei dati (default: quella dell'utente)")
     a = p.parse_args(argv)
     cartella = Path(a.dati) if a.dati else cartella_dati()
@@ -973,7 +1157,7 @@ def main(argv=None) -> int:
     else:
         voci = {v["nome"]: v for v in stato_modelli(cartella, [(n, digests.get(n, "")) for n in installati])}
         da_fare = [n for n in installati if a.tutti or voci[n]["stato"] != "calibrato"]
-    if not da_fare:
+    if not da_fare and not a.lunghe:
         print("Tutti i modelli installati sono già calibrati (--tutti per rifarli).")
         print(tabella(stato_modelli(cartella, [(n, digests.get(n, "")) for n in installati])))
         return 0
@@ -985,6 +1169,8 @@ def main(argv=None) -> int:
             print(ev["testo"], file=sys.stderr, flush=True)
         elif ev["tipo"] == "fine":
             print(f"Calibrati {len(ev['calibrati'])} modelli in {time.monotonic() - inizio:.0f} s.\n")
+    if a.lunghe:
+        _lunghe_da_riga(motore, a.modelli or installati, cartella, digests, rifai=a.tutti)
     print(tabella(stato_modelli(cartella, [(n, digests.get(n, "")) for n in installati])))
     return 0
 

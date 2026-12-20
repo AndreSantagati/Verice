@@ -2202,14 +2202,14 @@ async function annullaProva() {
   try { await api("/api/modelli/prova/annulla", { method: "POST" }); } catch (e) { /* finisce da sé */ }
 }
 
-async function provaModello(modello, motoreUrl = null) {
+async function provaModello(modello, motoreUrl = null, dopoDownload = false) {
   if ((stato.prova && stato.prova.corre) || (stato.cal && stato.cal.corre)) return;
   stato.prova = { modello, corre: true, testo: `Controllo che ${modello} funzioni…` };
   disegnaAvvisoModello(); disegnaCalibrazione();
   let esito = null;
   try {
     const r = await fetch("/api/modelli/prova", { method: "POST", headers: { "Content-Type": "application/json", "X-Verice": "1" },
-      body: JSON.stringify({ modello, motore_url: motoreUrl }) });
+      body: JSON.stringify({ modello, motore_url: motoreUrl, dopo_download: dopoDownload }) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
     const lettore = r.body.getReader(), dec = new TextDecoder();
     let buffer = "";
@@ -2237,7 +2237,8 @@ async function provaModello(modello, motoreUrl = null) {
   if (p) await caricaVestiti().catch(() => {});
   disegnaAvvisoModello();
   await aggiornaCalibrazione();
-  if (bene) $("#nota").textContent = "Il modello funziona: puoi scrivere.";
+  if (bene) $("#nota").textContent = "Il modello funziona: puoi scrivere." + (esito.seguito
+    ? " Quando il computer è libero, Verice lo prova ancora per qualche minuto." : "");
 }
 
 // Un download già partito (la pagina è stata ricaricata, o l'ha avviato un'altra finestra): la barra
@@ -2302,7 +2303,7 @@ async function scaricaModello(modello, ripresa = null) {
     await caricaVestiti().catch(() => {});
     if ($("#computer").style.display === "block") caricaComputer();
     $("#nota").textContent = "Modello pronto: ora puoi scrivere.";      // dopo impostaModo, che riscrive la nota
-    provaModello(modello);                       // non si aspetta: intanto si può già scrivere
+    provaModello(modello, null, true);           // non si aspetta: intanto si può già scrivere
   } else {
     await caricaStato().catch(() => disegnaAvvio());
   }
@@ -2791,6 +2792,31 @@ function dettagliProva(p) {
 }
 const puntoBreve = (x) => (x == null ? "—" : String(Math.round(x)));
 const puntiBrevi = (v) => `${puntoBreve(v.json)} · ${puntoBreve(v.codice)} · ${puntoBreve(v.fedelta)}`;
+// Prove lunghe: documento da 16K, da 32K e più passi con strumenti. «–» = provata ma non misurabile qui.
+const PROVE_LUNGHE = [["documento_16k", "documento"], ["documento_32k", "documento 32K"], ["strumenti", "strumenti"]];
+function lungheBrevi(v) {
+  const l = v.lunghe || {};
+  return PROVE_LUNGHE.filter(([k]) => l[k]).map(([k, n]) => `${n} ${l[k].punteggio == null ? "–" : Math.round(l[k].punteggio)}`).join(" · ");
+}
+const dettagliLunghe = (v) => PROVE_LUNGHE.filter(([k]) => (v.lunghe || {})[k])
+  .map(([k, n]) => `${n}: ${v.lunghe[k].motivo || "nessun errore"}`).join("\n");
+async function proveLunghe(azione) {
+  try {
+    const r = await api("/api/modelli/prove-lunghe" + (azione === "ferma" ? "/annulla" : ""), { method: "POST",
+      body: JSON.stringify({ modello: null }) });
+    if (azione !== "ferma" && !r.sottofondo) $("#nota").textContent = "Nessun altro modello può fare le prove lunghe su questo computer.";
+  } catch (e) { $("#nota").textContent = e.message; }
+  await aggiornaCalibrazione();
+}
+// Le prove vanno avanti nel server: finché ce ne sono e la sezione si vede, lo stato si rilegge ogni tanto.
+function seguiProveLunghe() {
+  clearTimeout(seguiProveLunghe.timer);
+  if (!stato.calibrazione || !stato.calibrazione.sottofondo) return;
+  seguiProveLunghe.timer = setTimeout(() => {
+    const el = $("#calibrazione-pc");
+    if (el && el.offsetParent && !(stato.cal && stato.cal.corre)) aggiornaCalibrazione(); else seguiProveLunghe();
+  }, 5000);
+}
 const testoStatoCalibrazione = (c) => (c && c.testo) || "Preparo la calibrazione…";
 const percentualeCalibrazione = (c) => (c && c.totale ? Math.min(100, Math.round((100 * (c.fatte || 0)) / c.totale)) : 0);
 
@@ -2817,6 +2843,7 @@ async function aggiornaCalibrazione() {
   if (!$("#calibrazione-pc")) return;
   try { stato.calibrazione = await api("/api/modelli/calibrazione"); } catch (e) { stato.calibrazione = null; }
   disegnaCalibrazione();
+  seguiProveLunghe();
 }
 
 function disegnaCalibrazione() {
@@ -2825,10 +2852,18 @@ function disegnaCalibrazione() {
   const d = stato.calibrazione, c = stato.cal, t = (x) => esc(String(x ?? ""));
   if (!d) { el.innerHTML = `<div class="nota-pc">Stato della calibrazione non disponibile.</div>`; return; }
   const corre = !!(c && c.corre) || !!(stato.prova && stato.prova.corre), voci = d.modelli || [];
-  const daFare = voci.filter((v) => v.stato !== "calibrato").length;
+  const daFare = voci.filter((v) => v.stato !== "calibrato").length, sotto = d.sottofondo;
+  const senzaLunghe = voci.filter((v) => v.motore_tipo === "ollama" && Object.keys(v.lunghe || {}).length < PROVE_LUNGHE.length).length;
   let h = `<div class="cal-azioni"><button class="scarica" data-calibra-nuovi="1"${corre || !daFare ? " disabled" : ""}
       title="Prova i modelli non ancora calibrati con tre micro-prove brevi, tutte sul tuo computer: nessun dato esce dalla macchina.">Calibra nuovi</button>
-    <span class="nota-pc">${daFare ? t(daFare + (daFare > 1 ? " da calibrare" : " da calibrare")) : "tutti calibrati"}</span></div>`;
+    <span class="nota-pc">${daFare ? t(daFare + (daFare > 1 ? " da calibrare" : " da calibrare")) : "tutti calibrati"}</span>
+    <button class="scarica" data-lunghe="avvia"${corre || sotto || !senzaLunghe ? " disabled" : ""}
+      title="Un documento lungo e un compito in più passi, per ogni modello a cui mancano. Partono quando il computer è libero e si fermano se usi Verice: alcuni minuti per modello.">Prove lunghe</button></div>`;
+  if (sotto) {
+    h += `<div class="cal-corsa" data-sottofondo="1"><span class="cal-stato" title="${t(sotto.testo)}">${t(sotto.testo)}</span>
+      ${sotto.in_coda > 1 ? `<span class="cal-perc">${t(sotto.in_coda)} in coda</span>` : ""}
+      <button class="bottone secondario" data-lunghe="ferma">Ferma</button></div>`;
+  }
   if (c && c.corre) {
     h += `<div class="cal-corsa" data-calibrazione="${t(c.modello || "nuovi")}">
       <div class="barra"><div style="width:${percentualeCalibrazione(c)}%"></div></div>
@@ -2848,7 +2883,7 @@ function disegnaCalibrazione() {
     const quando = v.aggiornato ? ` title="Calibrato il ${t(dataBreve(v.aggiornato))}"` : "";
     h += `<tr${quando}><td>${t(etichettaModello(v.nome, modelliInstallati()))}</td>
       <td class="cal-num">${v.tok_s == null ? "—" : t(v.tok_s.toFixed(1))}${lento}</td>
-      <td class="cal-num">${t(puntiBrevi(v))}</td>
+      <td class="cal-num">${t(puntiBrevi(v))}${lungheBrevi(v) ? `<div class="cal-lunghe" title="${t(dettagliLunghe(v))}">${t(lungheBrevi(v))}</div>` : ""}</td>
       <td>${t(STATI_CAL[v.stato] || v.stato)}</td>
       <td title="${t(dettagliProva(v.prova))}">${t(provaBreve(v.prova))}</td>
       <td><button class="scarica" data-calibra="${t(v.nome)}"${corre ? " disabled" : ""}>Calibra</button>
@@ -2859,12 +2894,14 @@ function disegnaCalibrazione() {
     contiene una regola generale e una deroga che la ribalta — valutate qui sul tuo computer, in modo deterministico e senza
     nessun giudice esterno. I tok/s sono misurati sulle risposte vere, non stimati. Un modello riscaricato con lo stesso nome
     ha pesi diversi, e prove aggiornate non sono confrontabili con le vecchie: in tutti e due i casi le misure risultano «da
-    rifare». I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
+    rifare». Le prove lunghe sono due: otto domande su un regolamento che riempie tre quarti della finestra, e due compiti in
+    più passi su file finti. Partono da sole dopo un download, a computer libero. I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
   el.innerHTML = h;
   el.querySelectorAll("button[data-calibra]").forEach((b) => { b.onclick = () => calibraModelli(b.dataset.calibra); });
   el.querySelectorAll("button[data-prova]").forEach((b) => { b.onclick = () => provaModello(b.dataset.prova, b.dataset.url); });
   const nuovi = el.querySelector("button[data-calibra-nuovi]");
   if (nuovi) nuovi.onclick = () => calibraModelli(null);
+  el.querySelectorAll("button[data-lunghe]").forEach((b) => { b.onclick = () => proveLunghe(b.dataset.lunghe); });
   const ferma = el.querySelector("button[data-cal-ferma]");
   if (ferma) ferma.onclick = fermaCalibrazione;
 }

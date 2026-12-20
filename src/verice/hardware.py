@@ -1527,7 +1527,8 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
             dettaglio_cal = {"punteggio": round(tarato[0][compito], 1) if tarato[0].get(compito) is not None else None,
                              "tok_s": tarato[1], "json": tarato[2].get("json"), "codice": tarato[2].get("codice"),
                              "fedelta": tarato[2].get("fedelta"),
-                             "testo": _testo_calibrazione(compito, tarato[2], tarato[1]),
+                             "testo": _testo_calibrazione(compito, tarato[2], tarato[1], tarato[3]),
+                             "lungo": _voto_lungo(tarato[3], compito),
                              "decisiva": bool(voce_scelta and voce_scelta[2] == "calibrato")}
         spiegazione = _spiegazione(scelta, voce_scelta, {**ripieghi, **ignoti})
         if dettaglio_cal:
@@ -1576,6 +1577,7 @@ def _bocciato(prova: dict | None, compito: str) -> str:
 # ALL'INTERNO dello stesso livello di adattamento alla memoria (un calibrato ottimo che gira
 # sulla CPU non passa mai davanti a uno che sta tutto in VRAM: lì decide la macchina, non la prova).
 ETICHETTE_PROVE = {"json": "JSON", "codice": "codice", "fedelta": "fedeltà"}
+ETICHETTE_LUNGHE = {"documento": "documento lungo", "strumenti": "più passi"}
 
 
 def taglia_utile(m: dict, analisi: dict | None = None) -> float:
@@ -1599,8 +1601,8 @@ def digest_installato(m: dict) -> str:
 
 
 def _calibrati(modelli: list[dict], calibrazione: dict | None) -> dict:
-    """{nome installato: (punteggi per compito, tok/s)} per i soli modelli con una calibrazione
-    valida: una voce stantia (digest cambiato, cioè pesi diversi da quelli provati) non conta."""
+    """{nome installato: (punteggi per compito, tok/s, voce, prove lunghe valide)} per i soli modelli con una
+    calibrazione valida: una voce stantia (digest cambiato, cioè pesi diversi da quelli provati) non conta."""
     if not calibrazione:
         return {}
     from . import calibrazione as cal           # import qui: hardware non dipende da calibrazione
@@ -1610,12 +1612,14 @@ def _calibrati(modelli: list[dict], calibrazione: dict | None) -> dict:
         if not cal.ha_prove(v) or cal.e_stantia(v, digest_installato(m)):
             continue
         tok = v.get("tok_s")
-        fuori[m["nome"]] = (cal.punteggi_per_compito(v),
-                            tok if isinstance(tok, (int, float)) and not isinstance(tok, bool) else None, v)
+        digest = digest_installato(m)
+        fuori[m["nome"]] = (cal.punteggi_per_compito(v, digest),
+                            tok if isinstance(tok, (int, float)) and not isinstance(tok, bool) else None, v,
+                            cal.prove_lunghe_di(v, digest))
     return fuori
 
 
-def _testo_calibrazione(compito: str, voce: dict, tok_s: float | None) -> str:
+def _testo_calibrazione(compito: str, voce: dict, tok_s: float | None, lunghe: dict | None = None) -> str:
     """La riga leggibile della Modalità avanzata: «calibrato: codice 100%, JSON 100%, 44 tok/s».
     Nomina le prove che pesano davvero su QUESTO compito, dalla più importante."""
     from . import calibrazione as cal
@@ -1627,6 +1631,9 @@ def _testo_calibrazione(compito: str, voce: dict, tok_s: float | None) -> str:
         valore = voce.get(nome)
         if isinstance(valore, (int, float)) and not isinstance(valore, bool):
             parti.append(f"{ETICHETTE_PROVE.get(nome, nome)} {valore:.0f}%")
+    voto = cal.voto_lungo(lunghe or {}, compito)
+    if voto is not None:
+        parti.append(f"{ETICHETTE_LUNGHE[(cal.PESI_LUNGHI.get(compito) or cal.PESI_LUNGHI['chat'])[0]]} {voto:.0f}%")
     if tok_s:
         parti.append(f"{tok_s:.0f} tok/s")
     return "calibrato: " + ", ".join(parti) if parti else "calibrato"
@@ -1649,6 +1656,36 @@ def _parita(voci: list[dict]) -> list[dict] | None:
     return gruppo if fluidi else None
 
 
+def _voto_lungo(lunghe: dict, compito: str) -> float | None:
+    from . import calibrazione as cal
+    return cal.voto_lungo(lunghe, compito)
+
+
+def _in_ordine(voci: list[dict]) -> tuple[dict, list[dict] | None, object]:
+    """(il primo, il gruppo a pari merito, la chiave con cui si è ordinato). A pari merito e pari fluidità:
+    prima la taglia, poi i tok/s, poi l'ordine del catalogo. Altrimenti punteggio, tok/s, ordine."""
+    gruppo = _parita(voci)
+    if gruppo is not None:
+        def chiave(x):
+            return (-x["taglia"], -(x["tok"] or 0.0), x["i"])
+    else:
+        def chiave(x):
+            return (-x["punteggio"], -(x["tok"] or 0.0), x["i"])
+    return min(gruppo or voci, key=chiave), gruppo, chiave
+
+
+def _batte_senza_velocita(a: dict, b: dict) -> bool:
+    """Vero se `a` viene prima di `b` quando solo uno dei due ha la prova lunga: contano le micro-prove, che
+    hanno entrambi, e la velocità no. Così un modello non provato a fondo non passa davanti a uno provato solo
+    perché è più rapido."""
+    from . import calibrazione as cal
+    if abs(a["breve"] - b["breve"]) > cal.MARGINE_PARITA:
+        return a["breve"] > b["breve"]
+    if a["taglia"] != b["taglia"]:
+        return a["taglia"] > b["taglia"]
+    return a["lungo"] is not None
+
+
 def _scelta_calibrata(candidati: list[tuple], scelta: dict, voce_scelta: tuple, compito: str,
                       calibrati: dict, ignoti: dict, personalizzati, taglie: dict | None = None) -> tuple[dict, tuple]:
     """(scelta, voce) dopo la calibrazione locale. `candidati` = [(indice nell'ordine, voce,
@@ -1666,7 +1703,9 @@ def _scelta_calibrata(candidati: list[tuple], scelta: dict, voce_scelta: tuple, 
        sconosciuti di pari taglia) la misura decide da sola;
     6. fra modelli del catalogo serve un vantaggio oggettivo (MARGINE_SCAVALCO);
     7. un calibrato non scavalca mai uno mai provato, a meno che siano entrambi fuori catalogo e
-       il calibrato abbia davvero superato le prove (SOGLIA_PROMOZIONE)."""
+       il calibrato abbia davvero superato le prove (SOGLIA_PROMOZIONE);
+    8. fra un modello con la prova lunga di questo compito e uno senza, la velocità non conta: il migliore
+       dei primi e il migliore dei secondi si confrontano solo sulle micro-prove (_batte_senza_velocita)."""
     from . import calibrazione as cal
     if compito in personalizzati:
         return scelta, voce_scelta
@@ -1681,39 +1720,45 @@ def _scelta_calibrata(candidati: list[tuple], scelta: dict, voce_scelta: tuple, 
         if punteggio is None:
             continue
         voci.append({"punteggio": punteggio, "tok": dati[1], "taglia": taglie.get(v["nome"]) or 0.0,
-                     "i": i, "voce": voce, "v": v})
+                     "i": i, "voce": voce, "v": v, "cal": dati[2], "lunghe": dati[3],
+                     "breve": cal.punteggio_compito(dati[2], compito, velocita=False)})
     if not voci:
         return scelta, voce_scelta
-    gruppo = _parita(voci)
-    if gruppo is not None:
-        # A pari merito e pari fluidità: prima la taglia, poi i tok/s, poi l'ordine del catalogo.
-        def chiave(x):
-            return (-x["taglia"], -(x["tok"] or 0.0), x["i"])
-        ordinati = sorted(gruppo, key=chiave)
-    else:
-        def chiave(x):
-            return (-x["punteggio"], -(x["tok"] or 0.0), x["i"])
-        ordinati = sorted(voci, key=chiave)
-    primo = ordinati[0]
-    candidato, voce_c = primo["v"], primo["voce"]
-    if candidato["nome"] == scelta["nome"]:
-        return scelta, voce_scelta
+    # La prova a 32K conta solo se ce l'hanno tutti quelli che hanno una prova lunga: voti presi su testi
+    # diversi non si confrontano.
+    con_32k = all((x["lunghe"].get("documento_32k") or {}).get("punteggio") is not None
+                  for x in voci if cal.voto_lungo(x["lunghe"], compito) is not None)
+    for x in voci:
+        x["lungo"] = cal.voto_lungo(x["lunghe"], compito, con_32k)
+        x["punteggio"] = cal.punteggio_compito(x["cal"], compito, x["lungo"])
+    gruppi = [g for g in ([x for x in voci if x["lungo"] is not None], [x for x in voci if x["lungo"] is None]) if g]
+    primi = [_in_ordine(g)[0] for g in gruppi]
+    if len(primi) == 2 and _batte_senza_velocita(primi[1], primi[0]):
+        primi.reverse()
     base = next((x for x in voci if x["v"]["nome"] == scelta["nome"]), None)
-    entrambi_fuori = scelta["nome"] in ignoti and candidato["nome"] in ignoti
-    if base is None:
-        promosso = entrambi_fuori and primo["punteggio"] >= cal.SOGLIA_PROMOZIONE
-    elif entrambi_fuori:
-        # Stesso criterio con cui i candidati sono ordinati, tie-breaker compreso. Se la scelta
-        # standard è fuori dal gruppo a pari merito, con lei il confronto torna al punteggio.
-        if gruppo is not None and not any(x is base for x in gruppo):
-            promosso = (primo["punteggio"], primo["tok"] or 0.0) > (base["punteggio"], base["tok"] or 0.0)
-        else:
-            promosso = chiave(primo) < chiave(base)
-    else:
-        promosso = primo["punteggio"] >= base["punteggio"] + cal.MARGINE_SCAVALCO
-    if not promosso:
-        return scelta, voce_scelta
-    return candidato, (voce_c[0], voce_c[1], "calibrato")
+
+    def promosso(x) -> bool:
+        entrambi_fuori = scelta["nome"] in ignoti and x["v"]["nome"] in ignoti
+        if base is None:
+            return entrambi_fuori and x["punteggio"] >= cal.SOGLIA_PROMOZIONE
+        if (x["lungo"] is None) != (base["lungo"] is None):
+            return _batte_senza_velocita(x, base) if entrambi_fuori else \
+                x["breve"] >= base["breve"] + cal.MARGINE_SCAVALCO
+        if not entrambi_fuori:
+            return x["punteggio"] >= base["punteggio"] + cal.MARGINE_SCAVALCO
+        # Stesso criterio con cui i candidati sono ordinati, tie-breaker compreso. Se la scelta standard è
+        # fuori dal gruppo a pari merito, con lei il confronto torna al punteggio.
+        _primo, gruppo, chiave = _in_ordine(next(g for g in gruppi if any(y is x for y in g)))
+        if gruppo is not None and not any(y is base for y in gruppo):
+            return (x["punteggio"], x["tok"] or 0.0) > (base["punteggio"], base["tok"] or 0.0)
+        return chiave(x) < chiave(base)
+
+    for x in primi:
+        if x is base:
+            return scelta, voce_scelta
+        if promosso(x):
+            return x["v"], (x["voce"][0], x["voce"][1], "calibrato")
+    return scelta, voce_scelta
 
 
 def _ammesso(v: dict, soglia: str, moe: tuple | None = None, *, mem_esatta: float | None = None,

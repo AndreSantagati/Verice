@@ -58,6 +58,7 @@ class RichiestaCalibrazione(BaseModel):
 class RichiestaProva(BaseModel):
     modello: str
     motore_url: str | None = None       # None = il primo server che ha il modello
+    dopo_download: bool = False         # se va bene, le altre prove seguono da sole a computer libero
 
 
 class RichiestaProgetto(BaseModel):

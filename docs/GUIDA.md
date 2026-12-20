@@ -18,9 +18,8 @@ tests/             pytest: unità, lanciatori, interfaccia su Chromium headless,
 locale; tutto il resto sono vestiti (plugin).
 - `__main__.py`: avvio (`python -m verice` da `src/`), porta libera a partire da 7870,
   finestra dedicata con un browser Chromium già installato, chiusura ordinata.
-- `server.py` e `rotte/`: FastAPI modulare (`src/verice/rotte/`: `sistema`, `modelli`,
-  `conversazioni`, `progetti`, `lavori`, `grc`, `chat`, più `_contesto.py` e `_schemi.py`),
-  senza importare alcun vestito.
+- `server.py` e `rotte/`: FastAPI modulare, un file di rotte per area più `_contesto.py` e
+  `_schemi.py`, senza importare alcun vestito.
 - `motori.py`: Ollama (`/api/chat`), LM Studio e `llama-server` (OpenAI-compat); streaming,
   ragionamento, immagini, `schema_json` (con fallback), `logprobs`/confidenza e hook audit.
 - `registratore_llm.py`: LLM Recorder SQLite locale (`audit_llm.sqlite`, `0o600`, max 500 voci)
@@ -31,13 +30,15 @@ locale; tutto il resto sono vestiti (plugin).
 - `prova_avvio.py`: dopo un download fa partire davvero il modello, ne controlla velocità, JSON e
   strumenti e, se serve, riduce la finestra o passa a un altro. `problemi_noti.json`: difetti dei
   motori già corretti, con la fonte. Regole, soglie e misure: [misure/prova_avvio.md](misure/prova_avvio.md).
+- `calibrazione.py`, `prove_lunghe.py`: voti presi su questo computer, che correggono la scelta del modello.
+  Dopo un download `sottofondo.py` li misura da solo, quando nessuno usa Verice: prove brevi, un documento
+  lungo, un compito in più passi. Pesi, regole e misure: [misure/calibrazione_lunga.md](misure/calibrazione_lunga.md).
 - `conversazioni.py`, `progetti.py`, `indice_progetto.py`, `memoria_chat.py`, `allegati.py`,
   `artefatti.py`, `titoli.py`, `impostazioni.py`: archivio, Progetti (sola lettura, grafo
   documentale, BM25), compressione delle chat lunghe, allegati.
 - `catalogo_remoto.py`: catalogo pubblico e ricerca Hugging Face, solo su consenso e clic.
-- `utilita_verifica.py`: controlli deterministici comuni a nucleo e vestiti (codice finto,
-  mascheramento segreti con `regole_sicurezza.json`). I vestiti importano il nucleo, mai il
-  contrario: lo controlla un test.
+- `utilita_verifica.py`: controlli deterministici comuni (codice finto, mascheramento segreti con
+  `regole_sicurezza.json`). I vestiti importano il nucleo, mai il contrario: lo controlla un test.
 - `static/`: `index.html`, `verice.css`, `verice.js`, `verice_markdown.js`,
   `verice_grafo_sicurezza.js` (console «Grafo & Ricevute») e `verice_audit_llm.js` (registro
   chiamate IA in Avanzata). Nessuna risorsa esterna.
@@ -56,9 +57,8 @@ calcola il codice dalle matrici della metodologia.
 - `intera.py`: lettura intera e verifiche mirate, a fasi.
 - `rischio.py`: lo schema del rapporto e i calcoli secondo la metodologia.
 
-**`src/lexical.py`.** BM25 e fusione dei ranghi (Reciprocal Rank Fusion), solo libreria
-standard. Lo usa la regia; i Progetti hanno una selezione BM25 propria in
-`indice_progetto.py`, con il grafo documentale a un passo.
+**`src/lexical.py`.** BM25 e fusione dei ranghi (Reciprocal Rank Fusion) per la regia. I Progetti
+hanno una selezione BM25 propria in `indice_progetto.py`, con il grafo documentale a un passo.
 
 **`scripts/`, il catalogo dei modelli.** `src/verice/catalogo_modelli.json` non si modifica a
 mano: lo scrive `genera_catalogo.py` partendo da `sorgenti_catalogo.json`, il manifesto con i

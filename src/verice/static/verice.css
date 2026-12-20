@@ -201,6 +201,7 @@ button.chip:hover, button.chip.on { color: var(--text); border-color: var(--line
 .cal-corsa .barra > div { height: 100%; background: var(--accent); width: 0; transition: width .2s; }
 .cal-corsa .cal-stato { flex: 2 1 220px; min-width: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .cal-perc, .cal-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#computer .cal-lunghe { font-size: 11px; color: var(--muted); white-space: normal; }
 #computer .cal-tabella td:first-child { overflow-wrap: anywhere; }
 #computer .cal-tabella .scarica { margin-top: 0; }
 .cal-lento { color: var(--warn); white-space: nowrap; }

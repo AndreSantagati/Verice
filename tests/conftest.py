@@ -14,6 +14,13 @@ if _SRC not in sys.path:
 
 import pytest
 
+from verice import sottofondo
+
+# Le prove in sottofondo partono dopo un minuto senza chiamate: in una suite che dura di più partirebbero
+# davvero, verso l'Ollama della macchina. Qui e non in una fixture: vale anche per le app create da fixture di
+# modulo. I test del sottofondo passano la loro attesa.
+sottofondo.ATTESA = float("inf")
+
 
 @pytest.fixture(autouse=True)
 def _verice_senza_ollama_vero(monkeypatch):

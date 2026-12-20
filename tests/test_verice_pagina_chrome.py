@@ -188,6 +188,12 @@ def modello_senza_vista(monkeypatch):
 
 
 @pytest.fixture
+def dati_pagina(tmp_path):
+    """La cartella dati dell'app che la pagina sta usando."""
+    return tmp_path / "dati"
+
+
+@pytest.fixture
 def verice(tmp_path, monkeypatch):
     import uvicorn
 
@@ -2490,7 +2496,7 @@ def test_nessun_elemento_di_calibrazione_in_modalita_standard(pagina):
         calibrazioneVisibile: visibile("#calibrazione-pc"),
         bottoniVisibili: [...document.querySelectorAll("button[data-calibra], button[data-calibra-nuovi], button[data-cal-ferma]")]
           .filter((e) => e.offsetParent !== null).length,
-        parole: ["calibra", "tok/s", "fedeltà", "micro-prove"].filter((w) => testoVisibile.includes(w)),
+        parole: ["calibra", "tok/s", "fedeltà", "micro-prove", "prove lunghe"].filter((w) => testoVisibile.includes(w)),
       });
     })()"""))
     assert esito["esisteInAvanzata"] and esito["gergoInAvanzata"]
@@ -2539,8 +2545,40 @@ def test_dopo_il_download_la_prova_parte_da_sola_e_dice_che_funziona(pagina, mon
       return JSON.stringify({ visti: [...visti], nota, riga: riga ? riga.textContent : null });
     })()"""))
     assert any("Controllo che qwen3.5:9b funzioni" in v and "Salta" in v for v in esito["visti"]), esito
-    assert esito["nota"] == "Il modello funziona: puoi scrivere."
+    assert esito["nota"] == ("Il modello funziona: puoi scrivere. Quando il computer è libero, Verice lo prova ancora "
+                             "per qualche minuto.")
     assert "funziona" in esito["riga"]
+
+
+def test_prove_lunghe_stato_ferma_e_voti_nella_tabella(pagina, dati_pagina):
+    from verice import calibrazione as C
+    for prova, voto in (("documento_16k", 87.5), ("documento_32k", None), ("strumenti", 70.0)):
+        C.salva_prova_lunga(dati_pagina, "gemma4:e4b", prova, {"punteggio": voto, "motivo": "un motivo"})
+    esito = json.loads(pagina.valuta("""(async () => {
+      impostaAvanzata(true); $("#chip-pc").click();
+      await caricaComputer(); await aggiornaCalibrazione();
+      const cont = $("#calibrazione-pc"), riga = cont.querySelector(".cal-lunghe");
+      const voti = { testo: riga.textContent, titolo: riga.title };
+      stato.calibrazione.modelli.forEach((v) => { v.lunghe = {}; });
+      stato.calibrazione.sottofondo = null;
+      disegnaCalibrazione();
+      const attivo = !cont.querySelector('[data-lunghe="avvia"]').disabled;
+      return JSON.stringify({ voti, attivo });
+    })()"""))
+    assert esito["voti"]["testo"] == "documento 88 · documento 32K – · strumenti 70" and esito["attivo"]
+    assert "un motivo" in esito["voti"]["titolo"]
+    C.segna_attesa(dati_pagina, "gemma4:e4b", False, da_capo=True)
+    esito = json.loads(pagina.valuta("""(async () => {
+      const cont = $("#calibrazione-pc");
+      await proveLunghe("avvia");
+      const coda = cont.querySelector("[data-sottofondo]").textContent.replace(/\\s+/g, " ");
+      const fermo = cont.querySelector('[data-lunghe="avvia"]').disabled;
+      cont.querySelector('[data-lunghe="ferma"]').click();
+      for (let i = 0; i < 100 && cont.querySelector("[data-sottofondo]"); i++) await new Promise((r) => setTimeout(r, 20));
+      return JSON.stringify({ coda, fermo, finito: !cont.querySelector("[data-sottofondo]") });
+    })()"""))
+    assert "aspetto che il computer sia libero" in esito["coda"] and "Ferma" in esito["coda"], esito
+    assert esito["fermo"] and esito["finito"]
 
 
 def test_la_prova_fallita_spiega_in_parole_semplici_e_propone_un_altro_modello(pagina, monkeypatch):
@@ -2560,7 +2598,10 @@ def test_la_prova_fallita_spiega_in_parole_semplici_e_propone_un_altro_modello(p
 
 
 @pytest.mark.parametrize("tema", ["chiaro", "scuro"])
-def test_calibrazione_senza_trabocchi_a_tre_larghezze_nei_due_temi(pagina, tema):
+def test_calibrazione_senza_trabocchi_a_tre_larghezze_nei_due_temi(pagina, dati_pagina, tema):
+    from verice import calibrazione as C
+    for prova in C.PROVE_LUNGHE:
+        C.salva_prova_lunga(dati_pagina, "gemma4:e4b", prova, {"punteggio": 100.0, "motivo": ""})
     pagina.valuta(f"impostaTema({tema!r}); impostaAvanzata(true); $('#chip-pc').click()")
     pagina.valuta("(async () => { await caricaComputer(); await calibraModelli(null); })()")
     for larghezza in (1280, 900, 520):

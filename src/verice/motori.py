@@ -18,6 +18,7 @@ import re
 import socket
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import httpx
@@ -52,6 +53,57 @@ _SOLO_EMBEDDING = ("embed", "bge-", "rerank")
 CARTELLA_TELEMETRIA = None
 # Audit locale best-effort delle chiamate LLM (impostato da server.crea_app; None nei test/libreria).
 REGISTRATORE_LLM = None
+
+
+class Attivita:
+    """Chi sta usando i modelli adesso. Le prove in sottofondo (sottofondo.py) partono solo a computer libero e si
+    fermano appena arriva una chiamata vera. Tutte le chiamate ai modelli passano da chat_stream, quindi basta
+    contarle qui: anche quelle dei lavori lunghi e dei vestiti, che non ne devono sapere niente."""
+
+    def __init__(self, orologio=time.monotonic):
+        self._orologio, self._lock, self._thread = orologio, threading.Lock(), threading.local()
+        self._in_corso, self._ultima = 0, orologio()
+        self.al_primo_piano = None          # chiamata senza argomenti, all'inizio di ogni chiamata vera
+
+    @contextmanager
+    def sottofondo(self):
+        """Le chiamate fatte da questo thread dentro il blocco non contano come uso del computer."""
+        self._thread.sottofondo = True
+        try:
+            yield
+        finally:
+            self._thread.sottofondo = False
+
+    def inizio(self) -> bool:
+        """Vero se è una chiamata vera: allora va chiusa con fine()."""
+        if getattr(self._thread, "sottofondo", False):
+            return False
+        with self._lock:
+            self._in_corso += 1
+        try:
+            if self.al_primo_piano is not None:
+                self.al_primo_piano()
+        except Exception:  # noqa: BLE001 — fermare il sottofondo non deve far fallire la risposta
+            pass
+        return True
+
+    def fine(self) -> None:
+        with self._lock:
+            self._in_corso -= 1
+            self._ultima = self._orologio()
+
+    def tocca(self) -> None:
+        """Il computer serve a chi usa Verice anche se la chiamata non è ancora partita."""
+        with self._lock:
+            self._ultima = self._orologio()
+
+    def libera_da(self) -> float:
+        """Secondi dall'ultima chiamata vera; 0 se ce n'è una in corso."""
+        with self._lock:
+            return 0.0 if self._in_corso else self._orologio() - self._ultima
+
+
+ATTIVITA = Attivita()
 
 
 def _registra_audit_llm(motore: "Motore", modello: str, messaggi: list[dict], *,
@@ -708,6 +760,7 @@ def chat_stream(motore: Motore, modello: str, messaggi: list[dict], *,
     client = client or _client_locale(httpx.Timeout(timeout, connect=5))
     coda_testo = ""
     fine_emessa = False
+    vera = ATTIVITA.inizio()
     try:
         if motore.tipo == "ollama":
             ka = keep_alive if keep_alive is not None else getattr(motore, "keep_alive", None)
@@ -738,6 +791,8 @@ def chat_stream(motore: Motore, modello: str, messaggi: list[dict], *,
             )
         raise
     finally:
+        if vera:
+            ATTIVITA.fine()
         if proprio:
             client.close()
 

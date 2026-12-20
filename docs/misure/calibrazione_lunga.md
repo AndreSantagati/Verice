@@ -102,6 +102,9 @@ bastano a dire che le prove distinguono, non a fare una classifica. Voti da 0 a 
 - I documenti, ripetuti lo stesso giorno, hanno dato gli stessi voti su tutti e cinque i modelli. I tempi
   no: un'altra esecuzione della 35B ha richiesto circa 160 s.
 - Nessuno ha risolto la prima domanda a 16K, che chiede di unire tre fatti.
+- **Un voto solo dipende molto dal testo.** Con tre varianti della prova (`scripts/banco_riferimento.py`)
+  `qwen3.5:4b` ha preso 46, 71 e 33,5 nel documento da 16K, e 95, 50 e 95 con gli strumenti. Differenze di
+  20-30 punti fra due modelli, con una prova sola, non vogliono dire niente.
 - In una prima versione gli strumenti rispondevano in JSON, dove gli «a capo» si leggono `\n`: la 4B e la
   26B li ricopiavano alla lettera e fallivano il primo compito. Ora rispondono con testo normale. Voti con
   gli strumenti, prima e dopo, nell'ordine della tabella: 50, 95, 100, 50, 100 e 95, 60, 100, 45, 100.

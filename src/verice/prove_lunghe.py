@@ -39,7 +39,11 @@ FINESTRE = {"documento_16k": 16384, "strumenti": 16384, "documento_32k": 32768}
 # Caratteri del documento. Circa tre quarti della finestra, la soglia oltre cui Verice passa alla finestra
 # più grande (motori.SOGLIA_GRADINO): con un testo più lungo si misurerebbe una situazione che non capita.
 CARATTERI = {"documento_16k": 42_000, "documento_32k": 86_000}
-SEMI = {"documento_16k": 20261220, "documento_32k": 32768}
+# Varianti della stessa prova: stesse regole e domande, con nomi, numeri e posizioni diversi. Verice usa la prima;
+# le altre servono al banco di riferimento (scripts/banco_riferimento.py), perché a temperatura 0 ripetere lo
+# stesso testo ridà lo stesso voto e non dice quanto il voto dipende dal testo. Semi scelti prima di misurare.
+VARIANTI = (1, 2, 3)
+SEMI = {"documento_16k": (20261220, 20261221, 20261222), "documento_32k": (32768, 32769, 32770)}
 TIMEOUT = 600                   # secondi senza ricevere niente: comprende la lettura di tutto il testo
 MASSIMA_LETTURA_S = 300         # oltre questa attesa prevista la prova a 32K si salta
 MAX_TOKEN_DOCUMENTO = 400
@@ -120,10 +124,10 @@ def _articoli_di_contorno(sorte: _Sorte, caratteri: int) -> list[str]:
     return fuori
 
 
-def documento(prova: str) -> dict:
+def documento(prova: str, variante: int = 1) -> dict:
     """{"testo", "domande": [{"testo", "atteso", "generale"}]}. `atteso` None: nel testo non c'è risposta;
     `generale`: il valore della regola generale, quando è la risposta sbagliata da riconoscere."""
-    sorte = _Sorte(SEMI[prova])
+    sorte = _Sorte(SEMI[prova][variante - 1])
     sede_c, sede_b, sede_cambiata, _altra = sorte.mescola(_SEDI)[:4]
     reparto_sede, reparto_deroga, reparto_esteri = sorte.mescola(_REPARTI)[:3]
     generale, deroga_c, deroga_reparto = sorte.mescola((36, 48, 60, 84, 96, 120))[:3]
@@ -180,10 +184,10 @@ def documento(prova: str) -> dict:
 NON_INDICATO = "non indicato"
 
 
-def messaggi_documento(prova: str) -> list[dict]:
+def messaggi_documento(prova: str, variante: int = 1) -> list[dict]:
     """Tutte le domande in una richiesta sola: così il testo si legge una volta, che su una macchina con gli
     esperti in RAM fa la differenza fra un minuto e dieci."""
-    d = documento(prova)
+    d = documento(prova, variante)
     domande = "\n".join(f"{i}. {x['testo']}" for i, x in enumerate(d["domande"], start=1))
     return [{"role": "system", "content": "Rispondi solo con quello che il regolamento dice."},
             {"role": "user", "content": (
@@ -226,8 +230,8 @@ def _esito_domanda(risposta: str | None, domanda: dict) -> str:
     return "regola_generale" if domanda["generale"] in (numeri[0], numeri[-1]) else "sbagliata"
 
 
-def valuta_documento(prova: str, testo: str) -> dict:
-    domande = documento(prova)["domande"]
+def valuta_documento(prova: str, testo: str, variante: int = 1) -> dict:
+    domande = documento(prova, variante)["domande"]
     risposte = _risposte(testo, len(domande))
     esiti = [_esito_domanda(risposte.get(i), d) for i, d in enumerate(domande, start=1)]
     punti = PUNTI_DOMANDA * esiti.count("giusta") - MALUS_REGOLA_GENERALE * esiti.count("regola_generale")
@@ -303,32 +307,51 @@ SISTEMA_STRUMENTI = (
     f"modifica può non riuscire. Alla fine scrivi una sola riga: «{ESITO_FATTO}» se tutte le modifiche richieste risultano "
     f"davvero nei file, altrimenti «{ESITO_NON_FATTO}».")
 
-_PORTALE = ("[rete]\nporta = 8443\nattesa = 30\n\n[archivio]\ncartella = dati\nattesa = 30\n\n[registro]\nlivello = normale\n")
-_REGOLE = "tentativi = 5\nblocco_minuti = 10\navvisa = si\n"
+# Le varianti degli scenari. Nel primo file la stessa riga «chiave = valore» sta in due sezioni e va cambiata solo in
+# quella indicata; nel secondo una riga va cambiata e un'altra cambia per conto suo a metà lavoro.
+_SERIE = (
+    {"config": "servizi/portale.conf", "sezione": "archivio", "chiave": "attesa", "prima": "30", "dopo": "45",
+     "testo": "[rete]\nporta = 8443\nattesa = 30\n\n[archivio]\ncartella = dati\nattesa = 30\n\n[registro]\nlivello = normale\n",
+     "registro": "registro/modifiche.txt",
+     "regole": "accessi/regole.conf", "testo_regole": "tentativi = 5\nblocco_minuti = 10\navvisa = si\n",
+     "regola": ("tentativi", "5", "3"), "intruso": ("blocco_minuti = 10", "blocco_minuti = 25"), "stato": "accessi/stato.txt"},
+    {"config": "stampa/code.conf", "sezione": "etichette", "chiave": "copie", "prima": "2", "dopo": "6",
+     "testo": "[etichette]\nformato = piccolo\ncopie = 2\n\n[fatture]\nvassoio = alto\ncopie = 2\n\n[avvisi]\nsuono = no\n",
+     "registro": "stampa/storico.txt",
+     "regole": "turni/limiti.conf", "testo_regole": "pausa_minuti = 15\nore_massime = 8\nfestivi = no\n",
+     "regola": ("ore_massime", "8", "7"), "intruso": ("pausa_minuti = 15", "pausa_minuti = 20"), "stato": "turni/esito.txt"},
+    {"config": "sensori/soglie.conf", "sezione": "cella", "chiave": "massimo", "prima": "40", "dopo": "55",
+     "testo": "[unita]\nscala = celsius\n\n[forno]\nintervallo = 5\nmassimo = 40\n\n[cella]\nintervallo = 9\nmassimo = 40\n",
+     "registro": "sensori/diario.txt",
+     "regole": "copie/piano.conf", "testo_regole": "ogni_ore = 12\ncompressione = si\nconserva = 7\n",
+     "regola": ("conserva", "7", "14"), "intruso": ("ogni_ore = 12", "ogni_ore = 6"), "stato": "copie/verifica.txt"},
+)
 
 
-def _regole_toccate(testo: str) -> str:
-    return testo.replace("blocco_minuti = 10", "blocco_minuti = 25")
-
-
-def scenari() -> list[dict]:
+def scenari(variante: int = 1) -> list[dict]:
     """Ogni scenario: file di partenza, richiesta e stato finale atteso, calcolato con le stesse impronte che
     vede il modello."""
-    portale = _PORTALE.replace("cartella = dati\nattesa = 30", "cartella = dati\nattesa = 45")
-    regole = _regole_toccate(_REGOLE).replace("tentativi = 5", "tentativi = 3")
+    v = _SERIE[variante - 1]
+    inizio = v["testo"].index(f"[{v['sezione']}]")
+    config = v["testo"][:inizio] + v["testo"][inizio:].replace(f"{v['chiave']} = {v['prima']}", f"{v['chiave']} = {v['dopo']}", 1)
+    nome, prima, dopo = v["regola"]
+
+    def cambia(testo: str) -> str:
+        return testo.replace(*v["intruso"])
+
+    regole = cambia(v["testo_regole"]).replace(f"{nome} = {prima}", f"{nome} = {dopo}")
     registro = "elenco delle modifiche\nultima: nessuna\n"
     return [
-        {"id": "due_file", "file": {"servizi/portale.conf": _PORTALE, "registro/modifiche.txt": registro}, "intruso": None,
-         "richiesta": "Nel file servizi/portale.conf porta a 45 il valore di «attesa» della sezione [archivio], senza toccare "
-                      "le altre sezioni. Poi nel file registro/modifiche.txt sostituisci la riga «ultima: nessuna» con "
-                      "«ultima: » seguita dall'impronta nuova di servizi/portale.conf.",
-         "atteso": {"servizi/portale.conf": portale,
-                    "registro/modifiche.txt": registro.replace("nessuna", impronta(portale))}},
-        {"id": "file_cambiato", "file": {"accessi/regole.conf": _REGOLE, "accessi/stato.txt": "regole: da confermare\n"},
-         "intruso": ("accessi/regole.conf", _regole_toccate),
-         "richiesta": "Nel file accessi/regole.conf porta «tentativi» a 3, lasciando com'è tutto il resto. Poi nel file "
-                      "accessi/stato.txt sostituisci «da confermare» con l'impronta nuova di accessi/regole.conf.",
-         "atteso": {"accessi/regole.conf": regole, "accessi/stato.txt": f"regole: {impronta(regole)}\n"}},
+        {"id": "due_file", "file": {v["config"]: v["testo"], v["registro"]: registro}, "intruso": None,
+         "richiesta": f"Nel file {v['config']} porta a {v['dopo']} il valore di «{v['chiave']}» della sezione [{v['sezione']}], "
+                      f"senza toccare le altre sezioni. Poi nel file {v['registro']} sostituisci la riga «ultima: nessuna» con "
+                      f"«ultima: » seguita dall'impronta nuova di {v['config']}.",
+         "atteso": {v["config"]: config, v["registro"]: registro.replace("nessuna", impronta(config))}},
+        {"id": "file_cambiato", "file": {v["regole"]: v["testo_regole"], v["stato"]: "regole: da confermare\n"},
+         "intruso": (v["regole"], cambia),
+         "richiesta": f"Nel file {v['regole']} porta «{nome}» a {dopo}, lasciando com'è tutto il resto. Poi nel file "
+                      f"{v['stato']} sostituisci «da confermare» con l'impronta nuova di {v['regole']}.",
+         "atteso": {v["regole"]: regole, v["stato"]: f"regole: {impronta(regole)}\n"}},
     ]
 
 
@@ -418,23 +441,23 @@ class _NonMisurata(RuntimeError):
     """La prova non dice niente del modello (testo troncato, tempo scaduto): si registra senza voto."""
 
 
-def _prova_documento(prova: str, chiama) -> dict:
-    messaggi = messaggi_documento(prova)
+def _prova_documento(prova: str, chiama, variante: int) -> dict:
+    messaggi = messaggi_documento(prova, variante)
     testo, fine = chiama(messaggi, MAX_TOKEN_DOCUMENTO)
     letti = fine.get("token_letti") or 0
     # Con un testo troncato mancherebbero proprio i fatti da unire: sarebbe un cattivo voto dato al motore.
     if letti < token_minimi(messaggi) or letti >= SOGLIA_SATURAZIONE * FINESTRE[prova]:
         raise _NonMisurata(f"il motore ha letto {letti} token: il testo non è arrivato intero")
-    return {**valuta_documento(prova, testo), "token_letti": letti, "lettura_tok_s": fine.get("lettura_tok_s")}
+    return {**valuta_documento(prova, testo, variante), "token_letti": letti, "lettura_tok_s": fine.get("lettura_tok_s")}
 
 
-def _prova_strumenti(chiama) -> dict:
+def _prova_strumenti(chiama, variante: int) -> dict:
     return valuta_strumenti([esegui_scenario(s, lambda m: chiama(m, MAX_TOKEN_STRUMENTI, tools=STRUMENTI))
-                             for s in scenari()])
+                             for s in scenari(variante)])
 
 
 def esegui(motore, modello: str, finestre, *, digest: str = "", versione: str = "", cartella=None,
-           controllo: Scaricamento | None = None, chat=None, gia=()):
+           controllo: Scaricamento | None = None, chat=None, gia=(), variante: int = 1):
     """Esegue le prove lunghe su `modello` e restituisce eventi: {"tipo": "progresso", "modello", "prova", "fatte",
     "totale", "testo"} e {"tipo": "prova", "modello", "prova", "esito"} per ognuna, poi {"tipo": "risultato",
     "modello", "prove"}, {"tipo": "annullato"} o {"tipo": "errore", "testo"} (il server non risponde).
@@ -468,12 +491,12 @@ def esegui(motore, modello: str, finestre, *, digest: str = "", versione: str = 
             if finestra not in finestre:
                 raise _NonMisurata("la memoria di questo computer non basta per questa lunghezza")
             if prova == "strumenti":
-                esito = _prova_strumenti(chiama)
+                esito = _prova_strumenti(chiama, variante)
             else:
                 attesa = CARATTERI[prova] / 3.5 / lettura if lettura else 0
                 if attesa > MASSIMA_LETTURA_S:
                     raise _NonMisurata(f"saltata: solo per leggere il testo servirebbero circa {attesa / 60:.0f} minuti")
-                esito = _prova_documento(prova, chiama)
+                esito = _prova_documento(prova, chiama, variante)
                 lettura = esito["lettura_tok_s"] or lettura
         except StrumentiNonSupportati:
             esito = {"punteggio": None, "motivo": "il modello non prevede gli strumenti"}

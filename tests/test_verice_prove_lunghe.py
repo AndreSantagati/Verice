@@ -230,6 +230,53 @@ def test_un_testo_che_compare_due_volte_non_si_modifica():
                                         "attesa = 30", "attesa = 45")["motivo"]
 
 
+# ---------- varianti (scripts/banco_riferimento.py) ----------
+
+def test_la_prima_variante_degli_scenari_e_sempre_la_stessa():
+    """Come per il documento: cambiarla vuol dire alzare VERSIONE_PROVE_LUNGHE."""
+    scenari = [{**s, "intruso": s["intruso"] and [s["intruso"][0], s["intruso"][1](s["file"][s["intruso"][0]])]}
+               for s in P.scenari()]
+    testo = json.dumps(scenari, ensure_ascii=False, sort_keys=True)
+    assert (C.VERSIONE_PROVE_LUNGHE, hashlib.sha256(testo.encode()).hexdigest()[:16]) == (1, "211a00fbac901f30")
+
+
+@pytest.mark.parametrize("prova", DOCUMENTI)
+def test_le_varianti_del_documento_sono_testi_diversi_con_le_stesse_domande(prova):
+    testi = set()
+    for v in P.VARIANTI:
+        d = P.documento(prova, v)
+        testi.add(d["testo"])
+        attesi = [x["atteso"] for x in d["domande"]]
+        assert [a is None for a in attesi] == [False] * 4 + [True, False, False, True]
+        # La deroga, la regola generale, il reparto in deroga e il rimando danno quattro numeri diversi: un voto
+        # non può venire da una coincidenza.
+        assert len(set(attesi[:4])) == 4 and attesi[0] != d["domande"][0]["generale"]
+        giuste = "\n".join(f"{i}: {P.NON_INDICATO if a is None else a}" for i, a in enumerate(attesi, start=1))
+        assert P.valuta_documento(prova, giuste, v)["punteggio"] == 100
+        assert motori.stima_token_prudente(P.messaggi_documento(prova, v)) + P.MAX_TOKEN_DOCUMENTO < P.FINESTRE[prova]
+    assert len(testi) == len(P.VARIANTI)
+
+
+@pytest.mark.parametrize("variante", P.VARIANTI)
+def test_ogni_variante_degli_scenari_si_puo_risolvere_e_ha_le_stesse_trappole(variante):
+    primo, secondo = P.scenari(variante)
+    s = P._SERIE[variante - 1]
+    assert s["testo"].count(f"\n{s['chiave']} = {s['prima']}\n") == 2         # la riga da cambiare non è unica
+    cambiate = [(a, b) for a, b in zip(s["testo"].split("\n"), primo["atteso"][s["config"]].split("\n")) if a != b]
+    assert cambiate == [(f"{s['chiave']} = {s['prima']}", f"{s['chiave']} = {s['dopo']}")]
+    for sc in (primo, secondo):
+        (f1, _), (f2, vecchio2) = sc["file"].items()
+        rileggi = [leggi(f1), leggi(f1)] if sc["intruso"] else [leggi(f1)]
+
+        def tutto(percorso, deposito):          # sostituisce il file intero: vale per qualunque contenuto
+            return lambda visti: [("modifica_file", {"percorso": percorso, "impronta_attuale": visti[-1]["impronta"],
+                                                     "cerca": deposito, "sostituisci": sc["atteso"][percorso]})]
+        ora = sc["intruso"][1](sc["file"][f1]) if sc["intruso"] else sc["file"][f1]
+        passi = [rileggi[0], *([tutto(f1, sc["file"][f1]), rileggi[1]] if sc["intruso"] else []), tutto(f1, ora),
+                 leggi(f2), tutto(f2, vecchio2), "ESITO: FATTO"]
+        assert P.esegui_scenario(sc, copione(*passi))["punteggio"] == 100
+
+
 # ---------- esecuzione ----------
 
 class Finto:

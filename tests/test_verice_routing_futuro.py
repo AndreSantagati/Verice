@@ -671,8 +671,9 @@ def test_fuori_catalogo_variante_hf_stessa_taglia_del_catalogo_non_scivola_sotto
     hf_gemma12 = _m("hf.co/unsloth/gemma-4-12b-it-GGUF:Q4_K_M", 7.6)
     s = _scelte(hardware.consiglia(_hw(32, 16), [QWEN35_9B, hf_gemma12]))
     assert s["chat"]["modello"] == hf_gemma12["nome"]
-    assert s["rapporto"]["modello"] == hf_gemma12["nome"]
-    assert s["sicurezza_report"]["modello"] == hf_gemma12["nome"]
+    # La variante prende il posto di gemma4:12b: dal 20/12 in rapporto e sicurezza_report qwen3.5:9b gli
+    # sta davanti (benchmark, scripts/genera_catalogo.py), e quindi sta davanti anche a lei.
+    assert s["rapporto"]["modello"] == s["sicurezza_report"]["modello"] == "qwen3.5:9b"
     assert s["codice"]["modello"] == "qwen3.5:9b"
     assert s["sicurezza_analisi"]["modello"] == "qwen3.5:9b"
 

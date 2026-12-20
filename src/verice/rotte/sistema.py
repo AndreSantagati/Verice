@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 
 from .. import VERSIONE, hardware
 from .. import vestiti as V
+from ..motori import esperti_in_ram
 from ..sessione import id_valido
 from ._contesto import ContestoApp, corpo_json
 
@@ -42,7 +43,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         motori = ctx.scopri_motori()
         return {"versione": VERSIONE, "motori": [m.a_dict() for m in motori],
                 "docker": pronto, "motivo_docker": motivo, "cartella_dati": str(ctx.dati), "avvio": ctx.avvio(motori),
-                "categorie": ctx.categorie}
+                "categorie": ctx.categorie, "avvisi_motore": ctx.avvisi_motore(motori)}
 
     @router.get("/api/vestiti")
     def elenco_vestiti():
@@ -78,12 +79,13 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         installati = [n for m in motori for n in m.modelli]
         ollama = any(m.tipo == "ollama" for m in motori)
         adesso = ctx.hw_adesso(_gib_in_uso(motori))
+        moe = any(esperti_in_ram(m) for m in motori)
         return {"hardware": ctx.hw_adesso(), "kv": ctx.kv(), **c,
-                "catalogo": hardware.catalogo_compatibile(ctx.hw(), installati, ctx.kv()["tipo"], ctx.catalogo_attivo()["cat"]),
-                "vetrina": hardware.vetrina_catalogo(adesso, installati, ctx.kv()["tipo"], ctx.catalogo_attivo()["cat"]),
+                "catalogo": hardware.catalogo_compatibile(ctx.hw(), installati, ctx.kv()["tipo"], ctx.catalogo_attivo()["cat"], moe),
+                "vetrina": hardware.vetrina_catalogo(adesso, installati, ctx.kv()["tipo"], ctx.catalogo_attivo()["cat"], moe),
                 "ricerche_rapide": hardware.ricerche_rapide(ctx.hw()),
                 "catalogo_scaricabile": ollama, "soglie": hardware.soglie_memoria(ctx.hw()),
-                "catalogo_stato": ctx.stato_catalogo()}
+                "catalogo_stato": ctx.stato_catalogo(), "avvisi_motore": ctx.avvisi_motore(motori)}
 
     @router.get("/api/impostazioni")
     def leggi_impostazioni():

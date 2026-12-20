@@ -14,19 +14,21 @@ from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request
 
-from .. import allegati, calibrazione, catalogo_remoto, hardware, titoli
+from .. import allegati, calibrazione, catalogo_remoto, hardware, prova_avvio, titoli
 from .. import vestiti as V
 from ..artefatti import Artefatti
 from ..conversazioni import Archivio
 from ..impostazioni import Impostazioni
 from ..locale import URLNonLocaleError
-from ..motori import (KEEP_ALIVE_AMMESSI, SERVER_NOTI, Motore, keep_alive_ollama, scarica_tutti)
+from ..motori import (KEEP_ALIVE_AMMESSI, SERVER_NOTI, Motore, esperti_in_ram, keep_alive_ollama,
+                      scarica_tutti)
 from ..progetti import Progetti, budget_caratteri
 from ..registratore_llm import RegistratoreLLM
 from ..sessione import Sessione
 from ._schemi import (AllegatoChat, ImmagineChat, RichiestaCalibrazione, RichiestaChat,
                       RichiestaConversazione, RichiestaLavoro, RichiestaMemoria,
-                      RichiestaProgetto, RichiestaRevisioneAmbigui, RichiestaScarica, SceltaModello)
+                      RichiestaProgetto, RichiestaProva, RichiestaRevisioneAmbigui, RichiestaScarica,
+                      SceltaModello)
 
 _log = logging.getLogger(__name__)
 
@@ -146,7 +148,7 @@ class ContestoApp:
         "lock": threading.Lock(), "corrente": None, "modello": None, "progresso": None,
         "esito": None, "esito_di": None, "pagine": set(),
     })
-    calibrazione_stato: dict = field(default_factory=lambda: {"lock": threading.Lock(), "corrente": None, "modelli": None})
+    calibrazione_stato: dict = field(default_factory=lambda: {"lock": threading.Lock(), "corrente": None, "modelli": None, "prova": None})
     cache_motori_sicurezza: dict = field(default_factory=lambda: {"scadenza": 0.0, "dati": None})
     lock_motori_sicurezza: threading.Lock = field(default_factory=threading.Lock)
 
@@ -223,9 +225,51 @@ class ContestoApp:
             "online_attivo": self.impostazioni.catalogo_online(), "url_aggiornamento": catalogo_remoto.url_catalogo(),
             "modelli": len(c["cat"]["modelli"]), "catalogo_del": c["cat"].get("aggiornato_il")}
 
+    def configurazione_prova(self, tipo: str, digest: str = "", versione: str = "") -> dict:
+        """Ciò da cui dipende una prova di avvio: se cambia, la prova salvata non vale più."""
+        hw = self.hw()
+        g = hardware.gpu_dedicata(hw) or {}
+        return {"digest": digest, "motore": tipo, "versione": versione, "kv": self.kv()["tipo"],
+                "hardware": f"{g.get('nome') or 'nessuna GPU'}, {round(g.get('vram_gib') or 0)} GiB, "
+                            f"RAM {round(hw.get('ram_gib') or 0)} GiB"}
+
+    def prove_avvio(self, motore: Motore) -> dict[str, dict]:
+        """Le prove di avvio valide adesso per `motore`, per nome normalizzato."""
+        with self.lock_cache:
+            digests = {calibrazione.normalizza(n): (v["info"] or {}).get("verice.digest") or ""
+                       for (url, n), v in self.cache["modelli"].items() if url == motore.url}
+        prove = {}
+        for nome, voce in calibrazione.leggi(self.dati)["modelli"].items():
+            if "prova_avvio" in voce:
+                p = calibrazione.prova_avvio_di(voce, self.configurazione_prova(
+                    motore.tipo, digests.get(nome, ""), getattr(motore, "versione", "")))
+                if p:
+                    prove[nome] = p
+        return prove
+
+    def applica_limiti(self, motore: Motore) -> None:
+        if motore.tipo == "ollama":
+            motore.finestre_massime = {n: p["finestra_max"] for n, p in self.prove_avvio(motore).items()
+                                       if p.get("finestra_max")}
+
+    def ferma_prova(self) -> None:
+        """Interrompe la prova di avvio in corso: la precedenza è di chi usa Verice."""
+        with self.calibrazione_stato["lock"]:
+            controllo = self.calibrazione_stato.get("prova")
+        if controllo is not None:
+            controllo.annulla()
+
+    def avvisi_motore(self, motori: list[Motore]) -> list[dict]:
+        try:
+            return [a for m in motori
+                    for a in prova_avvio.avvisi_motore(m, lambda nome, m=m: self.capacita_modello(m, nome))]
+        except Exception:  # noqa: BLE001 — un avviso in meno non deve fermare la pagina
+            _log.warning("avvisi sulla versione del motore non calcolati", exc_info=True)
+            return []
+
     def consiglio(self) -> tuple[list[Motore], dict]:
         motori = self.scopri_motori()
-        modelli = []
+        modelli, voci = [], calibrazione.leggi(self.dati)["modelli"]
         for m in motori:
             digests = getattr(m, "digests", {}) or {}
             for n in m.modelli:
@@ -238,11 +282,15 @@ class ContestoApp:
                         dettagli = self.cache["info"].setdefault(chiave, dettagli)
                 if digests.get(n):
                     dettagli = {**dettagli, "verice.digest": digests[n]}
-                modelli.append({"nome": n, "dimensione": m.dimensioni.get(n), "info": dettagli})
+                modelli.append({"nome": n, "dimensione": m.dimensioni.get(n), "info": dettagli,
+                                "esperti_in_ram": esperti_in_ram(m, n, dettagli),
+                                "prova": calibrazione.prova_avvio_di(
+                                    voci.get(calibrazione.normalizza(n)),
+                                    self.configurazione_prova(m.tipo, digests.get(n, ""), getattr(m, "versione", "")))})
                 with self.lock_cache:
                     self.cache["modelli"][(m.url, n)] = modelli[-1]
         return motori, hardware.consiglia(self.hw(), modelli, self.kv()["tipo"], self.catalogo_attivo()["cat"],
-                                          calibrazione=calibrazione.leggi(self.dati)["modelli"])
+                                          calibrazione=voci)
 
     def ambiente_richiesta(self, fascia: str | None = None) -> dict:
         if fascia is None:
@@ -273,6 +321,8 @@ class ContestoApp:
             motore, modello, auto = Motore(trovato.tipo, trovato.nome, trovato.url), scelta["nome"], scelta
         if motore.tipo == "ollama":
             motore.keep_alive = keep_alive_ollama(ka)
+        self.applica_limiti(motore)
+        self.ferma_prova()
         self.memoria.registra(motore, modello)
         return motore, modello, auto
 
@@ -425,7 +475,8 @@ class ContestoApp:
         ollama = next((m for m in motori if m.tipo == "ollama"), None)
         installati = [n for m in motori for n in m.modelli]
         suggerito = hardware.suggerisci_primo_modello(
-            self.hw_adesso(), installati, self.kv()["tipo"], self.catalogo_attivo()["cat"]
+            self.hw_adesso(), installati, self.kv()["tipo"], self.catalogo_attivo()["cat"],
+            any(esperti_in_ram(m) for m in motori)
         )
         if not motori:
             caso = "nessun_motore"

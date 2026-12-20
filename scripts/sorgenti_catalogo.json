@@ -1,7 +1,7 @@
 {
   "versione": 1,
-  "commento": "Manifesto di scripts/genera_catalogo.py. È la lista bianca dei modelli che Verice può proporre: il generatore non ne aggiunge altri. «semi» = valori di partenza letti dalle schede ufficiali e dalle classifiche il 15/12/2026, ognuno con la sua fonte: valgono finché una sorgente pubblica non ne dà uno più fresco. «scala» = valori della prova che diventano 0 e 100. «ancore» = ordine provato dall'autore, che i benchmark non ribaltano. «testa_misurata_cpu» = primo posto sul processore deciso da una misura di Verice, non dai benchmark. «precedenze_cpu» = coppie [prima, dopo]: sul processore il secondo, non misurato, non sta mai davanti al primo, qualunque punteggio dichiari. «coda_cpu» = modelli per scheda video da usare sul processore, dopo tutti gli altri, se sono gli unici installati. «mantieni» = resta nel catalogo anche se non è fra i primi. Per aggiungere un modello: tag verificato sul registry, info_kv da /api/show, parametri e semi con la fonte.",
-  "nota_catalogo": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato. Sessione del 12-14/12/2026 (M5 Pro, 24 GiB unificati, Ollama locale): i profili per scheda restano questi, confermati sia dai benchmark pubblici (Gemma 4 12B IFEval 97,2% e LiveCodeBench 72,0%; Qwen 3.5 9B SWE-bench 50-51,2% e BFCL 62,8%; Devstral Small 2 SWE-bench 56-68%; Gemma 4 26B-A4B GPQA Diamond 82,3%) sia dalle prove dal vivo sul compito «codice» (qwen3.5:9b 9/9 test in 47,8 s contro gemma4:12b 0/1 in 225,2 s). Un modello che l'elenco di un compito non nomina NON è irraggiungibile: consiglia() lo instrada come ultimo ripiego (_prefissi_compito, 12/12). info_kv di qwen3.5:4b e qwen3.5:9b: letti da /api/show su Apple Silicon, dove i tag sono MLX (architettura qwen3_5, 32 strati, embedding 2560/4096, contesto 262144, 3,97/7,64 GB di file) e non dichiarano le teste KV; senza quelle la cache non si stima e la memoria resta «stimata grossolanamente» (1,1 x file + 1 GiB). dimensione_gb resta quella dei tag GGUF della libreria, che è la fonte dichiarata qui sopra. Dal 15/12/2026 questo file lo scrive scripts/genera_catalogo.py da scripts/sorgenti_catalogo.json: non modificarlo a mano. benchmark.punteggi = media pesata 0-100 di prove pubbliche, quasi tutte dichiarate dai produttori: serve a ordinare, non è una misura di Verice. parametri_attivi_b = parametri usati a ogni token. Misura Fase 1 del 16/12/2026 (i5-14500, 16 GB, solo CPU; docs/misure/fase1_risultati/t1.md e t1_gemma4_e4b_nudo.md): lfm3:1.7b escluso; gemma4:e4b apre chat e sicurezza_analisi sul processore, perché è il più veloce e nei testi di sicurezza il più preciso. La misura riguarda l'estrazione di dati, non la chat né la revisione dei finding: per questo EVIDENZE non cambia.",
+  "commento": "Manifesto di scripts/genera_catalogo.py. È la lista bianca dei modelli che Verice può proporre: il generatore non ne aggiunge altri. «semi» = valori di partenza letti dalle schede ufficiali e dalle classifiche il 15/12/2026, ognuno con la sua fonte: valgono finché una sorgente pubblica non ne dà uno più fresco. «scala» = valori della prova che diventano 0 e 100. «ancore» = ordine indicato dall'autore: un posto è fermo solo se hardware.EVIDENZE ha almeno 3 esecuzioni riuscite per quel compito, altrimenti i benchmark lo superano con un distacco netto (regola in _con_ancore). «dati_al» = data dei dati di una fonte, controllata a mano, usata quando la fonte non la dichiara o non risponde. «scoperta» = dove cercare i modelli nuovi da elencare nel report come candidati: non entrano mai da soli nel catalogo; «famiglie» = inizio del nome nella libreria di Ollama → autore su Hugging Face; «visti» = candidati già valutati, con il motivo, da non riproporre. «testa_misurata_cpu» = primo posto sul processore deciso da una misura di Verice, non dai benchmark. «precedenze_cpu» = coppie [prima, dopo]: sul processore il secondo, non misurato, non sta mai davanti al primo, qualunque punteggio dichiari. «coda_cpu» = modelli per scheda video da usare sul processore, dopo tutti gli altri, se sono gli unici installati. «mantieni» = resta nel catalogo anche se non è fra i primi. Per aggiungere un modello: tag verificato sul registry, info_kv da /api/show, parametri e semi con la fonte.",
+  "nota_catalogo": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato. Sessione del 12-14/12/2026 (M5 Pro, 24 GiB unificati, Ollama locale): i profili per scheda restano questi, confermati sia dai benchmark pubblici (Gemma 4 12B IFEval 97,2% e LiveCodeBench 72,0%; Qwen 3.5 9B SWE-bench 50-51,2% e BFCL 62,8%; Devstral Small 2 SWE-bench 56-68%; Gemma 4 26B-A4B GPQA Diamond 82,3%) sia dalle prove dal vivo sul compito «codice» (qwen3.5:9b 9/9 test in 47,8 s contro gemma4:12b 0/1 in 225,2 s). Un modello che l'elenco di un compito non nomina NON è irraggiungibile: consiglia() lo instrada come ultimo ripiego (_prefissi_compito, 12/12). info_kv di qwen3.5:4b e qwen3.5:9b: letti da /api/show su Apple Silicon, dove i tag sono MLX (architettura qwen3_5, 32 strati, embedding 2560/4096, contesto 262144, 3,97/7,64 GB di file) e non dichiarano le teste KV; senza quelle la cache non si stima e la memoria resta «stimata grossolanamente» (1,1 x file + 1 GiB). dimensione_gb resta quella dei tag GGUF della libreria, che è la fonte dichiarata qui sopra. Dal 15/12/2026 questo file lo scrive scripts/genera_catalogo.py da scripts/sorgenti_catalogo.json: non modificarlo a mano. benchmark.punteggi = media pesata 0-100 di prove pubbliche, quasi tutte dichiarate dai produttori: serve a ordinare, non è una misura di Verice. parametri_attivi_b = parametri usati a ogni token. Chiavi expert_* di info_kv (18/12/2026): servono a stimare quanta parte di un MoE può stare in RAM; gemma4:26b e gpt-oss da /api/show, qwen3.6:35b dal config.json di Qwen/Qwen3.6-35B-A3B; info_kv di qwen3-coder-next dall'intestazione del GGUF della libreria (20/12/2026), dove gli esperti pesano 46,7 GiB e il resto 1,5. Dal 20/12/2026 l'ordine dell'autore è un'indicazione che i benchmark possono superare, salvo dove EVIDENZE ha almeno 3 esecuzioni riuscite. Misura Fase 1 del 16/12/2026 (i5-14500, 16 GB, solo CPU; docs/misure/fase1_risultati/t1.md e t1_gemma4_e4b_nudo.md): lfm3:1.7b escluso; gemma4:e4b apre chat e sicurezza_analisi sul processore, perché è il più veloce e nei testi di sicurezza il più preciso. La misura riguarda l'estrazione di dati, non la chat né la revisione dei finding: per questo EVIDENZE non cambia.",
   "fonti": {
     "livebench": {
       "nome": "LiveBench",
@@ -11,18 +11,21 @@
     "evalplus": {
       "nome": "EvalPlus",
       "pagina": "https://evalplus.github.io/leaderboard.html",
-      "url": ["https://evalplus.github.io/results.json"]
+      "url": ["https://evalplus.github.io/results.json"],
+      "dati_al": "2024-12-26"
     },
     "livecodebench": {
       "nome": "LiveCodeBench",
       "pagina": "https://livecodebench.github.io/leaderboard.html",
       "url": ["https://livecodebench.github.io/performances_generation.json"],
-      "dal": "2024-10-01"
+      "dal": "2024-10-01",
+      "dati_al": "2025-04-07"
     },
     "bfcl": {
       "nome": "BFCL",
       "pagina": "https://gorilla.cs.berkeley.edu/leaderboard.html",
-      "url": ["https://gorilla.cs.berkeley.edu/data_overall.csv"]
+      "url": ["https://gorilla.cs.berkeley.edu/data_overall.csv"],
+      "dati_al": "2026-04-12"
     },
     "huggingface": {"nome": "Hugging Face", "pagina": "https://huggingface.co/", "url": []}
   },
@@ -45,11 +48,35 @@
     "sicurezza_report": {"ifbench": 0.4, "mmlu_pro": 0.3, "extractbench": 0.3},
     "rapporto": {"extractbench": 0.4, "ifbench": 0.3, "mmlu_pro": 0.3}
   },
+  "scoperta": {
+    "libreria": "https://ollama.com/library?sort=newest",
+    "livebench2": "https://livebench.ai/data/20261216/table.csv",
+    "giorni_massimi": 270,
+    "famiglie": {
+      "qwen": "Qwen",
+      "gemma": "google",
+      "glm": "zai-org",
+      "mistral": "mistralai",
+      "ministral": "mistralai",
+      "magistral": "mistralai",
+      "devstral": "mistralai",
+      "codestral": "mistralai",
+      "granite": "ibm-granite",
+      "nemotron": "nvidia"
+    },
+    "scarta_nomi": ["embed", "guard", "ocr", "math", "vision", "-vl"],
+    "scarta_tag": ["cloud", "mlx", "nvfp", "mxfp", "bf16", "fp16", "int4", "int8", "q8", "mtp", "dflash", "coding"],
+    "visti": {
+      "gemma3": "generazione precedente a Gemma 4, già nel catalogo",
+      "gemma3n": "generazione precedente a Gemma 4, già nel catalogo",
+      "granite4.1": "generazione precedente a Granite 4.2, già nel catalogo"
+    }
+  },
   "per_fascia": 4,
   "ancore": {
     "preferenze": {
       "rapporto": ["gemma4:26b-a4b", "gemma4:12b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
-      "codice": ["devstral-small-2", "qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"],
+      "codice": ["devstral-small-2", "qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3-coder-next", "qwen3.5:4b"],
       "chat": ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
       "sicurezza_analisi": ["qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"],
       "sicurezza_report": ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"]
@@ -172,6 +199,9 @@
       "info_kv": {
         "general.architecture": "gemma4",
         "gemma4.block_count": 30,
+        "gemma4.expert_count": 128,
+        "gemma4.expert_used_count": 8,
+        "gemma4.expert_feed_forward_length": 704,
         "gemma4.attention.head_count": 16,
         "gemma4.attention.head_count_kv": [8, 8, 8, 8, 8, 2],
         "gemma4.attention.key_length": 512,
@@ -268,6 +298,9 @@
       "info_kv": {
         "general.architecture": "gptoss",
         "gptoss.block_count": 24,
+        "gptoss.expert_count": 32,
+        "gptoss.expert_used_count": 4,
+        "gptoss.feed_forward_length": 2880,
         "gptoss.attention.head_count": 64,
         "gptoss.attention.head_count_kv": 8,
         "gptoss.attention.key_length": 64,
@@ -611,6 +644,9 @@
       "info_kv": {
         "general.architecture": "qwen35moe",
         "qwen35moe.block_count": 41,
+        "qwen35moe.expert_count": 256,
+        "qwen35moe.expert_used_count": 8,
+        "qwen35moe.expert_feed_forward_length": 512,
         "qwen35moe.context_length": 262144,
         "qwen35moe.embedding_length": 2048,
         "qwen35moe.attention.head_count": 16,
@@ -623,6 +659,47 @@
         "qwen35moe.ssm.inner_size": 4096,
         "qwen35moe.ssm.state_size": 128
       }
+    },
+    {
+      "tag": "qwen3-coder-next:q4_K_M",
+      "prefisso": "qwen3-coder-next",
+      "famiglia": "Qwen3-Coder-Next",
+      "nome": "Qwen3-Coder-Next 80B-A3B",
+      "fascia_minima": "T3",
+      "mantieni": true,
+      "dimensione_gb": 51.74,
+      "parametri_b": 79.7,
+      "parametri_attivi_b": 3.0,
+      "misto_ammesso_interattivo": false,
+      "motivo": "Specializzato nel codice, per i computer con molta RAM. Non ancora provato con Verice.",
+      "descrizione": "Mixture of experts per il codice: 3B parametri attivi su 80B. Con una scheda video da almeno 12 GB e 64 GB di RAM gira tenendo gli esperti nella RAM (stima). Non misurato con Verice.",
+      "ruoli": ["codice", "T3"],
+      "id": {"hf": "Qwen/Qwen3-Coder-Next", "classifiche": ["qwen3-coder-next"]},
+      "semi": {
+        "livecodebench": {"valore": 58.93, "url": "https://arxiv.org/abs/2603.00729", "fonte": "rapporto tecnico Qwen3-Coder-Next"},
+        "evalplus": {"valore": 86.56, "url": "https://arxiv.org/abs/2603.00729", "fonte": "rapporto tecnico Qwen3-Coder-Next"},
+        "swe_bench": {"valore": 70.6, "url": "https://arxiv.org/abs/2603.00729", "fonte": "rapporto tecnico Qwen3-Coder-Next"},
+        "mmlu_pro": {"valore": 80.52, "url": "https://arxiv.org/abs/2603.00729", "fonte": "rapporto tecnico Qwen3-Coder-Next"},
+        "gpqa": {"valore": 74.49, "url": "https://arxiv.org/abs/2603.00729", "fonte": "rapporto tecnico Qwen3-Coder-Next"}
+      },
+      "info_kv": {
+        "general.architecture": "qwen3next",
+        "qwen3next.block_count": 48,
+        "qwen3next.expert_count": 512,
+        "qwen3next.expert_used_count": 10,
+        "qwen3next.expert_feed_forward_length": 512,
+        "qwen3next.context_length": 262144,
+        "qwen3next.embedding_length": 2048,
+        "qwen3next.attention.head_count": 16,
+        "qwen3next.attention.head_count_kv": 2,
+        "qwen3next.attention.key_length": 256,
+        "qwen3next.attention.value_length": 256,
+        "qwen3next.full_attention_interval": 4,
+        "qwen3next.ssm.conv_kernel": 4,
+        "qwen3next.ssm.group_count": 16,
+        "qwen3next.ssm.inner_size": 4096,
+        "qwen3next.ssm.state_size": 128
+      }
     }
   ],
   "esclusi": [
@@ -632,7 +709,7 @@
     {"tag": "lfm3:8b", "motivo": "tag inesistente nella libreria di Ollama (15/12/2026)"},
     {"tag": "phi5:latest", "motivo": "tag inesistente nella libreria di Ollama (15/12/2026)"},
     {"tag": "granite4.2:latest", "motivo": "è lo stesso modello di granite4.2:8b: si nomina la taglia"},
-    {"tag": "qwen3-coder-next:latest", "motivo": "51,7 GB: oltre le macchine a cui si rivolge Verice"},
+    {"tag": "qwen3-coder-next:latest", "motivo": "è lo stesso modello di qwen3-coder-next:q4_K_M: si nomina la quantizzazione"},
     {"tag": "qwen3.5:27b", "motivo": "superato da qwen3.6:27b e qwen3.8:27b, stessa taglia"},
     {"tag": "qwen3.5:35b", "motivo": "superato da qwen3.6:35b, stessa taglia"}
   ]

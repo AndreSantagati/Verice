@@ -26,7 +26,11 @@ locale; tutto il resto sono vestiti (plugin).
 - `registratore_llm.py`: LLM Recorder SQLite locale (`audit_llm.sqlite`, `0o600`, max 500 voci)
   con soli metadati, SHA-256 del prompt e anteprime mascherate (solo Modalità Avanzata).
 - `locale.py`: garanzie di località (vedi sotto) e cartella dei dati.
-- `hardware.py`: legge RAM, GPU e memoria unificata; sceglie il modello per ogni compito.
+- `hardware.py`: legge RAM, GPU e memoria unificata; stima dove gira ogni modello (`gguf.py` legge dal
+  file quanto pesano gli esperti di un MoE) e sceglie il modello per ogni compito.
+- `prova_avvio.py`: dopo un download fa partire davvero il modello, ne controlla velocità, JSON e
+  strumenti e, se serve, riduce la finestra o passa a un altro. `problemi_noti.json`: difetti dei
+  motori già corretti, con la fonte. Regole, soglie e misure: [misure/prova_avvio.md](misure/prova_avvio.md).
 - `conversazioni.py`, `progetti.py`, `indice_progetto.py`, `memoria_chat.py`, `allegati.py`,
   `artefatti.py`, `titoli.py`, `impostazioni.py`: archivio, Progetti (sola lettura, grafo
   documentale, BM25), compressione delle chat lunghe, allegati.
@@ -59,12 +63,13 @@ standard. Lo usa la regia; i Progetti hanno una selezione BM25 propria in
 **`scripts/`, il catalogo dei modelli.** `src/verice/catalogo_modelli.json` non si modifica a
 mano: lo scrive `genera_catalogo.py` partendo da `sorgenti_catalogo.json`, il manifesto con i
 modelli ammessi, i punteggi di partenza con la loro fonte, i pesi dei compiti e le esclusioni.
-- Per aggiungere un modello si modifica il manifesto e si rilancia il generatore. Con
-  `--offline` non esce in rete, con `--dry-run` non scrive, `--report-md` salva il confronto.
-- Se una fonte non risponde restano gli ultimi punteggi validi.
-- Ogni lunedì `.github/workflows/aggiorna-catalogo.yml` lo esegue, lancia i test e apre una
-  pull request. Se il controllo anti-degrado o i test non passano, la pull request prende
-  l'etichetta `revisione-manuale` e non entra da sola.
+- L'ordine scritto nel manifesto è un'indicazione: i benchmark lo superano con oltre 5 punti di
+  distacco, salvo dove `hardware.EVIDENZE` ha almeno 3 esecuzioni riuscite.
+- Per aggiungere un modello si modifica il manifesto e si rilancia il generatore. `--offline` non esce
+  in rete, `--dry-run` non scrive, `--report-md` salva confronto, età delle fonti e modelli nuovi.
+- Se una fonte non risponde restano gli ultimi punteggi validi. I modelli nuovi non entrano da soli.
+- Ogni lunedì `.github/workflows/aggiorna-catalogo.yml` lo esegue, lancia i test e apre una pull
+  request: se un controllo non passa prende l'etichetta `revisione-manuale` e non entra da sola.
 
 **`scripts/prova_fase1.py` e `scripts/benchmark_ab_sicurezza.py`.** Il primo misura l'estrazione
 dati ([misure/README.md](misure/README.md)); il secondo confronta su Ollama locale modello nudo
@@ -85,15 +90,14 @@ Verice tratta la località come un vincolo del codice, non della configurazione.
   - un `Origin` non locale o `Sec-Fetch-Site: cross-site` si rifiutano;
   - l'unica eccezione è `/api/sessione/chiusura` (il beacon della finestra che si chiude),
     che in cambio vuole un `Origin` identico a quello dell'app.
-- **Motori di sicurezza esterni solo su richiesta.** Lo Scanner lancia bandit, semgrep o trivy
-  già installati solo se l'utente seleziona *Includi motori locali* (o scrive la riga `MOTORI:`).
-  Mai una shell (`shell=False`): programma, opzioni e percorsi vengono da un elenco chiuso, le
-  opzioni offline e la disattivazione telemetria/version-check (`TRIVY_DISABLE_TELEMETRY`,
-  `SEMGREP_SEND_METRICS=off`, ecc.) sono obbligatorie e il processo riceve un ambiente ripulito
-  con cache/config isolate su directory temporanea e proxy su una porta locale chiusa. È una
-  difesa a strati, non un firewall. Semgrep parte solo con regole locali (`.semgrep.yml` o
-  `.semgrep/`); a trivy serve il suo archivio, da scaricare a parte con
-  `trivy fs --download-db-only`.
+- **Motori di sicurezza esterni solo su richiesta.** Lo Scanner lancia bandit, semgrep o trivy già
+  installati solo se l'utente seleziona *Includi motori locali* (o scrive la riga `MOTORI:`). Mai
+  una shell (`shell=False`): programma, opzioni e percorsi vengono da un elenco chiuso, le opzioni
+  offline e la disattivazione telemetria/version-check (`TRIVY_DISABLE_TELEMETRY`,
+  `SEMGREP_SEND_METRICS=off`, ecc.) sono obbligatorie e il processo riceve un ambiente ripulito con
+  cache/config isolate su directory temporanea e proxy su una porta locale chiusa. È una difesa a
+  strati, non un firewall. Semgrep parte solo con regole locali (`.semgrep.yml` o `.semgrep/`); a
+  trivy serve il suo archivio, da scaricare a parte con `trivy fs --download-db-only`.
 - **Niente telemetria, niente CDN.** La pagina carica solo file di `static/`.
 - **Internet solo su richiesta.** `catalogo_remoto.py` è l'unico modulo che esce: serve il
   consenso acceso nelle impostazioni e un clic; host ammessi `raw.githubusercontent.com` e
@@ -130,10 +134,9 @@ pulita: si può aggiornare con `git pull` senza toccare i dati.
 
 ## Scrivere un vestito
 
-Un vestito è una cartella `<id>/` con due file: `manifest.json` dice chi è e che cosa gli
-serve, `plugin.py` fa il lavoro. Quelli interni stanno in `src/verice/vestiti/`; per
-provarne uno senza toccare il codice mettilo in `<cartella dati>/vestiti/<id>/` e avvia con
-`VERICE_VESTITI_ESTERNI=1`.
+Un vestito è una cartella `<id>/` con due file: `manifest.json` dice chi è e che cosa gli serve,
+`plugin.py` fa il lavoro. Quelli interni stanno in `src/verice/vestiti/`; per provarne uno senza
+toccare il codice mettilo in `<cartella dati>/vestiti/<id>/` e avvia con `VERICE_VESTITI_ESTERNI=1`.
 
 Un esempio minimo, un vestito di tipo chat che riassume il testo incollato:
 
@@ -182,9 +185,8 @@ def esegui(contesto):
 
 Facoltativi, fra gli altri: `categoria`, `ordine`, `nota`, `segnaposto`, `num_ctx` (finestra
 minima), `opzioni_messaggio` (scelte accanto all'invio, che il plugin riceve già validate in
-`contesto.opzioni`), `modello_secondario`, `contesto_progetto`, `alias`. Le chiavi
-sconosciute si ignorano. Il controllo completo è `valida_manifest` in
-`src/verice/vestiti/__init__.py`.
+`contesto.opzioni`), `modello_secondario`, `contesto_progetto`, `alias`. Le chiavi sconosciute si
+ignorano. Il controllo completo è `valida_manifest` in `src/verice/vestiti/__init__.py`.
 
 **Il plugin.** Tutte le funzioni sono facoltative tranne quelle del tipo di input.
 - `inizializza(ambiente)`: restituisce un oggetto; se c'è, le altre funzioni si cercano lì.
@@ -214,9 +216,8 @@ python3 -m venv .venv
 
 Su Windows: `.venv\Scripts\python -m pytest -q`.
 
-- I test girano senza modelli e senza rete: i motori sono finti (anche quelli sugli
-  indirizzi standard di Ollama, vedi `tests/conftest.py`) e l'app si crea su cartelle
-  temporanee di pytest.
+- I test girano senza modelli e senza rete: i motori sono finti (anche quelli sugli indirizzi
+  standard di Ollama, vedi `tests/conftest.py`) e l'app si crea su cartelle temporanee di pytest.
 - I test dell'interfaccia (`tests/test_verice_pagina_chrome.py`) avviano Chromium headless e
   lo pilotano con il protocollo DevTools (`websockets`). Cercano Chrome nei percorsi
   abituali; altrove indica l'eseguibile:
@@ -239,9 +240,8 @@ aperto con «[Processo completato]» anche dopo che Verice si è fermato. Per ch
 Terminale › Impostazioni › Profili › Shell › «Quando la shell esce» › «Chiudi se la shell è
 uscita correttamente». L'impostazione vale per tutto il Terminale: Verice non la tocca.
 
-**Linux.** Senza schermo grafico (server, SSH) Verice stampa l'indirizzo e, via SSH, il
-comando `ssh -L` per aprirlo da un altro computer. Su Debian e Ubuntu serve il pacchetto
-`python3-venv`.
+**Linux.** Senza schermo grafico (server, SSH) Verice stampa l'indirizzo e, via SSH, il comando
+`ssh -L` per aprirlo da un altro computer. Su Debian e Ubuntu serve il pacchetto `python3-venv`.
 
 **Windows.** `avvia_verice.bat` cerca `py -3` e poi `python`; la finestra dedicata usa, nell'ordine,
 Edge (installato di serie), Chrome o Brave.

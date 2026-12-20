@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from . import gguf
 from .locale import verifica_locale
 
 # Calibrazioni misurate durante lo sviluppo (stime per dimensionare, non garanzie).
@@ -124,6 +125,14 @@ class Motore:
     # Digest dei pesi dichiarato da /api/tags (solo Ollama): lo stesso tag riscaricato ne ha uno
     # diverso, ed è così che la calibrazione sa che le sue misure non valgono più.
     digests: dict[str, str] = field(default_factory=dict)
+    # Versione dichiarata da /api/version e, per modello, il formato dei pesi di /api/tags («gguf», …;
+    # solo Ollama, vuoti se il server non li dice): servono a esperti_in_ram.
+    versione: str = ""
+    formati: dict[str, str] = field(default_factory=dict)
+    # Finestra oltre la quale un modello non è partito nella prova di avvio, per nome normalizzato
+    # (calibrazione.normalizza). Sul motore per lo stesso motivo di keep_alive: vale anche per le
+    # chiamate dei vestiti, e per il secondo modello che usa lo stesso motore.
+    finestre_massime: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self):
         self.url = verifica_locale(self.url)        # e senza «/» finali
@@ -162,6 +171,17 @@ def _filtra(modelli):
 CONNESSIONE_S = 0.25
 
 
+def _versione_ollama(client: httpx.Client, url: str) -> str:
+    """La versione di Ollama, o "" se non la dice: non saperla non deve nascondere i modelli."""
+    try:
+        r = client.get(f"{url}/api/version")
+        r.raise_for_status()
+        versione = r.json().get("version")
+        return versione if isinstance(versione, str) and len(versione) <= 40 else ""
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return ""
+
+
 def _sonda(client: httpx.Client, chiave: str, nome: str, url: str) -> Motore | None:
     try:
         if chiave == "ollama":
@@ -172,7 +192,10 @@ def _sonda(client: httpx.Client, chiave: str, nome: str, url: str) -> Motore | N
             dimensioni = {m["name"]: m["size"] for m in voci if isinstance(m.get("size"), int)}
             digests = {m["name"]: m["digest"] for m in voci
                        if isinstance(m.get("digest"), str) and m["digest"]}
-            return Motore("ollama", nome, url, _filtra(modelli), dimensioni, digests=digests)
+            formati = {m["name"]: m["details"]["format"] for m in voci
+                       if isinstance(m.get("details"), dict) and isinstance(m["details"].get("format"), str)}
+            return Motore("ollama", nome, url, _filtra(modelli), dimensioni, digests=digests,
+                          versione=_versione_ollama(client, url), formati=formati)
         r = client.get(f"{url}/v1/models")
         r.raise_for_status()
         modelli = [m["id"] for m in r.json().get("data", [])]
@@ -197,6 +220,68 @@ def scopri(client: httpx.Client | None = None, timeout: float = 1.5) -> list[Mot
     return [m for m in trovati if m]
 
 
+# La versione di Ollama più vecchia in cui si è visto, nei suoi log, il llama-server interno spostare in
+# RAM gli esperti di un MoE e tenere il resto sulla scheda video (8-10/12/2026, Windows con CUDA,
+# gemma4:26b-a4b-it-qat). Forse lo faceva già prima: non verificato, quindi prima vale «mista».
+OLLAMA_ESPERTI_IN_RAM_DA = (0, 40, 21)
+
+
+def versione_numerica(versione) -> tuple[int, int, int] | None:
+    """(0, 40, 21) da «0.40.21» o «0.40.21-rc1»; None se non è una versione leggibile."""
+    m = re.match(r"v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})", versione) if isinstance(versione, str) else None
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def esperti_in_ram(motore: "Motore", modello: str | None = None, info: dict | None = None) -> bool:
+    """Vero se questo motore, quando un MoE non entra nella VRAM, ne tiene in RAM i soli esperti invece
+    di dividerlo per strati interi. È l'unico punto che lo decide. Senza `modello` risponde per un
+    modello ancora da scaricare.
+
+    Con un «num_gpu» fissato nel modello (i Modelfile che emulano una fascia) Ollama impone il numero
+    di strati sulla GPU e l'adattamento automatico non agisce. I pesi non GGUF (MLX) non passano da
+    llama.cpp. Il «runner» di /api/tags invece non distingue: il 26B-A4B è dichiarato «ggml» e nei log
+    gira su llama-server come gli altri (18/12). LM Studio e llama-server esterni: non sappiamo con
+    quali opzioni girano, quindi falso."""
+    if motore.tipo != "ollama":
+        return False
+    versione = versione_numerica(getattr(motore, "versione", ""))
+    if versione is None or versione < OLLAMA_ESPERTI_IN_RAM_DA:
+        return False
+    if modello is not None and (getattr(motore, "formati", None) or {}).get(modello, "gguf") != "gguf":
+        return False
+    return (info or {}).get("verice.num_gpu") is None
+
+
+_BLOB_OLLAMA = re.compile(r"sha256-[0-9a-f]{64}")
+
+
+def _file_pesi(modelfile) -> list[str]:
+    """I percorsi dei pesi nelle righe FROM del Modelfile. Solo blob di Ollama e mai percorsi di rete:
+    su Windows aprire «\\\\server\\…» uscirebbe dal computer."""
+    righe = re.findall(r"^FROM[ \t]+(.+?)[ \t]*$", modelfile, re.M) if isinstance(modelfile, str) else []
+    percorsi = [r.strip('"') for r in righe]
+    return [p for p in percorsi if p[:2].replace("\\", "/") != "//"
+            and _BLOB_OLLAMA.fullmatch(re.split(r"[\\/]", p)[-1])]
+
+
+def _dettagli_moe(corpo: dict, info: dict) -> dict:
+    """Quello che serve a esperti_in_ram e a hardware.ripartizione_moe: «verice.num_gpu» se il modello
+    lo fissa e, solo per i MoE, i byte veri di esperti e resto letti dal file. Se Ollama gira con un
+    altro utente il file può non essere leggibile: le chiavi mancano e la ripartizione si stima."""
+    fuori = {}
+    parametri = corpo.get("parameters")
+    m = re.search(r"^num_gpu\s+(\d+)\s*$", parametri, re.M) if isinstance(parametri, str) else None
+    if m:
+        fuori["verice.num_gpu"] = int(m.group(1))
+    if info.get(f"{info.get('general.architecture')}.expert_count"):
+        for percorso in _file_pesi(corpo.get("modelfile")):
+            parti = gguf.ripartizione(percorso)
+            if parti and parti["esperti"]:
+                fuori.update({f"verice.{k}_byte": v for k, v in parti.items()})
+                break
+    return fuori
+
+
 def info_modello(motore: "Motore", modello: str, client: httpx.Client | None = None) -> dict:
     """Metadati GGUF del modello (`model_info` di /api/show), solo per Ollama; {} se mancano.
     Le «capabilities» di /api/show (completion, tools, embedding, …) vanno in «verice.capabilities»:
@@ -214,6 +299,7 @@ def info_modello(motore: "Motore", modello: str, client: httpx.Client | None = N
         capacita = corpo.get("capabilities")
         if isinstance(capacita, list) and all(isinstance(x, str) for x in capacita):
             info["verice.capabilities"] = capacita[:20]
+        info.update(_dettagli_moe(corpo, info))
         return info
     except (httpx.HTTPError, ValueError):
         return {}
@@ -656,13 +742,28 @@ def chat_stream(motore: Motore, modello: str, messaggi: list[dict], *,
             client.close()
 
 
+def _entro_il_massimo(motore, modello: str, finestra: int) -> int:
+    """La finestra chiesta, o quella massima con cui il modello è partito davvero (prova di avvio): sopra,
+    il motore risponderebbe con un errore di memoria. Se il prompt non ci sta lo dicono gli avvisi di fine."""
+    massime = getattr(motore, "finestre_massime", None)
+    if not massime:
+        return finestra
+    from .calibrazione import normalizza      # qui: calibrazione importa motori
+    return min(finestra, massime.get(normalizza(modello)) or finestra)
+
+
+def _al_secondo(quanti, durata_ns) -> float | None:
+    valido = all(isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0 for x in (quanti, durata_ns))
+    return round(quanti / (durata_ns / 1e9), 2) if valido else None
+
+
 def _estensioni(traccia):
     return {"trace": traccia} if traccia else None
 
 
 def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, tetto, schema=None, finestra=None,
                    traccia=None, keep_alive=None, tools=None, ragionamento=False, *, logprobs: bool = False):
-    finestra = finestra or finestra_per(messaggi, max_token, tetto)
+    finestra = _entro_il_massimo(motore, modello, finestra or finestra_per(messaggi, max_token, tetto))
     corpo = {"model": modello, "messages": _messaggi_ollama(messaggi), "stream": True,
              # Ragionamento spento salvo richiesta esplicita della Chat: con 32k token gemma 4 e
              # qwen 3.5 possono passare interi turni a ragionare senza scrivere nulla (osservato in sviluppo).
@@ -759,6 +860,12 @@ def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, te
                             **extra()}
                     if "prompt_cache_hit" in dato:
                         fine["prompt_cache_hit"] = bool(dato["prompt_cache_hit"])
+                    lettura = _al_secondo(letti, dato.get("prompt_eval_duration"))
+                    if lettura is not None:
+                        fine["lettura_tok_s"] = lettura
+                    carico_ns = dato.get("load_duration")
+                    if isinstance(carico_ns, (int, float)) and not isinstance(carico_ns, bool) and carico_ns >= 0:
+                        fine["caricamento_ms"] = round(carico_ns / 1e6, 1)
                     if schema:
                         fine["schema_fallback"] = False
                     yield fine
@@ -810,6 +917,7 @@ def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, sc
         separa = _SeparaPensiero() if ragionamento else None
         logprob_valori: list[float] = []
         tok_s_server: float | None = None
+        lettura_server: float | None = None
         prompt_cache_hit: bool | None = None
         with client.stream("POST", f"{motore.url}/v1/chat/completions", json=corpo,
                            extensions=_estensioni(traccia)) as r:
@@ -860,6 +968,9 @@ def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, sc
                     pps = timings.get("predicted_per_second")
                     if isinstance(pps, (int, float)) and not isinstance(pps, bool) and pps > 0:
                         tok_s_server = round(float(pps), 2)
+                    lps = timings.get("prompt_per_second")
+                    if isinstance(lps, (int, float)) and not isinstance(lps, bool) and lps > 0:
+                        lettura_server = round(float(lps), 2)
                     if isinstance(timings.get("cache_n"), int):
                         prompt_cache_hit = timings["cache_n"] > 0
                 for scelta in dato.get("choices") or []:
@@ -928,6 +1039,8 @@ def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, sc
             "durata_ms": durata_ms, "tok_s": tok_s, "avvisi": avvisi}
     if prompt_cache_hit is not None:
         fine["prompt_cache_hit"] = prompt_cache_hit
+    if lettura_server is not None:
+        fine["lettura_tok_s"] = lettura_server
     if schema:
         fine["schema_fallback"] = schema_fallback
     if logprobs:

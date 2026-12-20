@@ -232,17 +232,201 @@ def test_preferenze_cpu_solo_modelli_per_cpu_in_ordine_di_score_cpu(precedente):
         assert voti == sorted(voti, reverse=True), compito
 
 
-def test_le_preferenze_per_gpu_conservano_l_ordine_provato_dall_autore(precedente):
+def test_l_ordine_gpu_parte_dalle_indicazioni_dell_autore(precedente):
     nuovo, _ = _genera(precedente)
     fascia = {m["prefisso"]: m["fascia_minima"] for m in nuovo["modelli"]}
     for compito, ancore in SORGENTI["ancore"]["preferenze"].items():
         elenco = nuovo["preferenze"][compito]
-        assert [p for p in elenco if p in ancore] == ancore and elenco[0] == ancore[0]
+        assert set(ancore) <= set(elenco) and len(elenco) == len(set(elenco))
         # Un modello da portatile non scavalca quelli per scheda video per i soli numeri dichiarati.
         piccoli = [p for p in elenco if fascia[p] in ("T0", "T1")]
         assert elenco[-len(piccoli):] == piccoli
+    assert nuovo["preferenze"]["rapporto"][0] == "gemma4:26b-a4b"          # 3 esecuzioni riuscite
+    assert nuovo["preferenze"]["codice"][0] == "devstral-small-2"          # una prova sola: non confrontabile
+    codice = nuovo["preferenze"]["codice"]
+    assert codice.index("qwen3.5:9b") < codice.index("gemma4:26b-a4b")     # il 26B lì ha fallito 3 volte
     for f, ancore in SORGENTI["ancore"]["download_per_fascia"].items():
         assert nuovo["download_per_fascia"][f][:len(ancore)] == ancore
+
+
+PESI = {"a": 0.5, "b": 0.5}
+
+
+def _scheda(p, voto, fascia="T3", misure=("a", "b")):
+    return {"prefisso": p, "fascia_minima": fascia,
+            "benchmark": {"punteggi": {"codice": voto}, "misure": {m: {} for m in misure}}}
+
+
+def _ordine(ancore, *schede, altri=(), evidenze=(), monkeypatch):
+    monkeypatch.setattr(G.hardware, "EVIDENZE", [
+        {"compito": c, "modello": m, "esecuzioni": n, **({} if ok is None else {"riuscita": ok})} for c, m, n, ok in evidenze])
+    per_prefisso = {s["prefisso"]: s for s in schede}
+    return G._con_ancore(list(ancore), [per_prefisso[p] for p in altri], "codice", per_prefisso, PESI)
+
+
+@pytest.mark.parametrize("voto,evidenze,misure,atteso", [
+    (65.0, (), ("a", "b"), ["x", "y"]),                                  # 5 punti esatti non bastano
+    (65.1, (), ("a", "b"), ["y", "x"]),
+    (65.1, (), ("a",), ["y", "x"]),                                      # metà del peso basta
+    (90.0, (), (), ["x", "y"]),                                          # nessuna prova vera: non si confronta
+    (90.0, (("codice", "x", 3, True),), ("a", "b"), ["x", "y"]),         # posto provato
+    (90.0, (("codice", "x", 2, True),), ("a", "b"), ["y", "x"]),         # due esecuzioni sono poche
+    (90.0, (("codice", "x", 3, None),), ("a", "b"), ["y", "x"]),         # senza un esito non prova niente
+    (90.0, (("chat", "x", 3, True),), ("a", "b"), ["y", "x"]),           # vale solo per il suo compito
+    (90.0, (("codice", "y:q4", 3, False),), ("a", "b"), ["x", "y"]),     # chi ha fallito non sale
+])
+def test_un_ancora_si_supera_solo_con_un_distacco_netto(monkeypatch, voto, evidenze, misure, atteso):
+    x, y = _scheda("x", 60.0), _scheda("y", voto, misure=misure)
+    assert _ordine(["x", "y"], x, y, evidenze=evidenze, monkeypatch=monkeypatch) == atteso
+    assert _ordine(["x"], x, y, altri=["y"], evidenze=evidenze, monkeypatch=monkeypatch) == atteso
+
+
+def test_un_ancora_con_poche_prove_non_crolla(monkeypatch):
+    """Il suo punteggio basso viene da numeri che mancano, non da una qualità misurata."""
+    assert _ordine(["x", "y"], _scheda("x", 20.0, misure=()), _scheda("y", 90.0), monkeypatch=monkeypatch) == ["x", "y"]
+
+
+def test_niente_passa_davanti_a_un_posto_provato_nemmeno_girandogli_intorno(monkeypatch):
+    schede = [_scheda("a1", 50.0), _scheda("ferma", 50.0), _scheda("nuovo", 99.0), _scheda("piccolo", 99.0, "T0")]
+    esito = _ordine(["a1", "ferma"], *schede, altri=["nuovo", "piccolo"], evidenze=[("codice", "ferma", 3, True)],
+                    monkeypatch=monkeypatch)
+    assert esito == ["a1", "ferma", "nuovo", "piccolo"]
+
+
+def test_le_evidenze_con_tre_esecuzioni_dicono_com_e_andata():
+    for e in hardware.EVIDENZE:
+        assert isinstance(e.get("riuscita"), bool) == (e["esecuzioni"] >= G.ESECUZIONI_ANCORA), e
+
+
+def test_il_report_spiega_le_indicazioni_superate(precedente):
+    nuovo, _ = _genera(precedente)
+    righe = {(r["compito"], r["indicazione"]): r["davanti"] for r in G.indicazioni_superate(SORGENTI, nuovo)}
+    assert righe["chat", "gemma4:12b"] == ["gemma4:31b"]
+    assert "gemma4:26b-a4b" in righe["sicurezza_report", "gemma4:12b"]
+    assert ("rapporto", "gemma4:26b-a4b") not in righe and ("codice", "devstral-small-2") not in righe
+
+
+def test_qwen3_coder_next_non_e_piu_escluso_per_il_peso(precedente):
+    m = next(m for m in precedente["modelli"] if m["tag"].startswith("qwen3-coder-next"))
+    assert "qwen3-coder-next" in precedente["preferenze"]["codice"] and "Non misurato con Verice" in m["descrizione"]
+    assert not any("GB" in e["motivo"] for e in SORGENTI["esclusi"])       # nessuno è escluso per la sola dimensione
+
+
+# ── freschezza delle fonti ────────────────────────────────────────────────────
+
+PAGINA_BFCL = '<b><i>Last Updated:\n        2026-12-01 &nbsp;</i></b>'
+
+
+def test_freschezza_legge_la_data_dei_dati():
+    righe = {r["fonte"]: r for r in G.freschezza(SORGENTI, _rete({**RISPOSTE, "leaderboard.html": PAGINA_BFCL}), OGGI)}
+    assert righe["LiveBench"]["dati_al"] == "2026-06-25"                   # dall'indirizzo della tabella
+    assert righe["LiveCodeBench"]["dati_al"] == "2025-01-01"               # l'ultima domanda
+    assert righe["BFCL"] == {"fonte": "BFCL", "dati_al": "2026-12-01", "giorni": 20, "dal_manifesto": False, "vecchia": False}
+    assert righe["EvalPlus"]["dal_manifesto"] and righe["EvalPlus"]["vecchia"]
+    assert "Hugging Face" not in righe                                     # non è una classifica
+
+
+@pytest.mark.parametrize("leggi", [None, _rete({}), _rete({"leaderboard.html": "<html>2026-99-99", "performances": "{}"})])
+def test_freschezza_senza_rete_usa_la_data_del_manifesto(leggi):
+    righe = {r["fonte"]: r for r in G.freschezza(SORGENTI, leggi, OGGI)}
+    assert all(r["dati_al"] for r in righe.values()) and righe["BFCL"]["dal_manifesto"]
+
+
+@pytest.mark.parametrize("oggi,vecchia", [("2026-03-02", False), ("2026-03-03", True)])
+def test_freschezza_soglia_a_60_giorni(oggi, vecchia):
+    s = {"fonti": {"x": {"nome": "X", "url": ["https://livebench.ai/x"], "dati_al": "2026-01-01"},
+                   "y": {"nome": "Y", "url": ["https://livebench.ai/y"]}}}
+    x, y = G.freschezza(s, None, oggi)
+    assert x["vecchia"] is vecchia and y == {"fonte": "Y", "dati_al": None, "giorni": None, "dal_manifesto": False, "vecchia": True}
+
+
+# ── scoperta dei candidati ────────────────────────────────────────────────────
+
+def _libreria(*voci):
+    return "<ul>" + "".join(f'<li><a href="/library/{n}" class="x"><h2>{n}</h2></a><span title="{d}">ieri</span></li>'
+                            for n, d in voci) + "</ul>"
+
+
+def _pagina_tag(nome, **tag):
+    """Ogni tag compare due volte (telefono e computer), come nella pagina vera."""
+    riga = '<a href="/library/{n}:{t}" class="y">{n}:{t}</a><span class="font-mono"> {d}</span> • 5.3GB •'
+    return "".join(riga.format(n=nome, t=t.replace("__", "-"), d=d * 12) * 2 for t, d in tag.items())
+
+
+RECENTE = "Dec 15, 2026 7:13 PM UTC"
+PESANTE = _manifest(("model", 37_000_000_000))
+SCOPERTA = {
+    **RISPOSTE,
+    "ollama.com/library?sort": _libreria(
+        ("qwen4", RECENTE), ("granite4.2", RECENTE), ("glm-solo-cloud", RECENTE), ("qwen-vecchio", "Jan 1, 2025 1:00 AM UTC"),
+        ("llama9", RECENTE), ("qwen3-embedding", RECENTE), ("gemma3", RECENTE), ("qwen|malo`<b>", RECENTE)),
+    "library/qwen4/tags": _pagina_tag("qwen4", **{"latest": "a", "35b__a3b": "a", "35b__a3b__q4_K_M": "a", "35b": "b",
+                                                  "35b__a3b__mlx__bf16": "c", "35b__cloud": "d"}),
+    "library/granite4.2/tags": _pagina_tag("granite4.2", **{"latest": "a", "8b": "a", "3b": "b", "3b__q2_K": "c", "30b": "d",
+                                                            "30b__q2_K": "e", "x`|<": "f"}),
+    "library/glm-solo-cloud/tags": _pagina_tag("glm-solo-cloud", latest="a"),
+    "library/qwen4/manifests": PESANTE, "library/granite4.2/manifests": _manifest(("model", 17_700_000_000)),
+    "library/glm-solo-cloud/manifests": {"layers": []},
+    "author=Qwen": [{"id": "Qwen/Qwen4-35B-A3B-FP8"}, {"id": "Qwen/Qwen4-35B-A3B", "evalResults": _hf(
+        ("Idavidrein/gpqa", "diamond", 86.9, None), ("TIGER-Lab/MMLU-Pro", "mmlu_pro", 99.0, 12))["evalResults"]}],
+    "author=ibm-granite": [{"id": "ibm-granite/granite-4.2-30b"}],
+    "livebench.ai/data/": "model,long_agentic,coding\nqwen4-35b-a3b,24.7,53.1\n",
+}
+
+
+def test_scoperta_elenca_solo_i_modelli_nuovi_delle_famiglie_in_lista():
+    leggi = _rete(SCOPERTA)
+    esito = G.scopri_candidati(SORGENTI, leggi, OGGI)
+    assert esito["stato"] == "ok"
+    per_tag = {c["tag"]: c for c in esito["candidati"]}
+    assert set(per_tag) == {"qwen4:35b", "granite4.2:30b"}                 # una riga per taglia, niente latest, MLX, cloud
+    q = per_tag["qwen4:35b"]
+    assert q["gb"] == 37.0 and q["hf"] == "Qwen/Qwen4-35B-A3B" and q["aggiornato"] == "2026-12-15"
+    assert "LiveBench 2.0 coding 53.1" in q["voti"] and "GPQA Diamond 86.9" in q["voti"]
+    assert not any("99" in v for v in q["voti"])                          # numeri proposti da terzi: mai
+    assert per_tag["granite4.2:30b"]["hf"] == "ibm-granite/granite-4.2-30b"
+    assert esito["leggeri"] == ["granite4.2:3b-q2_K"]                      # di un modello già in catalogo
+    chieste = " ".join(leggi.chiesti)
+    assert not any(x in chieste for x in ("llama9", "embedding", "gemma3/", "qwen-vecchio", "malo"))
+
+
+def test_i_candidati_gia_visti_non_tornano():
+    s = copy.deepcopy(SORGENTI)
+    s["scoperta"]["visti"] |= {"qwen4": "provato", "granite4.2:30b": "provato"}
+    assert G.scopri_candidati(s, _rete(SCOPERTA), OGGI)["candidati"] == []
+
+
+@pytest.mark.parametrize("risposte,stato", [
+    ({}, "scoperta non riuscita"),
+    ({"ollama.com/library?sort": "<html>nuovo sito</html>"}, "scoperta non riuscita"),
+    ({**SCOPERTA, "library/qwen4/tags": "<html>nuova pagina</html>"}, "1 modelli saltati"),
+    ({**SCOPERTA, "library/qwen4/manifests": "non json"}, "1 modelli saltati"),
+])
+def test_una_pagina_cambiata_non_ferma_niente(risposte, stato):
+    esito = G.scopri_candidati(SORGENTI, _rete(risposte), OGGI)
+    assert stato in esito["stato"] and "qwen4:35b" not in {c["tag"] for c in esito["candidati"]}
+
+
+def test_la_scoperta_ha_un_tempo_massimo():
+    ore = iter([0.0, 1.0, G.SECONDI_SCOPERTA + 1.0])
+    esito = G.scopri_candidati(SORGENTI, _rete(SCOPERTA), OGGI, orologio=lambda: next(ore))
+    assert [c["tag"] for c in esito["candidati"]] == ["qwen4:35b"] and "incompleto" in esito["stato"]
+
+
+def test_i_candidati_stanno_nel_report_e_mai_nel_catalogo(monkeypatch, tmp_path, precedente):
+    monkeypatch.setattr(G, "leggi_rete", _rete(SCOPERTA))
+    uscita, report = tmp_path / "c.json", tmp_path / "r.md"
+    uscita.write_text(json.dumps(precedente), encoding="utf-8")
+    assert G.main(["--catalogo", str(uscita), "--report-md", str(report), "--oggi", OGGI]) == 0
+    testo = report.read_text(encoding="utf-8")
+    assert "### Candidati" in testo and "`qwen4:35b`" in testo and "### Freschezza delle fonti" in testo
+    assert "### Indicazioni dell'autore superate" in testo and "malo" not in testo
+    assert "qwen4" not in uscita.read_text(encoding="utf-8")
+    # Senza report non c'è nessuno a cui mostrarli: niente richieste inutili.
+    leggi = _rete(SCOPERTA)
+    monkeypatch.setattr(G, "leggi_rete", leggi)
+    assert G.main(["--catalogo", str(uscita), "--dry-run", "--oggi", OGGI]) == 0
+    assert not any("ollama.com/library" in u for u in leggi.chiesti)
 
 
 def _testi(m):
@@ -422,6 +606,7 @@ def test_cli_offline_dry_run_non_scrive(tmp_path, precedente, capsys):
     assert d["cambiato"] is True and isinstance(d["auto_merge_sicuro"], bool) and isinstance(d["motivi_blocco"], list)
     testo = report.read_text(encoding="utf-8")
     assert "| " in testo and "9.99" in testo and precedente["modelli"][0]["tag"] in testo
+    assert "### Freschezza delle fonti" in testo and "### Candidati" not in testo      # offline: niente da scoprire
     # Senza --dry-run scrive; rifarlo non cambia nemmeno un byte (neanche la data).
     assert G.main(["--offline", "--catalogo", str(uscita), "--oggi", "2026-12-21"]) == 0
     scritto = uscita.read_bytes()
@@ -448,6 +633,7 @@ def test_campioni_da_cartella(tmp_path, precedente):
 
 
 @pytest.mark.parametrize("url", ["http://livebench.ai/x", "https://example.com/x", "https://livebench.ai.evil.example/x",
+                                 "https://ollama.com.evil.example/library", "https://registry.ollama.com/x",
                                  "file:///etc/passwd"])
 def test_rete_solo_https_e_host_previsti(url):
     with pytest.raises(G.SorgenteGiu):

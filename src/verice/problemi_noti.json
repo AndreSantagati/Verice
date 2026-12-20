@@ -1,0 +1,33 @@
+{
+ "nota": "Problemi dei motori corretti in una versione successiva. Solo voci lette nelle note di rilascio ufficiali: «fonte» e «verificato_il» sono obbligatori. «modelli» ed «esclusi» sono espressioni regolari sul nome in minuscolo; «capacita» è una capability di /api/show.",
+ "problemi": [
+  {"id": "schema-ignorato-ragionamento", "motore": "ollama", "modelli": ".", "esclusi": "gemma-?4", "capacita": "thinking",
+   "corretto_in": "0.31.2", "effetto": "json",
+   "testo": "Con questa versione i modelli che ragionano possono ignorare il formato richiesto, e l'analisi di sicurezza o il rapporto di rischio possono fallire.",
+   "fonte": "Note di rilascio di Ollama, v0.31.2", "verificato_il": "2026-12-18"},
+  {"id": "schema-ignorato-gemma4", "motore": "ollama", "modelli": "gemma-?4",
+   "corretto_in": "0.21.1", "effetto": "json",
+   "testo": "Con questa versione Gemma 4 può ignorare il formato richiesto, e l'analisi di sicurezza o il rapporto di rischio possono fallire.",
+   "fonte": "Note di rilascio di Ollama, v0.21.1", "verificato_il": "2026-12-18"},
+  {"id": "strumenti-gemma4", "motore": "ollama", "modelli": "gemma-?4",
+   "corretto_in": "0.32.1", "effetto": "strumenti",
+   "testo": "Con questa versione Gemma 4 usa gli strumenti in modo meno affidabile.",
+   "fonte": "Note di rilascio di Ollama, v0.32.1", "verificato_il": "2026-12-18"},
+  {"id": "strumenti-qwen35", "motore": "ollama", "modelli": "qwen-?3\\.5",
+   "corretto_in": "0.19.0", "effetto": "strumenti",
+   "testo": "Con questa versione le chiamate a strumenti di Qwen 3.5 possono perdersi nel ragionamento.",
+   "fonte": "Note di rilascio di Ollama, v0.19.0", "verificato_il": "2026-12-18"},
+  {"id": "strumenti-glm", "motore": "ollama", "modelli": "(^|[/-])glm",
+   "corretto_in": "0.32.3", "effetto": "strumenti",
+   "testo": "Con questa versione le chiamate a strumenti dei modelli GLM possono perdersi alla fine della risposta.",
+   "fonte": "Note di rilascio di Ollama, v0.32.3", "verificato_il": "2026-12-18"},
+  {"id": "strumenti-qwen3-coder", "motore": "ollama", "modelli": "qwen-?3-coder",
+   "corretto_in": "0.12.4", "effetto": "strumenti",
+   "testo": "Con questa versione gli strumenti sono presentati male a Qwen3-Coder.",
+   "fonte": "Note di rilascio di Ollama, v0.12.4", "verificato_il": "2026-12-18"},
+  {"id": "strumenti-nemotron-bolt", "motore": "ollama", "modelli": "nemotron-3\\.5-bolt",
+   "corretto_in": "0.40.23", "effetto": "strumenti",
+   "testo": "Con questa versione Nemotron Bolt usa gli strumenti in modo meno affidabile.",
+   "fonte": "Note di rilascio di Ollama, v0.40.23", "verificato_il": "2026-12-18"}
+ ]
+}

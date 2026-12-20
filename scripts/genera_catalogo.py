@@ -13,15 +13,20 @@ Non fa parte del programma: niente in src/ lo importa, e Verice in uso non conta
 Il manifesto (sorgenti_catalogo.json) è la lista bianca: quali tag si possono proporre, con quali
 metadati e da quali valori si parte. Le sorgenti in rete aggiornano solo punteggi e pesi; una che
 non risponde, o risponde male, lascia gli ultimi valori validi. Solo libreria standard.
+
+Con --report-md il riepilogo dice anche quanto sono vecchie le fonti ed elenca i modelli nuovi delle
+famiglie in lista. Sono candidati per chi legge: nel catalogo entra solo ciò che sta nel manifesto.
 """
 import argparse
 import csv
+import functools
 import io
 import json
 import math
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -38,7 +43,8 @@ FASCE = hardware.FASCE_CATALOGO
 FASCE_CPU = ("T0", "T1")
 
 HOST_AMMESSI = frozenset({"livebench.ai", "evalplus.github.io", "livecodebench.github.io", "gorilla.cs.berkeley.edu",
-                          "registry.ollama.ai", "huggingface.co"})
+                          "registry.ollama.ai", "huggingface.co",
+                          "ollama.com"})        # solo le pagine della libreria, per i candidati
 MASSIMO_BYTE = 32 * 1024 * 1024         # LiveCodeBench pesa 7 MB: oltre 32 non è più quel file
 ATTESA_S = 30
 TENTATIVI = 2
@@ -52,6 +58,13 @@ MASSIMO_KB = 40
 CALO_MASSIMO = 0.25
 PRIMI_CAMBIATI_MASSIMO = 0.40
 MINIMO_PER_FASCIA = 2
+
+ESECUZIONI_ANCORA = 3                   # sotto, una misura non basta a fermare un posto contro i benchmark
+DISTACCO_ANCORA = 5.0                   # punti per superare un'indicazione: un giudizio, non una misura
+COPERTURA_MINIMA = 0.5                  # parte del peso del compito coperta da prove vere, non da NEUTRO
+GIORNI_FRESCHEZZA = 60
+SECONDI_SCOPERTA = 180                  # il job ha 20 minuti in tutto
+MASSIMO_CANDIDATI = 40
 
 
 class SorgenteGiu(Exception):
@@ -368,24 +381,68 @@ def punteggi(misure: dict, sorgenti: dict) -> tuple[dict, float]:
 
 # ---------- generazione ----------
 
-def _con_ancore(ancore: list[str], altri: list[dict], compito: str, per_prefisso: dict) -> list[str]:
-    """L'ordine provato dall'autore, con gli altri modelli inseriti dove li mette il punteggio.
+def _esiti_misurati(compito: str) -> dict[str, bool]:
+    """{modello: riuscito?} dalle EVIDENZE del compito con abbastanza esecuzioni per concludere."""
+    return {e["modello"]: e["riuscita"] for e in hardware.EVIDENZE
+            if e["compito"] == compito and e["esecuzioni"] >= ESECUZIONI_ANCORA and isinstance(e.get("riuscita"), bool)}
 
-    La testa resta quella provata. Fra i modelli per scheda video decide il punteggio; un modello da
-    portatile non scavalca mai un'ancora di fascia più alta: un 1,7B con buoni numeri dichiarati non
-    passa davanti a un 12B, e nemmeno all'e4b, su un computer che li regge."""
-    elenco = [p for p in ancore if p in per_prefisso]
-    voto = lambda p: per_prefisso[p]["benchmark"]["punteggi"][compito]
 
-    def cede(q, p):                            # q, già in elenco, lascia il posto a p
-        fq, fp = per_prefisso[q]["fascia_minima"], per_prefisso[p]["fascia_minima"]
-        stessa_classe = fq == fp or (fq not in FASCE_CPU and fp not in FASCE_CPU)
-        return voto(q) < voto(p) if stessa_classe else fq < fp
+def _supera(p: str, q: str, compito: str, ancore: list[str], per_prefisso: dict, pesi: dict) -> bool:
+    """Se `p` può stare davanti a `q` nell'ordine del compito.
 
+    Un modello da portatile non scavalca mai uno per scheda video: un 1,7B con buoni numeri dichiarati
+    non passa davanti a un 12B su un computer che lo regge. Fra modelli della stessa classe decide il
+    punteggio, ma per superare un'ancora serve di più, perché quasi tutti i numeri li dichiara chi
+    produce il modello: un distacco netto, e prove vere per entrambi. Senza la seconda condizione
+    devstral, che pubblica una prova sola, finirebbe in fondo per mancanza di dati e non di qualità."""
+    esiti = _esiti_misurati(compito)
+    misurato = lambda x: next((ok for nome, ok in esiti.items() if nome.startswith(x)), None)
+    if q in ancore and misurato(q):
+        return False                           # provata davvero: i benchmark non la spostano
+    fq, fp = per_prefisso[q]["fascia_minima"], per_prefisso[p]["fascia_minima"]
+    if fq != fp and (fq in FASCE_CPU or fp in FASCE_CPU):
+        return fq < fp
+    voto = lambda x: per_prefisso[x]["benchmark"]["punteggi"][compito]
+    if q not in ancore:
+        return voto(p) > voto(q)
+    coperto = lambda x: sum(pesi.get(m, 0) for m in per_prefisso[x]["benchmark"]["misure"]) >= COPERTURA_MINIMA
+    return misurato(p) is not False and coperto(p) and coperto(q) and voto(p) > voto(q) + DISTACCO_ANCORA
+
+
+def _con_ancore(ancore: list[str], altri: list[dict], compito: str, per_prefisso: dict, pesi: dict) -> list[str]:
+    """L'ordine indicato dall'autore, corretto dove i benchmark lo superano (_supera), con gli altri
+    modelli inseriti dove li mette il punteggio."""
+    ancore = [p for p in ancore if p in per_prefisso]
+    supera = lambda p, q: _supera(p, q, compito, ancore, per_prefisso, pesi)
+    elenco = list(ancore)
+    for _ in elenco:                           # scambi fra vicini: chi non si può superare fa da barriera
+        for i in range(len(elenco) - 1):
+            if supera(elenco[i + 1], elenco[i]):
+                elenco[i], elenco[i + 1] = elenco[i + 1], elenco[i]
+    esiti = _esiti_misurati(compito)
+    ferme = [p for p in ancore if any(ok and nome.startswith(p) for nome, ok in esiti.items())]
     for m in altri:
         p = m["prefisso"]
-        elenco.insert(next((i for i, q in enumerate(elenco) if i and cede(q, p)), len(elenco)), p)
+        da = max((elenco.index(q) + 1 for q in ferme if per_prefisso[q]["fascia_minima"] >= m["fascia_minima"]), default=0)
+        elenco.insert(next((i for i in range(da, len(elenco)) if supera(p, elenco[i])), len(elenco)), p)
     return elenco
+
+
+def indicazioni_superate(sorgenti: dict, catalogo: dict) -> list[dict]:
+    """[{"compito", "indicazione", "davanti"}]: le ancore che nel catalogo hanno davanti modelli che
+    l'autore metteva dopo, o non nominava. Per il report: un ordine che cambia va spiegato."""
+    per_prefisso = {m["prefisso"]: m for m in catalogo["modelli"]}
+    righe = []
+    for c in COMPITI:
+        ancore = [p for p in sorgenti["ancore"]["preferenze"][c] if p in per_prefisso]
+        elenco, pesi = catalogo["preferenze"][c], sorgenti["pesi"][c]
+        for i, q in enumerate(ancore):
+            davanti = [p for p in elenco[:elenco.index(q)] if p not in ancore[:i]
+                       and per_prefisso[p]["fascia_minima"] not in FASCE_CPU
+                       and _supera(p, q, c, ancore, per_prefisso, pesi)]
+            if davanti and per_prefisso[q]["fascia_minima"] not in FASCE_CPU:
+                righe.append({"compito": c, "indicazione": q, "davanti": davanti})
+    return righe
 
 
 def genera(sorgenti: dict, raccolta: dict, precedente: dict | None, oggi: str) -> dict:
@@ -428,7 +485,7 @@ def genera(sorgenti: dict, raccolta: dict, precedente: dict | None, oggi: str) -
         ancore = sorgenti["ancore"]["preferenze"][c]
         scelti = {s["tag"] for f in FASCE for s in primi[f, c]}
         altri = [s for s in classifica(schede, c, False) if s["tag"] in scelti and s["prefisso"] not in ancore]
-        preferenze[c] = _con_ancore(ancore, altri, c, per_prefisso)
+        preferenze[c] = _con_ancore(ancore, altri, c, per_prefisso, sorgenti["pesi"][c])
         scelti = {s["tag"] for f in FASCE_CPU for s in primi[f, c]}
         cpu = [s["prefisso"] for s in classifica(schede, c, True)
                if s["tag"] in scelti or s["prefisso"] in sorgenti["sempre_in_cpu"]]
@@ -467,6 +524,241 @@ def formatta(x, rientro: int = 0, largo: int = 118) -> str:
     apri, chiudi = "[]" if isinstance(x, list) else "{}"
     dentro = ",\n".join(" " * (rientro + 2) + r for r in righe)
     return f"{apri}\n{dentro}\n{' ' * rientro}{chiudi}"
+
+
+# ---------- freschezza ----------
+
+def _data(testo: str, forma: str) -> str | None:
+    """La prima data aaaa-mm-gg trovata con `forma` (tre gruppi), None se non c'è o non esiste."""
+    m = re.search(forma, testo)
+    try:
+        return date(*map(int, m.groups())).isoformat() if m else None
+    except ValueError:
+        return None
+
+
+def _data_contenuto(fonte: str, voce: dict, leggi) -> str | None:
+    """La data dei DATI, letta dalla fonte. Non da Last-Modified: il sito di LiveBench ripubblica ogni
+    pochi giorni la tabella di giugno, e l'intestazione dice dicembre (letto il 20/12/2026)."""
+    if fonte == "livebench":
+        return _data(voce["url"][0], r"(\d{4})_(\d\d)_(\d\d)")
+    if leggi is None:
+        return None
+    try:
+        if fonte == "livecodebench":
+            ms = max(p["date"] for p in json.loads(leggi(voce["url"][0]).decode("utf-8"))["performances"])
+            return datetime.fromtimestamp(ms / 1000, timezone.utc).date().isoformat()
+        if fonte == "bfcl":
+            return _data(leggi(voce["pagina"]).decode("utf-8"), r"Last Updated:\s*(\d{4})-(\d\d)-(\d\d)")
+    except (SorgenteGiu, ValueError, KeyError, TypeError, OverflowError, OSError):
+        pass
+    return None
+
+
+def freschezza(sorgenti: dict, leggi, oggi: str) -> list[dict]:
+    """[{"fonte", "dati_al", "giorni", "dal_manifesto", "vecchia"}] per ogni classifica. Senza una data
+    «giorni» è None e la fonte conta come vecchia: non sapere quanto è vecchia è già un problema."""
+    righe = []
+    for fonte, voce in sorgenti["fonti"].items():
+        if not voce["url"]:
+            continue
+        letta = _data_contenuto(fonte, voce, leggi)
+        al = letta or voce.get("dati_al")
+        giorni = (date.fromisoformat(oggi) - date.fromisoformat(al)).days if al else None
+        righe.append({"fonte": voce["nome"], "dati_al": al, "giorni": giorni, "dal_manifesto": bool(al and not letta),
+                      "vecchia": giorni is None or giorni > GIORNI_FRESCHEZZA})
+    return righe
+
+
+# ---------- scoperta dei candidati ----------
+# Solo un elenco per il report: il catalogo lo decide il manifesto, e questa parte gira dopo averlo
+# generato. Il registry di Ollama non ha un indice (404 su _catalog e tags/list, 20/12/2026): i nomi
+# vengono dalle pagine della libreria, che sono HTML e possono cambiare forma senza preavviso.
+
+# I nomi arrivano da fuori e finiscono nel Markdown di una PR: passa solo ciò che è davvero un nome.
+_NOME = re.compile(r"[a-z0-9][a-z0-9._-]{0,60}")
+_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
+_REPO_HF = re.compile(r"[A-Za-z0-9][\w.-]{0,60}/[A-Za-z0-9][\w.-]{0,90}")
+_MESI = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
+_QUANT = re.compile(r"(?:^|-)(?:qat|i?q\d\w*)$", re.I)
+_QUANT_LEGGERA = re.compile(r"(?:^|-)(?:qat|i?q[23]\w*)$", re.I)
+
+
+def leggi_libreria(html: str) -> dict[str, str | None]:
+    """{nome: data di aggiornamento} dalla pagina della libreria, nell'ordine in cui compaiono."""
+    out = {}
+    for pezzo in html.split('href="/library/')[1:]:
+        nome = pezzo.split('"', 1)[0]
+        m = re.search(r'title="([A-Z][a-z]{2}) (\d{1,2}), (\d{4})', pezzo)
+        if not _NOME.fullmatch(nome) or nome in out:
+            continue
+        try:
+            out[nome] = date(int(m[3]), _MESI[m[1]], int(m[2])).isoformat() if m else None
+        except (KeyError, ValueError):
+            out[nome] = None
+    if not any(out.values()):
+        raise SorgenteGiu("la pagina della libreria non ha più la forma attesa")
+    return out
+
+
+def leggi_tag(html: str, nome: str) -> dict[str, str]:
+    """{tag: inizio del digest} dalla pagina dei tag: due tag con lo stesso digest sono lo stesso modello."""
+    out = {}
+    for pezzo in html.split(f'href="/library/{nome}:')[1:]:
+        tag, testo = pezzo.split('"', 1)[0], re.sub(r"<[^>]+>", " ", pezzo[:2000])
+        m = re.search(r"\b([0-9a-f]{12})\b", testo)
+        if m and _TAG.fullmatch(tag):
+            out.setdefault(tag, m[1])
+    return out
+
+
+def _variante(tag: str) -> str:
+    """Il tag senza quantizzazione: «35b-a3b-q4_K_M» → «35b-a3b»; "" se dice solo quella, o «latest»."""
+    return "" if tag == "latest" else re.sub(r"-(?:it|instruct)(?:-\d{4})?$", "", _QUANT.sub("", tag))
+
+
+def _taglia(tag: str) -> str:
+    """«35b» e «35b-a3b» sono lo stesso modello: la libreria usa entrambi i nomi, a volte con digest
+    diversi perché uno dei due è stato ripubblicato."""
+    return re.sub(r"-a\d+(?:\.\d+)?b$", "", _variante(tag))
+
+
+def _candidati_di(nome: str, tag: dict[str, str], noti: set[str], scarta: list[str]) -> tuple[list, list[str]]:
+    """([(tag, varianti del nome)] uno per ogni taglia nuova, le quantizzazioni leggere delle taglie in catalogo)."""
+    utili = [t for t in tag if not any(x in t.lower() for x in scarta)]
+    note = {_taglia(t.split(":", 1)[1]) for t in noti if t.split(":", 1)[0] == nome}
+    digest_noti = {d for t, d in tag.items() if f"{nome}:{t}" in noti}
+    gruppi: dict[str, list[str]] = {}
+    for t in utili:
+        if tag[t] not in digest_noti:
+            gruppi.setdefault(_taglia(t), []).append(t)
+    if len(gruppi) > 1 or note:
+        gruppi.pop("", None)                   # «latest» è una delle taglie: da solo non dice quale
+    leggeri = sorted(f"{nome}:{t}" for g, voci in gruppi.items() if g in note for t in voci if _QUANT_LEGGERA.search(t))
+    # Il nome più corto («8b»), ma mai una quantizzazione leggera se c'è quella normale, né «latest».
+    scelta = lambda voci: min(voci, key=lambda t: (bool(_QUANT_LEGGERA.search(t)), t == "latest", len(t), t))
+    return [(f"{nome}:{scelta(v)}", sorted({_variante(t) for t in v})) for g, v in gruppi.items() if g not in note], leggeri
+
+
+def _chiave_nome(x: str) -> str:
+    """Per riconoscere lo stesso modello in libreria, su Hugging Face e nelle classifiche, che mettono i
+    trattini in posti diversi: «granite4.2:30b» e «granite-4.2-30b»."""
+    return re.sub(r"^nvidia-|-(?:it|instruct|bf16)$", "", _norma(x)).replace("-", "")
+
+
+def _voti_candidato(nome: str, varianti: list[str], repo: list, classifiche: dict, sorgenti: dict) -> tuple[str | None, list[str]]:
+    """(repo ufficiale su Hugging Face, [prove pubbliche]) di un candidato. `repo`: quelli dell'autore."""
+    chiavi = {_chiave_nome(f"{nome}-{v}") for v in varianti}
+    etichetta = lambda m, v: f"{sorgenti['metriche'].get(m, {}).get('nome', m)} {v:.1f}"
+    voti = [etichetta(m, v) for righe in classifiche.values() for n, vv in righe.items() if _chiave_nome(n) in chiavi
+            for m, v in vv.items()]
+    metriche_hf = {m: v["hf"] for m, v in sorgenti["metriche"].items() if v.get("hf")}
+    for d in repo:
+        x = d.get("id") if isinstance(d, dict) else None
+        if isinstance(x, str) and _REPO_HF.fullmatch(x) and _chiave_nome(x.split("/")[1]) in chiavi:
+            return x, voti + [etichetta(m, v) for m, v in leggi_hf(d, metriche_hf).items()]
+    return None, voti
+
+
+def leggi_livebench2(testo: str) -> dict:
+    """{modello: {"LiveBench 2.0 <prova>": voto}}. Solo per i candidati: i voti cambiano da una release
+    all'altra e le prove non sono quelle della 1.0, quindi non entrano nei punteggi."""
+    out = {}
+    for riga in csv.DictReader(io.StringIO(testo)):
+        voti = {f"LiveBench 2.0 {p}": _numero(riga.get(p)) for p in ("coding", "long_agentic", "data_analysis")}
+        if riga.get("model"):
+            out[_norma(riga["model"])] = {p: v for p, v in voti.items() if v is not None}
+    return out
+
+
+def scopri_candidati(sorgenti: dict, leggi, oggi: str, orologio=time.monotonic) -> dict:
+    """{"candidati": [{"tag", "gb", "aggiornato", "hf", "voti"}], "leggeri": [tag], "stato": testo}.
+
+    I modelli delle famiglie in lista che il manifesto non conosce ancora. Non solleva mai: una pagina
+    cambiata o lenta toglie righe al report, non ferma l'aggiornamento del catalogo."""
+    cfg, esito = sorgenti["scoperta"], {"candidati": [], "leggeri": [], "stato": "ok"}
+    scadenza, saltati = orologio() + SECONDI_SCOPERTA, 0
+    try:
+        libreria = leggi_libreria(leggi(cfg["libreria"]).decode("utf-8", "replace"))
+    except SorgenteGiu as e:
+        return esito | {"stato": f"scoperta non riuscita: {e}"}
+    classifiche = {}
+    for fonte, voce in sorgenti["fonti"].items():
+        if voce["url"]:
+            try:
+                classifiche[voce["nome"]] = _classifica(fonte, voce, leggi)
+            except SorgenteGiu:
+                pass                           # lo stato della fonte è già nel report
+    try:
+        classifiche["LiveBench 2.0"] = leggi_livebench2(leggi(cfg["livebench2"]).decode("utf-8", "replace"))
+    except (SorgenteGiu, csv.Error):
+        pass
+    noti = {m["tag"] for m in sorgenti["modelli"]} | {e["tag"] for e in sorgenti["esclusi"]}
+    for nome, aggiornato in libreria.items():
+        famiglia = next((f for f in cfg["famiglie"] if nome.startswith(f)), None)
+        if (not famiglia or nome in cfg["visti"] or any(x in nome for x in cfg["scarta_nomi"]) or not aggiornato
+                or (date.fromisoformat(oggi) - date.fromisoformat(aggiornato)).days > cfg["giorni_massimi"]):
+            continue
+        if orologio() > scadenza:
+            esito["stato"] = f"interrotta dopo {SECONDI_SCOPERTA} secondi: elenco incompleto"
+            break
+        try:
+            tag = leggi_tag(leggi(f"https://ollama.com/library/{nome}/tags").decode("utf-8", "replace"), nome)
+            if not tag:
+                raise SorgenteGiu("nessun tag leggibile")
+            nuovi, leggeri = _candidati_di(nome, tag, noti | set(cfg["visti"]), cfg["scarta_tag"])
+            esito["leggeri"] += leggeri
+            for t, varianti in nuovi:
+                gb = None if t in cfg["visti"] else _peso(t, leggi)
+                if not gb:                     # già visto, solo cloud, o pesi non GGUF
+                    continue
+                try:
+                    repo = _leggi_json(leggi, "https://huggingface.co/api/models?" + urllib.parse.urlencode(
+                        {"author": cfg["famiglie"][famiglia], "search": famiglia, "sort": "createdAt", "direction": -1,
+                         "limit": 100, "expand[]": "evalResults"}))
+                except SorgenteGiu:
+                    repo = []
+                hf, voti = _voti_candidato(nome, varianti, repo if isinstance(repo, list) else [], classifiche, sorgenti)
+                esito["candidati"].append({"tag": t, "gb": round(gb, 1), "aggiornato": aggiornato, "hf": hf, "voti": voti})
+        except (SorgenteGiu, ValueError, TypeError, AttributeError):
+            saltati += 1
+    if saltati and esito["stato"] == "ok":
+        esito["stato"] = f"{saltati} modelli saltati: pagina o manifest non leggibili"
+    esito["candidati"].sort(key=lambda x: (x["aggiornato"], x["tag"]), reverse=True)
+    return esito
+
+
+def _sezioni_extra(superate, fresche, scoperta) -> list[str]:
+    """Le parti del report che informano senza decidere: non toccano il catalogo né il gate."""
+    righe = []
+    if superate:
+        righe += ["", "### Indicazioni dell'autore superate dai benchmark", "",
+                  f"Ancore senza {ESECUZIONI_ANCORA} esecuzioni riuscite, superate di oltre {DISTACCO_ANCORA:g} punti.", "",
+                  "| Compito | Indicazione | Davanti |", "|---|---|---|"]
+        righe += [f"| {x['compito']} | `{x['indicazione']}` | {', '.join(f'`{p}`' for p in x['davanti'])} |" for x in superate]
+    if fresche:
+        righe += ["", "### Freschezza delle fonti", "",
+                  f"Da controllare: dati più vecchi di {GIORNI_FRESCHEZZA} giorni, o senza data.", "",
+                  "| Fonte | Dati al | Giorni | |", "|---|---|---|---|"]
+        righe += [f"| {x['fonte']} | {x['dati_al'] or 'data non nota'}{' (manifesto)' if x['dal_manifesto'] else ''} | "
+                  f"{'–' if x['giorni'] is None else x['giorni']} | {'**vecchia**' if x['vecchia'] else 'ok'} |" for x in fresche]
+    if scoperta:
+        righe += ["", "### Candidati", "",
+                  "Modelli delle famiglie in lista che il manifesto non conosce. Non sono nel catalogo: per aggiungerne uno "
+                  "si modifica `scripts/sorgenti_catalogo.json`; per non rivederlo si mette fra i «visti».", "",
+                  f"Stato: {scoperta['stato'].replace('|', '/')[:160]}.", ""]
+        if scoperta["candidati"]:
+            righe += ["| Tag | GB | Aggiornato | Repo ufficiale | Prove pubbliche |", "|---|---|---|---|---|"]
+            righe += [f"| `{x['tag']}` | {x['gb']:g} | {x['aggiornato']} | {'`' + x['hf'] + '`' if x['hf'] else '–'} | "
+                      f"{', '.join(x['voti']) or 'nessuna trovata'} |" for x in scoperta["candidati"][:MASSIMO_CANDIDATI]]
+            if len(scoperta["candidati"]) > MASSIMO_CANDIDATI:
+                righe += ["", f"Altri {len(scoperta['candidati']) - MASSIMO_CANDIDATI} non mostrati."]
+        else:
+            righe += ["Nessun candidato."]
+        if scoperta["leggeri"]:
+            righe += ["", "Quantizzazioni più leggere di modelli già nel catalogo: "
+                      + ", ".join(f"`{t}`" for t in scoperta["leggeri"][:MASSIMO_CANDIDATI]) + "."]
+    return righe
 
 
 # ---------- confronto e gate ----------
@@ -511,8 +803,9 @@ def verifica_anti_degrado(vecchio: dict, nuovo: dict) -> dict:
     return {"auto_merge_sicuro": not motivi, "motivi_blocco": motivi}
 
 
-def report_markdown(vecchio: dict, nuovo: dict, esito: dict, stato: dict, assenti=()) -> str:
-    """Il corpo della PR: esito del gate, modelli, primi posti, sorgenti."""
+def report_markdown(vecchio: dict, nuovo: dict, esito: dict, stato: dict, assenti=(), superate=(), fresche=(),
+                    scoperta: dict | None = None) -> str:
+    """Il corpo della PR: esito del gate, modelli, primi posti, sorgenti, freschezza e candidati."""
     a, b = ({m["tag"]: m for m in d["modelli"]} for d in (vecchio, nuovo))
     chat = lambda m: ((m.get("benchmark") or {}).get("punteggi") or {}).get("chat", "–")
     righe = ["## Aggiornamento del catalogo dei modelli", "",
@@ -534,6 +827,7 @@ def report_markdown(vecchio: dict, nuovo: dict, esito: dict, stato: dict, assent
     righe += [f"| {k} | {v.replace('|', '/')[:160]} |" for k, v in stato.items()]
     if assenti:
         righe += ["", "Tag non più disponibili: " + ", ".join(f"`{t}`" for t in assenti) + "."]
+    righe += _sezioni_extra(superate, fresche, scoperta)
     return "\n".join(righe) + "\n"
 
 
@@ -551,6 +845,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--oggi", default=date.today().isoformat(), help=argparse.SUPPRESS)
     a = p.parse_args(argv)
     leggi = (leggi_campioni(a.campioni) if a.campioni else None) if a.offline else leggi_rete
+    if leggi is not None:                      # le classifiche servono anche a freschezza e candidati
+        leggi = functools.lru_cache(maxsize=None)(leggi)
     try:
         sorgenti = carica_sorgenti(a.sorgenti)
         vecchio = json.loads(a.catalogo.read_text(encoding="utf-8"))
@@ -565,8 +861,10 @@ def main(argv: list[str] | None = None) -> int:
     cambiato = cambi_sostanziali(vecchio, nuovo)
     esito = verifica_anti_degrado(vecchio, nuovo)
     if a.report_md:
-        a.report_md.write_text(report_markdown(vecchio, nuovo, esito, raccolta["stato"], raccolta["assenti"]),
-                               encoding="utf-8")
+        a.report_md.write_text(report_markdown(
+            vecchio, nuovo, esito, raccolta["stato"], raccolta["assenti"], indicazioni_superate(sorgenti, nuovo),
+            freschezza(sorgenti, leggi, a.oggi), scopri_candidati(sorgenti, leggi, a.oggi) if leggi else None),
+            encoding="utf-8")
     if a.esito_json:
         a.esito_json.write_text(json.dumps({"cambiato": cambiato, **esito}, ensure_ascii=False), encoding="utf-8")
     if cambiato and not a.dry_run:

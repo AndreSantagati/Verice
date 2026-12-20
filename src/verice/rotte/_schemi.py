@@ -55,6 +55,11 @@ class RichiestaCalibrazione(BaseModel):
     motore_url: str | None = None       # None = il primo Ollama trovato sulla macchina
 
 
+class RichiestaProva(BaseModel):
+    modello: str
+    motore_url: str | None = None       # None = il primo server che ha il modello
+
+
 class RichiestaProgetto(BaseModel):
     nome: str | None = None
     istruzioni: str | None = None

@@ -8,9 +8,10 @@ from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
-from .. import calibrazione, catalogo_remoto, hardware
-from ..motori import KEEP_ALIVE_AMMESSI, Motore, nome_modello_valido
-from ._contesto import (ContestoApp, RichiestaCalibrazione, RichiestaMemoria, RichiestaScarica,
+from .. import calibrazione, catalogo_remoto, hardware, prova_avvio
+from ..motori import (KEEP_ALIVE_AMMESSI, Motore, Scaricamento, esperti_in_ram, keep_alive_ollama,
+                      nome_modello_valido)
+from ._contesto import (ContestoApp, RichiestaCalibrazione, RichiestaMemoria, RichiestaProva, RichiestaScarica,
                         crea_motore, stesso_modello)
 
 _log = logging.getLogger(__name__)
@@ -237,8 +238,12 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         for m in ctx.scopri_motori():
             digests = getattr(m, "digests", {}) or {}
             gestibile = True
+            salvate = calibrazione.leggi(ctx.dati)["modelli"]
             for v in calibrazione.stato_modelli(ctx.dati, [(n, digests.get(n, "")) for n in m.modelli]):
-                voci.append({**v, "motore_url": m.url, "motore_nome": m.nome, "motore_tipo": m.tipo})
+                conf = ctx.configurazione_prova(m.tipo, digests.get(v["nome"], ""), getattr(m, "versione", ""))
+                prova = calibrazione.prova_avvio_di(salvate.get(calibrazione.normalizza(v["nome"])), conf)
+                voci.append({**v, "motore_url": m.url, "motore_nome": m.nome, "motore_tipo": m.tipo,
+                             "prova": prova_avvio.pubblica(prova)})
         return voci, gestibile
 
     @router.get("/api/modelli/calibrazione")
@@ -297,6 +302,89 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         return StreamingResponse(eventi(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})
 
+    def _alternativa(motore: Motore, modello: str, byte: int | None) -> dict | None:
+        """Che cosa usare al posto di un modello che non va: uno già installato («installato»), che Verice in
+        automatico sceglie da sé, o il primo più leggero del catalogo («da_scaricare»), che si scarica solo
+        se l'utente lo chiede. None se non c'è niente di meglio."""
+        motori, c = ctx.consiglio()
+        scelto = hardware.modello_per_compito(c, "chat")
+        if scelto and not stesso_modello(scelto["nome"], modello):
+            return {"installato": scelto["nome"]}
+        installati = [n for m in motori for n in m.modelli]
+        vetrina = hardware.vetrina_catalogo(ctx.hw_adesso(), installati, ctx.kv()["tipo"], ctx.catalogo_attivo()["cat"],
+                                            any(esperti_in_ram(m) for m in motori))
+        voce = next((v for v in vetrina if v["per_questo_pc"] and not v["installato"] and "chat" in v["compiti"]
+                     and byte and v["byte"] < byte), None)
+        return {"da_scaricare": {k: voce[k] for k in ("tag", "nome", "byte")}} if voce and motore.tipo == "ollama" else None
+
+    @router.post("/api/modelli/prova")
+    def avvia_prova(r: RichiestaProva):
+        motori, _ = ctx.consiglio()                  # riempie la cache con i metadati che servono alla stima
+        url = crea_motore("ollama", r.motore_url).url if r.motore_url else None
+        motore, modello = next(((m, n) for m in motori if url in (None, m.url) for n in m.modelli
+                                if stesso_modello(n, r.modello)), (None, None))
+        if motore is None:
+            raise HTTPException(404 if motori else 409, "Questo modello non è installato." if motori else
+                                "Nessun server di modelli acceso: apri Ollama (o LM Studio, o llama.cpp) e riprova.")
+        with ctx.lock_cache:
+            voce = ctx.cache["modelli"][(motore.url, modello)]
+        if hardware.analizza_tag(modello, voce["info"])["non_generativo"]:
+            raise HTTPException(400, f"{modello} non risponde ai messaggi: non c'è niente da provare.")
+        with calibrazione_stato["lock"]:
+            if calibrazione_stato["corrente"] is not None:
+                raise HTTPException(409, "C'è già una prova in corso: aspetta che finisca o fermala.")
+        contesto = hardware.analizza_tag(modello, voce["info"])["contesto"]
+        finestre = prova_avvio.finestre_da_provare(
+            lambda f: hardware.dove_gira(voce, ctx.hw(), f, ctx.kv()["tipo"]) != "non_entra", contesto)
+        conf = ctx.configurazione_prova(motore.tipo, (motore.digests or {}).get(modello, ""), motore.versione)
+        # Senza i limiti della prova precedente: questa serve proprio a rivederli.
+        pulito = Motore(motore.tipo, motore.nome, motore.url)
+        if motore.tipo == "ollama":
+            pulito.keep_alive = keep_alive_ollama(hardware.keep_alive_predefinito(ctx.hw()))
+        controllo = Scaricamento()
+
+        def eventi():
+            # Il posto si prende qui e non prima: se la pagina sparisce prima di leggere il primo evento, un
+            # generatore mai partito non eseguirebbe il «finally» e la prova resterebbe «in corso» per sempre.
+            with calibrazione_stato["lock"]:
+                libero = calibrazione_stato["corrente"] is None
+                if libero:
+                    calibrazione_stato.update(corrente=controllo, modelli=[modello], prova=controllo)
+            if not libero:
+                yield srv._sse({"tipo": "errore", "testo": "C'è già una prova in corso: aspetta che finisca o fermala."})
+                return
+            try:
+                if not finestre and motore.tipo == "ollama":
+                    yield srv._sse({"tipo": "non_provato", "modello": modello,
+                                    "testo": "Secondo la stima questo modello non entra nella memoria del computer: "
+                                             "non lo provo, per non bloccarlo.",
+                                    "alternativa": _alternativa(motore, modello, voce["dimensione"])})
+                    return
+                ctx.memoria.registra(pulito, modello)         # alla chiusura si scarica come gli altri
+                for ev in ctx.prepara_memoria(pulito, modello, "chat", finestre[0] if finestre else None):
+                    yield srv._sse(ev)
+                for ev in prova_avvio.prova(pulito, modello, finestre, configurazione=conf, cartella=ctx.dati,
+                                            controllo=controllo, chat=srv._chat_completa_server,
+                                            in_memoria=ctx.in_memoria):
+                    if ev["tipo"] == "risultato" and ev["prova"]["esito"] != "funziona":
+                        ev = {**ev, "alternativa": _alternativa(motore, modello, voce["dimensione"])}
+                    yield srv._sse(ev)
+            except Exception as e:  # noqa: BLE001
+                _log.warning("prova di avvio non riuscita", exc_info=True)
+                yield srv._sse({"tipo": "errore", "testo": f"{type(e).__name__}: {e}"[:300]})
+            finally:
+                controllo.annulla()
+                with calibrazione_stato["lock"]:
+                    if calibrazione_stato["corrente"] is controllo:
+                        calibrazione_stato.update(corrente=None, modelli=None, prova=None)
+
+        return StreamingResponse(eventi(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+    @router.post("/api/modelli/prova/annulla")
+    def annulla_prova():
+        ctx.ferma_prova()
+        return {"ok": True}
+
     @router.get("/api/catalogo/stato")
     def catalogo_stato():
         return ctx.stato_catalogo()
@@ -312,7 +400,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             raise HTTPException(502, f"Aggiornamento del catalogo non riuscito: {e}. Resta in uso il catalogo di prima.")
         dopo = ctx.catalogo_attivo()["cat"]
         motori = ctx.scopri_motori()
-        vetrina = hardware.vetrina_catalogo(ctx.hw_adesso(), [], ctx.kv()["tipo"], dopo)
+        vetrina = hardware.vetrina_catalogo(ctx.hw_adesso(), [], ctx.kv()["tipo"], dopo, any(esperti_in_ram(m) for m in motori))
         noti = {m["tag"] for m in prima["modelli"]}
         return {**esito, "stato": ctx.stato_catalogo(), "novita": contenuto(dopo) != prima,
                 "nuovi": [m["nome"] for m in dopo["modelli"] if m["tag"] not in noti],

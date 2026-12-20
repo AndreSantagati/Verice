@@ -2500,6 +2500,65 @@ def test_nessun_elemento_di_calibrazione_in_modalita_standard(pagina):
     assert esito["parole"] == [], f"gergo di calibrazione visibile in Standard: {esito['parole']}"
 
 
+# ── prova di avvio: parte dopo il download, dice «funziona» o che cosa fare ──
+
+def _motore_di_prova(monkeypatch, errore=None, pausa=0.15):
+    from verice import server
+
+    def chat_stream(motore, modello, messaggi, *, schema_json=None, tools=None, **kw):
+        time.sleep(pausa)                       # dà alla pagina il tempo di mostrare l'avanzamento
+        if errore:
+            raise RuntimeError(errore)
+        yield {"tipo": "testo", "testo": '{"porta": 8443, "cifrato": true, "gravita": "bassa"}' if schema_json else "ok"}
+        yield {"tipo": "fine", "motivo": "stop", "avvisi": [], "token_letti": 2200, "token_generati": 128,
+               "lettura_tok_s": 5000.0, "tok_s": 70.0, "caricamento_ms": 3000.0,
+               **({"tool_calls": [{"name": "controlla_porta", "arguments": {"host": "srv-prova", "porta": 8443}}]}
+                  if tools else {})}
+    monkeypatch.setattr(server, "chat_stream", chat_stream)
+
+
+def test_dopo_il_download_la_prova_parte_da_sola_e_dice_che_funziona(pagina, monkeypatch):
+    _motore_di_prova(monkeypatch)
+
+    def scarica(motore, modello, controllo):
+        MODELLI_IN_PIU.append(modello)
+        yield {"tipo": "fine", "modello": modello}
+    SCARICA_FINTA["fn"] = scarica
+    esito = json.loads(pagina.valuta("""(async () => {
+      impostaAvanzata(false);
+      await scaricaModello("qwen3.5:9b");
+      const visti = new Set();
+      for (let i = 0; i < 400 && stato.prova; i++) {
+        visti.add($("#avviso-modello").textContent);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      const nota = $("#nota").textContent;
+      impostaAvanzata(true); await caricaComputer();
+      const riga = [...document.querySelectorAll("#calibrazione-pc tr")].find((r) => r.querySelector('[data-prova="qwen3.5:9b"]'));
+      return JSON.stringify({ visti: [...visti], nota, riga: riga ? riga.textContent : null });
+    })()"""))
+    assert any("Controllo che qwen3.5:9b funzioni" in v and "Salta" in v for v in esito["visti"]), esito
+    assert esito["nota"] == "Il modello funziona: puoi scrivere."
+    assert "funziona" in esito["riga"]
+
+
+def test_la_prova_fallita_spiega_in_parole_semplici_e_propone_un_altro_modello(pagina, monkeypatch):
+    _motore_di_prova(monkeypatch, errore="model requires more system memory", pausa=0)
+    esito = json.loads(pagina.valuta("""(async () => {
+      impostaAvanzata(false);
+      await provaModello("gemma4:e4b");
+      const box = $("#avviso-modello"), testo = box.textContent;
+      const bottoni = [...box.querySelectorAll("button")].map((b) => b.textContent);
+      [...box.querySelectorAll("button")].find((b) => b.textContent === "Chiudi").click();
+      return JSON.stringify({ testo, bottoni, dopo: $("#avviso-modello").textContent });
+    })()"""))
+    assert "gemma4:e4b: Non parte: a questo computer non basta la memoria." in esito["testo"], esito
+    assert "modello più leggero" in esito["testo"] and esito["bottoni"] == ["Scaricalo", "Chiudi"]
+    assert not any(g in esito["testo"].lower() for g in ("token", "vram", "json", "finestra"))
+    assert "Non parte" not in esito["dopo"]
+
+
 @pytest.mark.parametrize("tema", ["chiaro", "scuro"])
 def test_calibrazione_senza_trabocchi_a_tre_larghezze_nei_due_temi(pagina, tema):
     pagina.valuta(f"impostaTema({tema!r}); impostaAvanzata(true); $('#chip-pc').click()")

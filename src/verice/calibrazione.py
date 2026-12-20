@@ -281,6 +281,48 @@ def stato_voce(v, digest) -> str:
     return "stantio" if e_stantia(v, digest) else "calibrato"
 
 
+# ---------- prova di avvio (prova_avvio.py) ----------
+# Sta nella stessa voce del modello, sotto «prova_avvio», ma con la sua configurazione: il digest comune
+# dice con quali pesi sono stati presi i PUNTEGGI, e riscriverlo qui farebbe sembrare validi quelli vecchi.
+
+VERSIONE_PROVA_AVVIO = 1
+ESITI_PROVA_AVVIO = ("funziona", "lento", "non_parte")
+
+
+def salva_prova_avvio(cartella, modello, prova: dict) -> dict:
+    return _aggiorna(cartella, modello, {"prova_avvio": {**prova, "versione_prova": VERSIONE_PROVA_AVVIO,
+                                                         "aggiornato": _ora()}}, None)
+
+
+def _finestra_valida(x) -> bool:
+    return x is None or (isinstance(x, int) and not isinstance(x, bool) and x > 0)
+
+
+def prova_avvio_di(v, configurazione: dict) -> dict | None:
+    """La prova di avvio salvata nella voce, se vale per `configurazione` = {"digest", "motore",
+    "versione", "kv", "hardware"}; altrimenti None.
+
+    Con pesi, motore, cache KV o hardware diversi la prova non dice più niente. Se è cambiata solo la
+    versione del motore resta buona, con «da_riprovare» vero: Ollama esce ogni pochi giorni, e buttarla
+    toglierebbe un limite di memoria che con ogni probabilità vale ancora. Un valore vuoto (il digest
+    di LM Studio) non si può confrontare e non fa scadere nulla."""
+    p = v.get("prova_avvio") if isinstance(v, dict) else None
+    if not isinstance(p, dict) or p.get("versione_prova") != VERSIONE_PROVA_AVVIO \
+            or p.get("esito") not in ESITI_PROVA_AVVIO \
+            or not all(_finestra_valida(p.get(k)) for k in ("finestra_max", "finestra_fluida")):
+        return None
+    sua, tentativi = p.get("configurazione"), p.get("tentativi")
+    if not isinstance(sua, dict) or not isinstance(tentativi, list) or not all(isinstance(t, dict) for t in tentativi):
+        return None
+
+    def diversa(k):
+        return bool(sua.get(k)) and bool(configurazione.get(k)) and sua[k] != configurazione[k]
+
+    if any(diversa(k) for k in ("digest", "motore", "kv", "hardware")):
+        return None
+    return {**p, "da_riprovare": diversa("versione")}
+
+
 # ---------- punteggio per compito ----------
 
 def punteggio_velocita(tok_s) -> float | None:

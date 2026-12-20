@@ -44,10 +44,12 @@ MEMORIA_MISURATA_GIB = {
 }
 
 # Misure fatte durante lo sviluppo (contate dai file di risultato, non pubblicati). «esecuzioni» =
-# quante prove indipendenti: una sola non basta a concludere, e il consiglio lo dice.
+# quante prove indipendenti: una sola non basta a concludere, e il consiglio lo dice. «riuscita», solo
+# da 3 esecuzioni in su: se il modello ha fatto il lavoro. La legge scripts/genera_catalogo.py: una
+# misura riuscita ferma un posto nelle preferenze, una fallita impedisce di salirci per i benchmark.
 EVIDENZE = [
     {"compito": "rapporto", "modello": "gemma4:26b-a4b-it-qat", "dove": "GPU 16 GB (RTX 5080)", "fascia": "T3",
-     "esito": "a001 8/8 criteri v4, 442 s; a002 8/8, 497 s; a003 8/8, 403 s", "esecuzioni": 3,
+     "esito": "a001 8/8 criteri v4, 442 s; a002 8/8, 497 s; a003 8/8, 403 s", "esecuzioni": 3, "riuscita": True,
      "fonte": "misura locale del 4/12/2026 (prova Windows), file di risultato non pubblicato"},
     {"compito": "rapporto", "modello": "gemma4:26b-a4b-it-qat", "dove": "Mac M5 Pro 24 GB", "fascia": "T3",
      "esito": "a001 7/8 criteri v4, 623 s", "esecuzioni": 1, "fonte": "misura locale del 4/12/2026 (prova Mac), file di risultato non pubblicato"},
@@ -71,7 +73,7 @@ EVIDENZE = [
      "fonte": "misura locale del 5/12/2026, file di risultato non pubblicato"},
     {"compito": "codice", "modello": "gemma4:26b-a4b-it-qat", "dove": "GPU 16 GB (RTX 5080)", "fascia": "T3",
      "esito": "banco B b004, best-of-3: 21, 0 e 15 test nascosti su 25; b005-b008 (5/12): nessun compito risolto",
-     "esecuzioni": 3,
+     "esecuzioni": 3, "riuscita": False,
      "fonte": "misura locale, 3-5/12/2026, file di risultato non pubblicati"},
 ]
 
@@ -761,6 +763,12 @@ def fascia(hw: dict) -> dict:
 
 FINESTRA_STIMA = 32768
 SOVRACCARICO_GIB = 0.3      # buffer di calcolo del server (stima)
+# Lo stesso buffer quando gli esperti stanno in RAM: llama.cpp prevede 450 MiB per il 26B-A4B a 8k e 16k
+# (log di Ollama 0.40.21, 8-10/12, RTX 5080), arrotondati. Un solo modello: per gli altri è una stima.
+SOVRACCARICO_MOE_GIB = 0.5
+# Quota della RAM utile che gli esperti possono occupare (fissata dall'autore, non misurata): sono letti
+# a ogni token e, se il sistema li sposta su disco, la velocità crolla.
+QUOTA_RAM_ESPERTI = 0.70
 
 # Byte per valore della cache KV rispetto a f16, dai formati a blocchi di llama.cpp/GGML:
 # q8_0 = 32 valori in 34 byte (scala f16 + 32 int8), q4_0 = 32 valori in 18 byte.
@@ -779,8 +787,9 @@ CONTESTO_COMPITO = {"chat": 8192, "codice": 16384, "rapporto": 32768, "sicurezza
 COMPITI_SOLO_VRAM_PRIMA = ("chat", "codice", "sicurezza_analisi", "sicurezza_report")
 # Eccezione decisa dall'autore il 7/12 («misto_ammesso_interattivo» nel catalogo): i MoE con
 # pochi parametri attivi per token valgono come «in VRAM» anche quando girano misti. Il
-# 26B-A4B a 8k e 16k con cache q8_0 sta all'85% sulla GPU (ollama ps, 7/12, RTX 5080); la
-# velocità rispetto al 12b tutto in VRAM NON è misurata: ritenuta poca, da rimisurare.
+# 26B-A4B a 8k e 16k con cache q8_0 sta all'85% sulla GPU (ollama ps, 7/12, RTX 5080). Velocità
+# a 8k dai log di Ollama del 10-11/12 (uso reale, non un banco): mediana 115 token/s su 55 risposte,
+# contro 71 su 34 del 12b tutto in VRAM. Da ripetere in condizioni controllate.
 # La stima lo dà «mista» (15,05 GiB a 8k q8_0 contro 14,4 utili su 16 GiB; ollama ps 11/12:
 # 15 GB, 15%/85% CPU/GPU): l'eccezione agisce solo in _ammesso. Finché il 26B apriva le
 # PREFERENZE di chat e codice vinceva su ogni scheda interattiva; dall'11/12 apre solo il
@@ -1061,9 +1070,104 @@ def memoria_modello(nome: str, dimensione_byte: int | None, info: dict | None = 
     return dimensione_byte / GIB + kv + SOVRACCARICO_GIB, "stimata" + tipo
 
 
-def adattamento(memoria_gib: float | None, hw: dict) -> dict:
-    """Dove gira il modello su questo computer: «gpu», «mista» (parte sulla CPU, più lento),
-    «cpu» o «non_entra». Le soglie sono stime prudenti, non misure."""
+def _parametri_esperti(info: dict, parametri: float) -> float | None:
+    """Quanti parametri stanno negli esperti, dalle dimensioni dichiarate nei metadati GGUF. Esatto sui
+    sei MoE confrontati con i tensori veri il 18/12 (Gemma 4 26B e 26B QAT, gpt-oss, Nemotron 3.5,
+    Inkling 2, Qwen 4); None se i metadati non bastano."""
+    arch = info.get("general.architecture")
+    g = lambda k: info.get(f"{arch}.{k}")
+    esperti, larghezza, strati = (_intero(g(k)) for k in ("expert_count", "embedding_length", "block_count"))
+    interno = g("feed_forward_length")
+    per_strato = interno if isinstance(interno, list) else None
+    interno = _intero(g("expert_feed_forward_length")) or _intero(interno)
+    if not (esperti and larghezza and strati and interno) or strati > MAX_STRATI_KV:
+        return None
+    if per_strato:                  # zero = strato senza rete feed-forward (Nemotron alterna Mamba ed esperti)
+        strati = sum(1 for x in per_strato if _intero(x))
+    strati -= _intero(g("leading_dense_block_count")) or 0
+    # Tre matrici per esperto (gate, up, down); due nelle reti senza gate, riconosciute perché con tre
+    # gli esperti supererebbero i parametri dell'intero modello.
+    for matrici in (3, 2):
+        totale = strati * esperti * matrici * larghezza * interno
+        if 0 < totale < parametri:
+            return float(totale)
+    return None
+
+
+def ripartizione_moe(dimensione_byte: int | None, info: dict | None, parametri_b: float | None = None,
+                     parametri_attivi_b: float | None = None) -> dict | None:
+    """Come si dividono i pesi di un MoE: {"fissi_gib" (da tenere in VRAM), "esperti_gib", "ingresso_gib"
+    (tabelle che restano comunque in RAM), "quota_attiva" (esperti usati a ogni token, None se non
+    dichiarata), "provenienza"}. None per un modello denso o se non si può dire.
+
+    È un MoE solo se i metadati dichiarano degli esperti: gemma4:e4b ha 4 miliardi di parametri attivi
+    su 8, ma sono embedding per strato, e di esperti non ne ha.
+
+    Nell'ordine: i tensori veri (motori.info_modello li legge dal file), le dimensioni nei metadati,
+    i parametri totali e attivi. Negli ultimi due casi i fissi si contano ad almeno 8 bit per parametro
+    (q8_0: 34 byte ogni 32 valori): di solito sono quantizzati meno degli esperti, e la sola
+    proporzione li sottostima."""
+    info = info or {}
+    arch = info.get("general.architecture")
+    if not dimensione_byte or not isinstance(arch, str):
+        return None
+    esperti, usati = _intero(info.get(f"{arch}.expert_count")), _intero(info.get(f"{arch}.expert_used_count"))
+    if not esperti:
+        return None
+    quota = usati / esperti if usati and usati <= esperti else None
+    esito = lambda fissi, exps, ingresso, da: {"fissi_gib": fissi / GIB, "esperti_gib": exps / GIB,
+                                               "ingresso_gib": ingresso / GIB, "quota_attiva": quota, "provenienza": da}
+    veri = _intero(info.get("verice.esperti_byte"))
+    if veri and veri < dimensione_byte:
+        ingresso = min(_intero(info.get("verice.ingresso_byte")) or 0, dimensione_byte - veri)
+        # I fissi per differenza: la dimensione del modello comprende anche il modulo per le immagini.
+        return esito(dimensione_byte - veri - ingresso, veri, ingresso, "letta dal file")
+    conteggio = info.get("general.parameter_count")
+    parametri = float(conteggio) if _numero(conteggio, 1, 1e16) else (parametri_b or 0) * 1e9
+    if not parametri:
+        return None
+    negli_esperti, da = _parametri_esperti(info, parametri), "stimata dai metadati"
+    if negli_esperti is None and parametri_attivi_b and quota and quota < 1:
+        # attivi = fissi + quota × esperti, totali = fissi + esperti.
+        negli_esperti, da = (parametri - parametri_attivi_b * 1e9) / (1 - quota), "stimata dai parametri"
+    if not negli_esperti or not 0 < negli_esperti < parametri:
+        return None
+    fissi = max(dimensione_byte * (1 - negli_esperti / parametri), (parametri - negli_esperti) * 34 / 32)
+    return esito(fissi, dimensione_byte - fissi, 0, da) if fissi < dimensione_byte else None
+
+
+def _adattamento_moe(memoria_gib: float, hw: dict, moe: dict) -> dict | None:
+    """«moe_offload» se il MoE gira con gli esperti in RAM e tutto il resto sulla scheda video, o None.
+    Il motore riempie la VRAM rimasta con gli esperti che ci stanno: i limiti sulla RAM si applicano a
+    quelli che restano fuori, non a tutti."""
+    vram, ram = vram_utile(hw), ram_utile(hw)
+    if vram is None or ram is None:
+        return None
+    # La cache KV sta con i fissi: è ciò che memoria_modello ha aggiunto al peso del file.
+    contorno = max(0.0, memoria_gib - moe["fissi_gib"] - moe["esperti_gib"] - moe["ingresso_gib"])
+    fissi = moe["fissi_gib"] + contorno + SOVRACCARICO_MOE_GIB - SOVRACCARICO_GIB
+    in_ram = max(0.0, moe["esperti_gib"] - (vram - fissi))
+    if fissi > vram or in_ram > ram * QUOTA_RAM_ESPERTI or in_ram + moe["ingresso_gib"] > ram:
+        return None
+    esito = {"dove": "moe_offload", "esperti_in_ram_gib": round(in_ram, 1), "ripartizione": moe["provenienza"],
+             "spiegazione": f"~{in_ram:.1f} GiB di esperti nella RAM, il resto sulla scheda video "
+                            f"(ripartizione {moe['provenienza']})"}
+    if moe["quota_attiva"]:
+        # Niente token/s: la frequenza della RAM si legge, quanti canali lavorano no.
+        per_token = in_ram * GIB / 1e9 * moe["quota_attiva"]
+        esito["velocita_stimata"] = "scorrevole" if per_token <= GB_ATTIVI_CPU_VELOCE else "lenta"
+        esito["spiegazione"] += f"; velocità {esito['velocita_stimata']} (stimata: {per_token:.1f} GB letti dalla RAM a ogni token)"
+    return esito
+
+
+def adattamento(memoria_gib: float | None, hw: dict, moe: dict | None = None) -> dict:
+    """Dove gira il modello su questo computer: «gpu», «moe_offload» (gli esperti di un MoE in RAM, il
+    resto sulla GPU), «mista» (parte sulla CPU, più lento), «cpu» o «non_entra». Le soglie sono stime
+    prudenti, non misure.
+
+    `moe`: la ripartizione_moe del modello, da passare solo se il motore sa tenere in RAM i soli esperti
+    (motori.esperti_in_ram). Senza, il risultato è quello per strati interi. Vale solo con una GPU
+    dedicata: nella memoria unificata gli esperti in RAM occuperebbero la stessa memoria."""
     if memoria_gib is None:
         return {"dove": "sconosciuto", "spiegazione": "dimensione del modello sconosciuta"}
     ram_libera = ram_utile(hw) or 0.0
@@ -1085,6 +1189,8 @@ def adattamento(memoria_gib: float | None, hw: dict) -> dict:
     vram = vram_utile(hw)
     if vram is not None and memoria_gib <= vram:
         return {"dove": "gpu", "spiegazione": f"entra tutto nella VRAM ({vram:.1f} GiB utili)"}
+    if moe and (con_esperti := _adattamento_moe(memoria_gib, hw, moe)):
+        return con_esperti
     if vram is not None and memoria_gib <= vram + ram_libera:
         quota = vram / memoria_gib
         return {"dove": "mista", "spiegazione": f"circa il {quota:.0%} sulla GPU, il resto sulla CPU: più lento"}
@@ -1093,7 +1199,13 @@ def adattamento(memoria_gib: float | None, hw: dict) -> dict:
     return {"dove": "non_entra", "spiegazione": f"servono ~{memoria_gib:.1f} GiB, disponibili ~{(vram or 0.0) + ram_libera:.1f}"}
 
 
-_ORDINE_DOVE = {"gpu": 0, "mista": 1, "cpu": 2, "sconosciuto": 3, "non_entra": 4}
+def dove_gira(m: dict, hw: dict, finestra: int, kv_type: str = "f16") -> str:
+    """Dove gira per la stima un modello di consiglia() a una finestra precisa."""
+    return _valuta_con_esatta([m], hw, finestra, kv_type)[0][0]["dove"]
+
+
+_ORDINE_DOVE = {"gpu": 0, "moe_offload": 1, "mista": 2, "cpu": 3, "sconosciuto": 4, "non_entra": 5}
+DOVE_GIRA = ("gpu", "moe_offload", "mista", "cpu")      # i valori di «dove» con cui il modello parte
 
 
 def _valuta_con_esatta(modelli: list[dict], hw: dict, finestra: int, kv_type: str) -> tuple[list[dict], dict[str, float | None]]:
@@ -1101,8 +1213,9 @@ def _valuta_con_esatta(modelli: list[dict], hw: dict, finestra: int, kv_type: st
     for m in modelli:
         mem, provenienza = memoria_modello(m["nome"], m.get("dimensione"), m.get("info"), finestra, kv_type)
         esatte[m["nome"]] = mem
+        moe = ripartizione_moe(m.get("dimensione"), m.get("info")) if m.get("esperti_in_ram") else None
         valutati.append({"nome": m["nome"], "memoria_gib": None if mem is None else round(mem, 1),
-                         "memoria_provenienza": provenienza, **adattamento(mem, hw)})
+                         "memoria_provenienza": provenienza, **adattamento(mem, hw, moe)})
     return valutati, esatte
 
 
@@ -1121,8 +1234,8 @@ _NON_GENERATIVI = re.compile(
 _PREFISSO_VENDOR = re.compile(r"^(?:meta|google|microsoft|mistralai|alibaba|nvidia)-(?=[a-z])")
 _ARCHITETTURE_NON_GENERATIVE = ("bert", "clip", "whisper", "t5encoder")
 _SPECIALISTI_CODICE = re.compile(r"coder|code|devstral|codestral|starcoder", re.I)
-_DOVE_BREVE = {"gpu": "100% GPU", "mista": "GPU + CPU", "cpu": "solo CPU", "sconosciuto": "memoria non dichiarata",
-               "non_entra": "potrebbe non entrare in memoria"}
+_DOVE_BREVE = {"gpu": "100% GPU", "moe_offload": "GPU, esperti in RAM", "mista": "GPU + CPU", "cpu": "solo CPU",
+               "sconosciuto": "memoria non dichiarata", "non_entra": "potrebbe non entrare in memoria"}
 CONTESTO_MINIMO_RAPPORTO = 32768
 # «Stessa classe di memoria»: un modello nuovo scavalca il parente del catalogo solo se non è
 # molto più piccolo (qwen4:0.6b non deve passare davanti a qwen3.5:9b). Dove gira lo decidono poi
@@ -1318,12 +1431,15 @@ def _spiegazione(scelta: dict | None, voce: tuple | None, ignoti: dict[str, dict
 
 def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | None = None,
               calibrazione: dict | None = None) -> dict:
-    """modelli: [{"nome", "dimensione", "info"}] dai server locali (info = model_info di Ollama).
+    """modelli: [{"nome", "dimensione", "info", "esperti_in_ram"?, "prova"?}] dai server locali (info =
+    model_info di Ollama; esperti_in_ram = motori.esperti_in_ram, assente vale falso; prova =
+    calibrazione.prova_avvio_di, già filtrata: un modello che lì è andato male per un compito si
+    sceglie solo se non c'è altro, vedi _bocciato).
 
     Ogni compito si valuta alla sua finestra tipica (CONTESTO_COMPITO) e con la cache KV
     `kv_type`. Chat e codice: il primo modello delle PREFERENZE che entra tutto in VRAM
-    (o un MoE di MOE_POCHI_ATTIVI anche misto); se nessuno, il primo che gira «misto»; se
-    nessuno, il migliore sulla CPU. Rapporto:
+    (o un MoE di MOE_POCHI_ATTIVI anche misto); se nessuno, il primo MoE con gli esperti in
+    RAM; se nessuno, il primo che gira «misto»; se nessuno, il migliore sulla CPU. Rapporto:
     il primo che gira almeno «misto», poi la CPU. L'elenco `modelli` è valutato a 32768,
     la finestra più grande che Verice usa.
     I modelli installati fuori catalogo entrano nell'ordine di ogni compito con ordine_compito;
@@ -1370,16 +1486,21 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
                    for u in sorted(ripieghi.values(), key=lambda u: _chiave_ignoto(u, compito))]
         passi = [("mista", ordine), ("cpu", [("prefisso", p, "catalogo") for p in cat["preferenze_cpu"][compito]] + ordine)]
         if compito in COMPITI_SOLO_VRAM_PRIMA:
-            passi.insert(0, ("gpu", ordine))
+            passi[:0] = [("gpu", ordine), ("moe_offload", ordine)]
             if hw.get("memoria_unificata"):
                 passi.insert(0, ("comodo", ordine))
+        # Prima tutti i passi senza i bocciati dalla prova di avvio, poi da capo con loro: un modello che va
+        # male è meglio di nessun modello. Un ordine scelto a mano in catalogo_utente.json non si tocca.
+        bocciati = {} if compito in cat["personalizzati"] else {
+            m["nome"]: motivo for m in modelli if (motivo := _bocciato(m.get("prova"), compito))}
+        passi = [(s, e, bocciati) for s, e in passi] + ([(s, e, {}) for s, e in passi] if bocciati else [])
         scelta = voce_scelta = None
-        for soglia, elenco in passi:
+        for soglia, elenco, esclusi in passi:
             # Tutti i candidati ammessi a questo passo, non solo il primo: la calibrazione locale
             # riordina DENTRO il passo (stesso livello di memoria), e per farlo deve vederli tutti.
             candidati = []
             for i, voce in enumerate(elenco):
-                adatti = [v for v in qui if _corrisponde(v["nome"], voce)
+                adatti = [v for v in qui if v["nome"] not in esclusi and _corrisponde(v["nome"], voce)
                           and _ammesso(v, soglia, cat["moe"], mem_esatta=esatte_qui.get(v["nome"]),
                                        budget_comodo=budget_comodo)]
                 # Fra le varianti dello stesso modello: prima chi gira meglio, poi il nome più corto.
@@ -1422,10 +1543,30 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
                         "calibrato": dettaglio_cal is not None,
                         "calibrazione": dettaglio_cal,
                         "spiegazione": spiegazione,
-                        "nota": _nota(scelta, prove, tua["codice"], fuori)})
+                        "nota": _nota(scelta, prove, tua["codice"], fuori)
+                        + (f" Attenzione: {bocciati[scelta['nome']]}." if scelta and scelta["nome"] in bocciati else "")})
     valutati.sort(key=lambda v: (_ORDINE_DOVE[v["dove"]], -(v["memoria_gib"] or 0)))
     return {"fascia": tua, "compiti": compiti, "modelli": valutati, "finestra_modelli": FINESTRA_STIMA,
             "kv_tipo": kv_type, "suggerimento_kv": suggerimento_kv(modelli, valutati, hw, kv_type)}
+
+
+COMPITI_JSON = ("sicurezza_analisi", "rapporto")      # vivono di risposte vincolate a uno schema
+
+
+def _bocciato(prova: dict | None, compito: str) -> str:
+    """Perché la prova di avvio (prova_avvio.py) sconsiglia il modello per `compito`, o "". La lentezza non
+    conta: il modello funziona, e decidere se ne vale la pena spetta ai punteggi. Nemmeno gli strumenti:
+    dove servono c'è un ripiego testuale."""
+    if not prova:
+        return ""
+    if prova["esito"] == "non_parte":
+        return "nella prova di avvio questo modello non è partito"
+    massima, serve = prova.get("finestra_max"), CONTESTO_COMPITO[compito]
+    if massima and massima < serve:
+        return f"nella prova di avvio questo modello è partito solo fino a {massima} token, e qui ne servono {serve}"
+    if prova.get("json") is False and compito in COMPITI_JSON:
+        return "nella prova di avvio questo modello non ha rispettato i formati richiesti"
+    return ""
 
 
 # ---------- calibrazione locale: il consiglio misurato sulla macchina dell'utente ----------
@@ -1580,7 +1721,7 @@ def _ammesso(v: dict, soglia: str, moe: tuple | None = None, *, mem_esatta: floa
     if soglia == "comodo":
         return v["dove"] == "gpu" and mem_esatta is not None and budget_comodo is not None and mem_esatta <= budget_comodo
     moe = MOE_POCHI_ATTIVI if moe is None else moe
-    if soglia == "gpu" and v["dove"] == "mista" and moe and any(_prefisso_corrisponde(v["nome"], p) for p in moe):
+    if soglia == "gpu" and v["dove"] in ("moe_offload", "mista") and moe and any(_prefisso_corrisponde(v["nome"], p) for p in moe):
         return True
     return _ORDINE_DOVE[v["dove"]] <= _ORDINE_DOVE[soglia]
 
@@ -1592,13 +1733,21 @@ def _variante_di(nome: str, tag: str) -> bool:
 
 _MOTIVO_DOVE = {
     "gpu": "Su questo computer lavora tutto sulla scheda video: risposte rapide.",
+    "moe_offload": "Su questo computer usa insieme la scheda video e la memoria, nel modo adatto a questo modello.",
     "mista": "Su questo computer lavora in parte sulla scheda video e in parte sul processore.",
     "cpu": "Su questo computer lavora sul processore: funziona, ma le risposte sono più lente.",
     "non_entra": "Attenzione: questo computer potrebbe non avere memoria sufficiente per usarlo.",
 }
 
 
-def modello_da_scaricare(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None) -> dict:
+def _adattamento_catalogo(voce: dict, memoria_gib: float, hw: dict, esperti_in_ram: bool) -> dict:
+    """adattamento() di un modello del catalogo non ancora installato."""
+    return adattamento(memoria_gib, hw, ripartizione_moe(voce["byte"], voce["info"], voce.get("parametri_b"),
+                                                         voce.get("parametri_attivi_b")) if esperti_in_ram else None)
+
+
+def modello_da_scaricare(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None,
+                         esperti_in_ram: bool = False) -> dict:
     """Il modello della libreria di Ollama da proporre per questa macchina.
 
     Per la fascia si prende, in CONSIGLIATI_FASCIA, il primo che alla finestra della chat
@@ -1606,7 +1755,8 @@ def modello_da_scaricare(hw: dict, installati: list[str], kv_type: str = "f16", 
     12b; T2 il 12b solo se entra tutto in VRAM, altrimenti e4b; T1 e T0 e4b. Se nessuno gira come
     si vorrebbe, quello che almeno gira e legge meno memoria per token. `da_scaricare`
     è falso se uno dei consigliati della fascia (o una sua variante) è già installato.
-    La memoria è stimata come in `consiglia`, con i metadati del catalogo."""
+    La memoria è stimata come in `consiglia`, con i metadati del catalogo. `esperti_in_ram`: il
+    motore che lo scaricherà sa tenere in RAM i soli esperti (motori.esperti_in_ram)."""
     cat = _cat(cat)
     scaricabili = cat["download"]
     codice = fascia(hw)["codice"]
@@ -1616,7 +1766,7 @@ def modello_da_scaricare(hw: dict, installati: list[str], kv_type: str = "f16", 
     for tag in candidati:
         voce = scaricabili[tag]
         mem, _ = memoria_modello(tag, voce["byte"], voce["info"], finestra, kv_type)
-        dove = adattamento(mem, hw)["dove"]
+        dove = _adattamento_catalogo(voce, mem, hw, esperti_in_ram)["dove"]
         provati.append((dove == "non_entra", mem if dove == "non_entra" else _attivi(voce), len(provati), tag, dove))
         if _ammesso({"nome": tag, "dove": dove}, "gpu" if codice in ("T2", "T3") else "cpu", cat["moe"]):
             scelta = tag
@@ -1697,7 +1847,8 @@ def _opzioni(scelta: str, adatti: list[str], cat: dict, memoria: dict[str, float
              "memoria_gib": round(memoria[t], 1), "consigliato": t == scelta} for t, e in scelte if t][:3]
 
 
-def suggerisci_primo_modello(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None) -> dict:
+def suggerisci_primo_modello(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None,
+                             esperti_in_ram: bool = False) -> dict:
     """La proposta di primo avvio: modello_da_scaricare, corretta con la RAM libera di adesso.
 
     Su una macchina solo CPU con meno RAM libera di quella teorica (un PC da 16 GB con il browser
@@ -1706,8 +1857,9 @@ def suggerisci_primo_modello(hw: dict, installati: list[str], kv_type: str = "f1
     proposta resta quella della fascia. In più rispetto a modello_da_scaricare: «memoria_gib»,
     «avviso» (vuoto se non serve) e «consigliati» = fino a 3 opzioni (vedi _opzioni)."""
     cat = _cat(cat)
-    base = modello_da_scaricare(hw, installati, kv_type, cat)
+    base = modello_da_scaricare(hw, installati, kv_type, cat, esperti_in_ram)
     voci = cat["download"]
+    dove_gira = lambda t: _adattamento_catalogo(voci[t], memoria[t], hw, esperti_in_ram)["dove"]
     finestra = CONTESTO_COMPITO["chat"]
     memoria = {t: memoria_modello(t, v["byte"], v["info"], finestra, kv_type)[0] for t, v in voci.items()}
     codice, avviso, scelta = base["fascia"], "", base["modello"]
@@ -1724,9 +1876,8 @@ def suggerisci_primo_modello(hw: dict, installati: list[str], kv_type: str = "f1
             avviso = "" if adatti or not hw.get("ram_gib") else AVVISO_RAM_LIBERA
     else:
         candidati = list(cat["consigliati"][codice])
-        adatti = [t for t in candidati if _ammesso({"nome": t, "dove": adattamento(memoria[t], hw)["dove"]},
-                                                   "gpu" if codice in ("T2", "T3") else "cpu", cat["moe"])]
-    dove = adattamento(memoria[scelta], hw)["dove"]
+        adatti = [t for t in candidati if _ammesso({"nome": t, "dove": dove_gira(t)}, "gpu" if codice in ("T2", "T3") else "cpu", cat["moe"])]
+    dove = dove_gira(scelta)
     installato = next((n for n in installati for t in candidati if _variante_di(n, t)), None)
     voce = voci[scelta]
     return {**base, "modello": scelta, "nome": voce["nome"], "byte": voce["byte"], "dove": dove,
@@ -1738,7 +1889,7 @@ def suggerisci_primo_modello(hw: dict, installati: list[str], kv_type: str = "f1
 
 COMPITI_VETRINA = {"chat": "chat", "codice": "codice", "sicurezza_analisi": "sicurezza", "sicurezza_report": "sicurezza",
                    "rapporto": "documenti"}
-_ORDINE_COMPATIBILITA = {"gpu": 0, "cpu_veloce": 0, "mista": 1, "cpu": 1, "poca_ram": 2, "non_entra": 3}
+_ORDINE_COMPATIBILITA = {"gpu": 0, "cpu_veloce": 0, "moe_offload": 1, "mista": 2, "cpu": 2, "poca_ram": 3, "non_entra": 4}
 
 
 def _compatibilita(dove: str, memoria_gib: float, voce: dict, libera: float | None) -> str:
@@ -1749,17 +1900,18 @@ def _compatibilita(dove: str, memoria_gib: float, voce: dict, libera: float | No
     return "cpu_veloce" if _attivi(voce) <= GB_ATTIVI_CPU_VELOCE else "cpu"
 
 
-def vetrina_catalogo(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None) -> list[dict]:
+def vetrina_catalogo(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None,
+                     esperti_in_ram: bool = False) -> list[dict]:
     """Tutti i modelli del catalogo come li mostra «Catalogo dei modelli»: prima il consigliato,
     poi quelli per questo PC, poi gli altri. La memoria è quella della finestra interattiva (8k):
     a 32k un modello da 3 GB sembrerebbe non entrare in un portatile su cui la chat gira bene.
 
-    «compatibilita»: gpu, mista, cpu_veloce, cpu, poca_ram (entra nella RAM montata ma non in
+    «compatibilita»: gpu, moe_offload, mista, cpu_veloce, cpu, poca_ram (entra nella RAM montata ma non in
     quella libera adesso), non_entra. «per_questo_pc»: gira, e il catalogo non lo riserva a una
     fascia superiore (un 27B denso sul processore entra in 32 GB, ma non è un consiglio)."""
     cat = _cat(cat)
     codice = fascia(hw)["codice"]
-    consigliato = suggerisci_primo_modello(hw, [], kv_type, cat)["modello"]
+    consigliato = suggerisci_primo_modello(hw, [], kv_type, cat, esperti_in_ram)["modello"]
     libera = budget_ram_libera(hw)
     ordine = _tag_dei_prefissi(cat, cat["preferenze_cpu" if _solo_cpu(hw) else "preferenze"]["chat"])
     per_compito = {c: set(_tag_dei_prefissi(cat, list(_prefissi_compito(cat, c)))) for c in COMPITI_CATALOGO}
@@ -1767,7 +1919,7 @@ def vetrina_catalogo(hw: dict, installati: list[str], kv_type: str = "f16", cat:
     for tag, voce in cat["download"].items():
         prefisso = next(m["prefisso"] for m in cat["modelli"] if m["tag"] == tag)
         mem, provenienza = memoria_modello(tag, voce["byte"], voce["info"], CONTESTO_COMPITO["chat"], kv_type)
-        dove = adattamento(mem, hw)["dove"]
+        dove = _adattamento_catalogo(voce, mem, hw, esperti_in_ram)["dove"]
         compiti = {COMPITI_VETRINA[c] for c in COMPITI_CATALOGO if tag in per_compito[c] or c in voce["ruoli"]}
         minima = voce.get("fascia_minima")
         righe.append({
@@ -1776,12 +1928,13 @@ def vetrina_catalogo(hw: dict, installati: list[str], kv_type: str = "f16", cat:
             "byte": voce["byte"], "memoria_gib": round(mem, 1), "memoria_provenienza": provenienza, "dove": dove,
             "compatibilita": _compatibilita(dove, mem, voce, libera), "fascia_minima": minima,
             # I MoE ammessi «misti» vanno bene anche una fascia sotto: su T2 emulata il 26B è misurato.
-            "per_questo_pc": (dove in ("gpu", "mista", "cpu") and (minima is None or minima <= codice)
-                              or dove in ("gpu", "mista") and prefisso in cat["moe"]),
+            # Con gli esperti in RAM la fascia non conta: il calcolo su questa macchina è già fatto.
+            "per_questo_pc": (dove in DOVE_GIRA and (minima is None or minima <= codice)
+                              or dove in ("gpu", "mista") and prefisso in cat["moe"] or dove == "moe_offload"),
             "consigliato": tag == consigliato, "benchmark": voce.get("benchmark"),
             "installato": next((n for n in installati if _variante_di(n, tag) or _prefisso_corrisponde(n, prefisso)), None)})
     return sorted(righe, key=lambda r: (not r["consigliato"], not r["per_questo_pc"],
-                                        _ORDINE_COMPATIBILITA.get(r["compatibilita"], 3),
+                                        _ORDINE_COMPATIBILITA.get(r["compatibilita"], 4),
                                         ordine.index(r["tag"]) if r["tag"] in ordine else len(ordine), r["byte"]))
 
 
@@ -1794,7 +1947,8 @@ def ricerche_rapide(hw: dict) -> list[str]:
     return list(RICERCHE_CPU if fascia(hw)["codice"] in ("T0", "T1") else RICERCHE_GPU)
 
 
-def catalogo_compatibile(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None) -> list[dict]:
+def catalogo_compatibile(hw: dict, installati: list[str], kv_type: str = "f16", cat: dict | None = None,
+                         esperti_in_ram: bool = False) -> list[dict]:
     """Modelli del catalogo non ancora installati (né in una variante) che su questa macchina
     girano almeno sulla CPU, valutati alla finestra della chat (8k), nell'ordine del catalogo.
     Per la Modalità avanzata: la standard propone un solo modello (`modello_da_scaricare`)."""
@@ -1806,8 +1960,8 @@ def catalogo_compatibile(hw: dict, installati: list[str], kv_type: str = "f16", 
         if any(_variante_di(n, tag) or _prefisso_corrisponde(n, prefisso) for n in installati):
             continue
         mem, provenienza = memoria_modello(tag, voce["byte"], voce["info"], finestra, kv_type)
-        dove = adattamento(mem, hw)["dove"]
-        if dove not in ("gpu", "mista", "cpu"):
+        dove = _adattamento_catalogo(voce, mem, hw, esperti_in_ram)["dove"]
+        if dove not in DOVE_GIRA:
             continue
         voci.append({"tag": tag, "nome": voce["nome"], "famiglia": voce["famiglia"], "descrizione": voce["descrizione"],
                      "ruoli": voce["ruoli"], "byte": voce["byte"], "dove": dove, "memoria_gib": round(mem, 1),
@@ -1850,7 +2004,7 @@ def modello_per_compito(consiglio: dict, compito: str) -> dict | None:
     # Embedding, reranker e simili non rispondono: mai come ripiego, nemmeno se sono i più grandi.
     valutati = [v for v in consiglio.get("modelli", []) if not v.get("escluso_dal_routing")]
     for v in valutati:
-        if v["dove"] in ("gpu", "mista", "cpu"):
+        if v["dove"] in DOVE_GIRA:
             return {"nome": v["nome"], "dove": v["dove"], "misurato": False,
                     "nota": "Nessun modello fra quelli preferiti per questo compito: scelto il più grande che gira "
                             "su questo computer. Non misurato."}

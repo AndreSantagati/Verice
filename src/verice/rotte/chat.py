@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from .. import allegati, memoria_chat, titoli
 from .. import vestiti as V
+from ..calibrazione import normalizza
 from ..motori import (GRADINI_FINESTRA, MARGINE_RISPOSTA_CHAT, TOKEN_PER_IMMAGINE,
                       ImmaginiNonSupportate, finestra_a_gradini, keep_alive_ollama,
                       stima_token, stima_token_prudente)
@@ -56,6 +57,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             motore, nuovo, dove = alternativa
             if motore.tipo == "ollama":
                 motore.keep_alive = keep_alive_ollama(ctx.keep_alive_di(r))
+            ctx.applica_limiti(motore)
             ctx.memoria.registra(motore, nuovo)
             auto = dict(auto, nome=nuovo, dove=dove, misurato=False,
                         nota=f"{modello} non vede le immagini: per questo messaggio uso {nuovo}.")
@@ -100,6 +102,8 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         if vestito is None:
             prompt_chat = srv.PROMPT_CHAT + progetto
             riassunto_iniziale = memoria_chat.leggi_riassunto(conv, len(storia_completa))
+            prova = ctx.prove_avvio(motore).get(normalizza(modello)) or {}
+            massima, fluida = prova.get("finestra_max"), prova.get("finestra_fluida")
             finestra_bersaglio = max(GRADINI_FINESTRA[0], precedente)
             if progetto:
                 fissi = stima_token_prudente([{"role": "system", "content": prompt_chat}])
@@ -115,6 +119,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                 sistema = memoria_chat.sistema_con_riassunto(prompt_chat, riassunto_corrente)
                 attivi = storia_completa[coperti:] if coperti else storia
                 tenuti, omessi_ = srv.pota_storia(sistema, attivi, testo_effettivo, max_token,
+                                                  min(srv.TETTO_STORIA_CHAT, massima or srv.TETTO_STORIA_CHAT),
                                                   immagini=immagini_motore)
                 corrente = {"role": "user", "content": testo_effettivo}
                 if immagini_motore:
@@ -123,7 +128,12 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                 fin = (finestra_a_gradini(stima_token(msgs), min(max_token, MARGINE_RISPOSTA_CHAT),
                                           max(precedente, finestra_bersaglio))
                        if motore.tipo == "ollama" else None)
-                return msgs, omessi_, fin
+                margine = min(max_token, MARGINE_RISPOSTA_CHAT)
+                if fin and fluida and precedente <= fluida < fin and stima_token_prudente(msgs) + margine <= fluida:
+                    # Nella prova di avvio le finestre più grandi erano lente: si resta su quella fluida finché
+                    # il prompt ci sta. Se non ci sta si sale lo stesso: meglio lento che un testo tagliato.
+                    fin = fluida
+                return msgs, omessi_, min(fin, massima) if fin and massima else fin
 
             if piano.comprimi:
                 messaggi_chat, omessi_chat, finestra_chat = None, 0, None

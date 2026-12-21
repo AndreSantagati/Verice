@@ -243,3 +243,48 @@ def test_esegui_pezzo_per_pezzo_creazione_e_revisione(tmp_path):
     )
     assert rev["precontrollo"]["ok"] is False
     assert rev["precontrollo"]["rimandi_rotti"]
+
+
+# ---------- confronti bozza/tabella in «Revisiona bozza» (21/12/2026) ----------
+
+_T1 = {"bid": "B2", "id_provenienza": "T1",
+       "testo": "[Tabella T1] | Parametro | Valore |\n| RTO sistema core | 4 ore |\n| Retention log | 180 giorni |"}
+_B1 = {"bid": "B1", "testo": "Il tempo massimo di ripristino (RTO sistema core) è stabilito in 24 ore."}
+_BOZZA = "RTO sistema core: 24 ore. Retention log: 30 giorni."
+
+
+def _non_riscontrati(frase, testi_noti=()):
+    return DM.verifica_riferimenti_strutturati(frase, [_T1, _B1], testi_noti)["valori_tabella_non_riscontrati"]
+
+
+def test_il_confronto_con_un_altro_blocco_citato_non_e_un_valore_inventato():
+    assert _non_riscontrati("La bozza indica un RTO di 24 ore [B1], mentre la tabella [T1] impone 4 ore.") == []
+
+
+def test_il_confronto_con_la_bozza_in_revisione_non_e_un_valore_inventato():
+    frase = "La bozza dichiara 30 giorni di retention, contro i 180 giorni della tabella [T1]."
+    assert _non_riscontrati(frase, (_BOZZA,)) == []
+    # Senza la bozza il comportamento è quello di prima.
+    assert _non_riscontrati(frase) == [{"tabella": "[T1]", "valore": "30 giorni"}]
+
+
+def test_il_numero_della_bozza_attribuito_alla_tabella_resta_segnalato():
+    """Senza un valore vero della tabella nella frase non è un confronto: è l'errore da trovare."""
+    assert _non_riscontrati("La tabella [T1] impone una retention di 30 giorni.", (_BOZZA,)) == [
+        {"tabella": "[T1]", "valore": "30 giorni"}]
+
+
+def test_un_valore_inventato_resta_segnalato_anche_in_un_confronto():
+    # Senza un valore vero della tabella la frase non è un confronto: si segnalano 8 (inventato) e anche 24.
+    assert _non_riscontrati("La bozza indica 24 ore, mentre [T1] impone 8 ore.", (_BOZZA,)) == [
+        {"tabella": "[T1]", "valore": "24 ore"}, {"tabella": "[T1]", "valore": "8 ore"}]
+    # «4 ore» non si confonde con «24 ore» della bozza né della tabella.
+    assert _non_riscontrati("[T1] impone 4 ore, la bozza 24 ore e il contratto 14 ore.", (_BOZZA,)) == [
+        {"tabella": "[T1]", "valore": "14 ore"}]
+
+
+def test_il_postcontrollo_passa_i_testi_noti():
+    frase = "La bozza indica 24 ore, mentre [T1] impone 4 ore."
+    assert DM.postcontrollo_output(frase, [_T1, _B1])["verifica_strutturata"]["valori_tabella_non_riscontrati"]
+    assert not DM.postcontrollo_output(frase, [_T1, _B1], testi_noti=(_BOZZA,))[
+        "verifica_strutturata"]["valori_tabella_non_riscontrati"]

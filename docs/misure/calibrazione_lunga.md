@@ -110,3 +110,26 @@ bastano a dire che le prove distinguono, non a fare una classifica. Voti da 0 a 
   gli strumenti, prima e dopo, nell'ordine della tabella: 50, 95, 100, 50, 100 e 95, 60, 100, 45, 100.
 - Con il formato nuovo la 9B sbaglia sezione e dichiara «fatto»; la 26B risolve il primo compito e nel
   secondo si ferma con una risposta vuota.
+
+## Banco di riferimento
+
+21/12/2026, stessa macchina, Ollama 0.40.25: tre varianti per modello, nessuna esecuzione disturbata. File:
+[riferimento/2026-12-21_win-rtx5080-64gb.md](riferimento/2026-12-21_win-rtx5080-64gb.md). Qui sotto il voto
+della variante 1, l'unica che Verice usava fino a questa misura, accanto alla mediana delle tre.
+
+| Modello | Documento 16K | Documento 32K | Strumenti |
+|---|---|---|---|
+| `qwen3.5:4b` | 46 / 46 | 50 / 25,5 | 95 / 95 |
+| `qwen3.5:9b` | 62,5 / 54,5 | 62,5 / 62,5 | 60 / 100 |
+| `gemma4:12b` | 71 / 71 | 46 / 46 | 100 / 100 |
+| `gemma4:26b-a4b-it-qat` | 75 / 50 | 37,5 / 62,5 | 45 / 50 |
+| `qwen4:35b-a3b-q4_K_M` | 71 / 71 | 83,5 / 54,5 | 100 / 100 |
+
+- In 5 caselle su 15 la variante 1 si scosta di 15 punti o più dalla mediana. Nel punteggio di un compito la
+  prova lunga pesa dal 15 al 40%: lo scarto vi arriva ridotto a 5-12 punti, che bastano a superare
+  `MARGINE_PARITA` (5).
+- **Rapporto di rischio, 12B contro 9B:** a 32K 46 (42-46) contro 62,5 (29,5-62,5), a 16K 71 (42-71) contro
+  54,5 (46-62,5). Gli intervalli si sovrappongono: con queste prove non si distinguono. Pesi e preferenze
+  restano come sono.
+- I voti entrano in `hardware.EVIDENZE` come voci del banco: una frase nella nota del consiglio, mai
+  «misurato», perché una prova non è un rapporto completo.

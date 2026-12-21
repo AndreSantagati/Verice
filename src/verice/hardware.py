@@ -43,10 +43,13 @@ MEMORIA_MISURATA_GIB = {
     "gemma4:12b": 7.6,
 }
 
-# Misure fatte durante lo sviluppo (contate dai file di risultato, non pubblicati). «esecuzioni» =
-# quante prove indipendenti: una sola non basta a concludere, e il consiglio lo dice. «riuscita», solo
-# da 3 esecuzioni in su: se il modello ha fatto il lavoro. La legge scripts/genera_catalogo.py: una
-# misura riuscita ferma un posto nelle preferenze, una fallita impedisce di salirci per i benchmark.
+# Due tipi di voce. Le prime sono misure di lavori completi fatte durante lo sviluppo (contate dai file di
+# risultato, non pubblicati). «esecuzioni» = quante prove indipendenti: una sola non basta a concludere, e il
+# consiglio lo dice. «riuscita», solo da 3 esecuzioni in su: se il modello ha fatto il lavoro. La legge
+# scripts/genera_catalogo.py: una misura riuscita ferma un posto nelle preferenze, una fallita impedisce di
+# salirci per i benchmark. Le altre, con «prova»: «banco», sono i voti delle prove lunghe sul banco di
+# riferimento (BANCO_RIFERIMENTO, in fondo alla lista): non hanno «riuscita», non fermano posti nel catalogo e
+# non fanno scrivere «misurato», perché un voto nelle prove non dice che il modello ha completato un lavoro.
 EVIDENZE = [
     {"compito": "rapporto", "modello": "gemma4:26b-a4b-it-qat", "dove": "GPU 16 GB (RTX 5080)", "fascia": "T3",
      "esito": "a001 8/8 criteri v4, 442 s; a002 8/8, 497 s; a003 8/8, 403 s", "esecuzioni": 3, "riuscita": True,
@@ -76,6 +79,57 @@ EVIDENZE = [
      "esecuzioni": 3, "riuscita": False,
      "fonte": "misura locale, 3-5/12/2026, file di risultato non pubblicati"},
 ]
+
+# Banco di riferimento (scripts/banco_riferimento.py): prove lunghe su 3 varianti per modello, file pubblicati in
+# docs/misure/riferimento/. Voti copiati dal riassunto: (mediana, minimo, massimo) da 0 a 100. Un test li
+# ricalcola dal JSON. Entrano solo i modelli con 3 esecuzioni valide. «impronta»: inizio del digest dei pesi
+# misurati; un modello installato con pesi diversi non eredita i voti.
+BANCO_RIFERIMENTO = [
+    {"fonte": "docs/misure/riferimento/2026-12-21_win-rtx5080-64gb.md", "dove": "GPU 16 GB (RTX 5080)",
+     "dove_breve": "GPU 16 GB", "fascia": "T3", "data": "21/12/2026", "motore": "Ollama 0.40.25", "esecuzioni": 3,
+     "modelli": {
+         "qwen3.5:4b": {"impronta": "d8b0f5e9760c", "documento_16k": (46, 33.5, 71),
+                        "documento_32k": (25.5, 25, 50), "strumenti": (95, 50, 95)},
+         "qwen3.5:9b": {"impronta": "56671c2ab938", "documento_16k": (54.5, 46, 62.5),
+                        "documento_32k": (62.5, 29.5, 62.5), "strumenti": (100, 60, 100)},
+         "gemma4:12b": {"impronta": "4eb23ef187e2", "documento_16k": (71, 42, 71),
+                        "documento_32k": (46, 42, 46), "strumenti": (100, 100, 100)},
+         "gemma4:26b-a4b-it-qat": {"impronta": "2dd70431afed", "documento_16k": (50, 46, 75),
+                                   "documento_32k": (62.5, 37.5, 62.5), "strumenti": (50, 45, 95)},
+         "qwen4:35b-a3b-q4_K_M": {"impronta": "2590105c1e3f", "documento_16k": (71, 54.5, 83.5),
+                                  "documento_32k": (54.5, 54.5, 83.5), "strumenti": (100, 100, 100)},
+     }},
+]
+# La prova del banco che somiglia a ciascun compito: la stessa scelta di calibrazione.PESI_LUNGHI e COMPITI_32K
+# (il Rapporto lavora a 32K, il codice conta sugli strumenti, gli altri sul documento a 16K). Un test lo controlla.
+_PROVA_BANCO = {"rapporto": "documento_32k", "codice": "strumenti", "chat": "documento_16k",
+                "sicurezza_analisi": "documento_16k", "sicurezza_report": "documento_16k"}
+_NOMI_PROVA_BANCO = {"documento_16k": "documento lungo 16K", "documento_32k": "documento lungo 32K",
+                     "strumenti": "più passi con strumenti"}
+
+
+def _num_it(x: float) -> str:
+    """46 → «46», 62.5 → «62,5»."""
+    return f"{x:g}".replace(".", ",")
+
+
+def _voci_banco() -> list[dict]:
+    voci = []
+    for banco in BANCO_RIFERIMENTO:
+        for modello, voti in banco["modelli"].items():
+            for compito, prova in _PROVA_BANCO.items():
+                mediana, minimo, massimo = voti[prova]
+                voci.append({"prova": "banco", "compito": compito, "modello": modello, "dove": banco["dove"],
+                             "dove_breve": banco["dove_breve"], "fascia": banco["fascia"], "prova_lunga": prova,
+                             "voto": mediana, "minimo": minimo, "massimo": massimo,
+                             "esecuzioni": banco["esecuzioni"], "impronta": voti["impronta"],
+                             "esito": f"{_NOMI_PROVA_BANCO[prova]}: {_num_it(mediana)} su 100 "
+                                      f"(da {_num_it(minimo)} a {_num_it(massimo)})",
+                             "fonte": banco["fonte"]})
+    return voci
+
+
+EVIDENZE += _voci_banco()
 
 # ---------- catalogo dichiarativo (catalogo_modelli.json) ----------
 # Modelli proponibili, preferenze per compito e download per fascia stanno in un file JSON:
@@ -1517,8 +1571,9 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
                                                             calibrati, ignoti, cat["personalizzati"],
                                                             taglie)
                 break
-        prove = [e for e in EVIDENZE if e["compito"] == compito and scelta
+        prove = [e for e in EVIDENZE if e["compito"] == compito and scelta and e.get("prova") != "banco"
                  and scelta["nome"].startswith(e["modello"].split("-it-")[0])]
+        banco = _banco_di(scelta, compito, modelli) if scelta else None
         # Un ripiego è scelto per «nome» come gli ignoti, ma in catalogo c'è: non va dichiarato fuori.
         fuori = bool(voce_scelta and voce_scelta[0] == "nome" and voce_scelta[1] in ignoti)
         tarato = calibrati.get(scelta["nome"]) if scelta else None
@@ -1540,11 +1595,12 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
                         "memoria_gib": scelta["memoria_gib"] if scelta else None,
                         "evidenze": prove,
                         "misurato": bool(prove),
+                        "banco": banco,
                         "fuori_catalogo": fuori,
                         "calibrato": dettaglio_cal is not None,
                         "calibrazione": dettaglio_cal,
                         "spiegazione": spiegazione,
-                        "nota": _nota(scelta, prove, tua["codice"], fuori)
+                        "nota": _nota(scelta, prove, tua["codice"], fuori, banco)
                         + (f" Attenzione: {bocciati[scelta['nome']]}." if scelta and scelta["nome"] in bocciati else "")})
     valutati.sort(key=lambda v: (_ORDINE_DOVE[v["dove"]], -(v["memoria_gib"] or 0)))
     return {"fascia": tua, "compiti": compiti, "modelli": valutati, "finestra_modelli": FINESTRA_STIMA,
@@ -2116,9 +2172,40 @@ def secondo_modello(consiglio: dict, compito: str, principale: str, installati: 
             "insieme": bool(insieme), "nota": nota}
 
 
-def _nota(scelta, prove, tua: str, fuori_catalogo: bool = False) -> str:
+def _nome_banco(nome: str) -> str:
+    n = nome.strip().lower()
+    return n[: -len(":latest")] if n.endswith(":latest") else n
+
+
+def _banco_di(scelta: dict, compito: str, modelli: list[dict]) -> dict | None:
+    """La voce del banco di riferimento per `compito` del modello scelto, o None. Nome esatto (senza «:latest»),
+    non per prefisso: un'altra quantizzazione ha pesi diversi. Se il digest installato si conosce deve
+    cominciare con l'impronta dei pesi misurati."""
+    nome = _nome_banco(scelta["nome"])
+    m = next((x for x in modelli if x["nome"] == scelta["nome"]), None)
+    digest = digest_installato(m) if m else ""
+    return next((e for e in EVIDENZE if e.get("prova") == "banco" and e["compito"] == compito
+                 and _nome_banco(e["modello"]) == nome and (not digest or digest.startswith(e["impronta"]))), None)
+
+
+def _frase_banco(banco: dict, tua: str) -> str:
+    dove = f"{banco['dove_breve']}, {banco['fascia']}"
+    testo = (f"Sul banco di riferimento ({dove}), {_NOMI_PROVA_BANCO[banco['prova_lunga']]}: "
+             f"{_num_it(banco['voto'])} su 100, da {_num_it(banco['minimo'])} a {_num_it(banco['massimo'])} in "
+             f"{banco['esecuzioni']} varianti")
+    testo += "" if banco["fascia"] == tua else f", non sulla tua fascia ({tua})"
+    return testo + ". Sono prove, non un lavoro completo."
+
+
+def _nota(scelta, prove, tua: str, fuori_catalogo: bool = False, banco: dict | None = None) -> str:
     """Le esecuzioni si contano sulla fascia dell'utente: sommare fasce diverse farebbe
-    sembrare ripetuta una misura che su ogni fascia è stata fatta una volta sola."""
+    sembrare ripetuta una misura che su ogni fascia è stata fatta una volta sola. `banco`: la voce del banco
+    di riferimento, che aggiunge una frase ma non rende «misurato» il compito."""
+    testo = _nota_misure(scelta, prove, tua, fuori_catalogo)
+    return f"{testo} {_frase_banco(banco, tua)}" if scelta and banco else testo
+
+
+def _nota_misure(scelta, prove, tua: str, fuori_catalogo: bool) -> str:
     if not scelta:
         return "Nessun modello installato gira su questo computer per questo compito."
     if not prove and fuori_catalogo:

@@ -19,6 +19,10 @@ voto dipende dal testo.
 
 I voti non dicono se il modello sa scrivere un rapporto intero o risolvere un compito di codice.
 
+Mediana, minimo e massimo di ogni modello si copiano in `hardware.BANCO_RIFERIMENTO`, e un test li ricalcola
+dal `.json`. Nel consiglio compaiono come una frase in più nella nota, solo per il modello con lo stesso nome e
+gli stessi pesi; non fanno scrivere «misurato» e non fermano posti nel catalogo.
+
 ## Come si legge
 
 - Ogni casella è la mediana, con minimo e massimo fra parentesi.

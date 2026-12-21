@@ -64,7 +64,7 @@ hanno una selezione BM25 propria in `indice_progetto.py`, con il grafo documenta
 mano: lo scrive `genera_catalogo.py` partendo da `sorgenti_catalogo.json`, il manifesto con i
 modelli ammessi, i punteggi di partenza con la loro fonte, i pesi dei compiti e le esclusioni.
 - L'ordine scritto nel manifesto è un'indicazione: i benchmark lo superano con oltre 5 punti di
-  distacco, salvo dove `hardware.EVIDENZE` ha almeno 3 esecuzioni riuscite.
+  distacco, salvo dove `hardware.EVIDENZE` ha 3 esecuzioni riuscite (le voci del banco non contano).
 - Per aggiungere un modello si modifica il manifesto e si rilancia il generatore. `--offline` non esce
   in rete, `--dry-run` non scrive, `--report-md` salva confronto, età delle fonti e modelli nuovi.
 - Se una fonte non risponde restano gli ultimi punteggi validi. I modelli nuovi non entrano da soli.

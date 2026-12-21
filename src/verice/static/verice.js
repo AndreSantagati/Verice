@@ -2716,8 +2716,11 @@ async function caricaComputer() {
   h += `<h3>Modello consigliato per compito</h3><table><tr><th>Compito</th><th>Modello</th><th>Contesto</th><th>Dove gira</th><th>Prove</th></tr>`;
   for (const c of d.compiti) {
     const prove = c.evidenze.map((e) => `${t(e.esito)} <span class="nota-pc">(${t(e.dove)}, ${e.esecuzioni} esec.)</span>`).join("<br>");
+    // Il banco di riferimento è una prova, non un lavoro completo: non toglie il «non misurato».
+    const b = c.banco;
+    const banco = b ? `<div class="nota-pc" title="${t(b.fonte)}">Banco: ${t(b.esito)}, ${b.esecuzioni} varianti, ${t(b.dove_breve)}</div>` : "";
     h += `<tr><td>${t(c.nome)}</td><td>${t(c.modello || "—")}</td><td>${c.finestra ? t(c.finestra / 1024) + "k" : "—"}</td><td class="dove">${t(DOVE[c.dove] || "—")}</td>
-      <td>${prove || "<i>non misurato</i>"}${c.spiegazione ? `<div class="spiegazione-pc">${codiceInline(c.spiegazione)}</div>` : ""}<div class="nota-pc">${t(c.nota)}</div></td></tr>`;
+      <td>${prove || "<i>non misurato</i>"}${banco}${c.spiegazione ? `<div class="spiegazione-pc">${codiceInline(c.spiegazione)}</div>` : ""}<div class="nota-pc">${t(c.nota)}</div></td></tr>`;
   }
   h += "</table>";
   if (d.modelli.length) h += catalogo;

@@ -295,7 +295,17 @@ def test_niente_passa_davanti_a_un_posto_provato_nemmeno_girandogli_intorno(monk
 
 def test_le_evidenze_con_tre_esecuzioni_dicono_com_e_andata():
     for e in hardware.EVIDENZE:
+        if e.get("prova") == "banco":       # voti nelle prove lunghe: non dicono se il lavoro è riuscito
+            assert "riuscita" not in e, e
+            continue
         assert isinstance(e.get("riuscita"), bool) == (e["esecuzioni"] >= G.ESECUZIONI_ANCORA), e
+
+
+def test_il_banco_di_riferimento_non_ferma_posti_nel_catalogo(monkeypatch):
+    assert any(e.get("prova") == "banco" and e["esecuzioni"] >= G.ESECUZIONI_ANCORA for e in hardware.EVIDENZE)
+    con = {c: G._esiti_misurati(c) for c in hardware.COMPITI_CATALOGO}
+    monkeypatch.setattr(G.hardware, "EVIDENZE", [e for e in hardware.EVIDENZE if e.get("prova") != "banco"])
+    assert con == {c: G._esiti_misurati(c) for c in hardware.COMPITI_CATALOGO}
 
 
 def test_il_report_spiega_le_indicazioni_superate(precedente):

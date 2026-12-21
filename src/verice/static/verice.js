@@ -2801,8 +2801,11 @@ function lungheBrevi(v) {
   const l = v.lunghe || {};
   return PROVE_LUNGHE.filter(([k]) => l[k]).map(([k, n]) => `${n} ${l[k].punteggio == null ? "–" : Math.round(l[k].punteggio)}`).join(" · ");
 }
+// Ogni prova si fa su tre testi e conta la mediana: nel suggerimento anche il voto più basso e il più alto.
+const intervalloLunga = (e) => (e.esecuzioni > 1 && e.minimo != null
+  ? `mediana di ${e.esecuzioni} testi, da ${Math.round(e.minimo)} a ${Math.round(e.massimo)}; ` : "");
 const dettagliLunghe = (v) => PROVE_LUNGHE.filter(([k]) => (v.lunghe || {})[k])
-  .map(([k, n]) => `${n}: ${v.lunghe[k].motivo || "nessun errore"}`).join("\n");
+  .map(([k, n]) => `${n}: ${intervalloLunga(v.lunghe[k])}${v.lunghe[k].motivo || "nessun errore"}`).join("\n");
 async function proveLunghe(azione) {
   try {
     const r = await api("/api/modelli/prove-lunghe" + (azione === "ferma" ? "/annulla" : ""), { method: "POST",
@@ -2898,7 +2901,7 @@ function disegnaCalibrazione() {
     nessun giudice esterno. I tok/s sono misurati sulle risposte vere, non stimati. Un modello riscaricato con lo stesso nome
     ha pesi diversi, e prove aggiornate non sono confrontabili con le vecchie: in tutti e due i casi le misure risultano «da
     rifare». Le prove lunghe sono due: otto domande su un regolamento che riempie tre quarti della finestra, e due compiti in
-    più passi su file finti. Partono da sole dopo un download, a computer libero. I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
+    più passi su file finti. Ognuna si fa su tre testi diversi e conta la mediana. Partono da sole dopo un download, a computer libero. I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
   el.innerHTML = h;
   el.querySelectorAll("button[data-calibra]").forEach((b) => { b.onclick = () => calibraModelli(b.dataset.calibra); });
   el.querySelectorAll("button[data-prova]").forEach((b) => { b.onclick = () => provaModello(b.dataset.prova, b.dataset.url); });

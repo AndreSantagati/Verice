@@ -359,7 +359,8 @@ class ContestoApp:
                                                        annulla=controllo.annullato, chat=chat))
         eventi.append(prove_lunghe.esegui(pulito, modello, finestre, digest=digest,
                                           versione=getattr(motore, "versione", ""), cartella=self.dati, controllo=controllo,
-                                          chat=chat, gia=tuple(calibrazione.prove_lunghe_di(voce, digest))))
+                                          chat=chat, gia=tuple(calibrazione.prove_lunghe_di(voce, digest)),
+                                          parziali=calibrazione.parziali_di(voce, digest)))
         for serie in eventi:
             for ev in serie:
                 if ev["tipo"] == "progresso":

@@ -112,7 +112,9 @@ SOGLIA_FLUIDA = 25.0
 # più dove Verice legge testi lunghi. Gli strumenti pesano poco e solo sul codice: il Programmatore lavora a
 # testo, quindi la prova dice solo quanto il modello tiene conto di ciò che è successo al passo prima.
 PROVE_LUNGHE = ("documento_16k", "strumenti", "documento_32k")
-VERSIONE_PROVE_LUNGHE = 1
+# 2 (21/12/2026): ogni prova si fa su tre varianti del testo e il voto è la mediana. Gli stessi testi della 1, ma
+# un voto preso su una variante sola non si confronta con una mediana.
+VERSIONE_PROVE_LUNGHE = 2
 PESI_LUNGHI = {"rapporto": ("documento", 0.40), "sicurezza_report": ("documento", 0.30), "chat": ("documento", 0.25),
                "sicurezza_analisi": ("documento", 0.20), "codice": ("strumenti", 0.15)}
 COMPITI_32K = ("rapporto",)         # gli unici che lavorano a 32K: solo lì conta la prova a 32K
@@ -360,11 +362,35 @@ def lunghe_in_attesa(v, digest: str = "") -> bool:
     return _lunghe_valide(v, digest).get("in_attesa") is True
 
 
-def salva_prova_lunga(cartella, modello, prova: str, esito: dict, digest: str = "") -> dict:
+def parziali_di(v, digest: str = "") -> dict[str, list[dict]]:
+    """{prova: [esiti delle varianti già fatte]} di una prova lunga lasciata a metà, se il blocco vale ancora.
+    Servono a riprendere dalla variante interrotta invece che da capo."""
+    b = _lunghe_valide(v, digest).get("parziali")
+    if not isinstance(b, dict):
+        return {}
+    return {p: [e for e in x if isinstance(e, dict) and isinstance(e.get("variante"), int)
+                and not isinstance(e["variante"], bool)]
+            for p, x in b.items() if p in PROVE_LUNGHE and isinstance(x, list)}
+
+
+def salva_variante(cartella, modello, prova: str, esito: dict, digest: str = "") -> dict:
+    """Ricorda una variante finita di una prova non ancora completa (esito con «variante»)."""
     def cambi(v):
         b = _lunghe_valide(v, digest)
+        parziali = parziali_di(v, digest)
+        parziali[prova] = [e for e in parziali.get(prova, []) if e["variante"] != esito["variante"]] + [esito]
         return {"prove_lunghe": {**b, "versione": VERSIONE_PROVE_LUNGHE, "digest": digest or "",
-                                 "prove": {**(b.get("prove") or {}), prova: esito}}}
+                                 "prove": b.get("prove") or {}, "parziali": parziali}}
+    return _aggiorna(cartella, modello, cambi, None)
+
+
+def salva_prova_lunga(cartella, modello, prova: str, esito: dict, digest: str = "") -> dict:
+    """Registra la prova completa e toglie le sue varianti dai parziali."""
+    def cambi(v):
+        b = _lunghe_valide(v, digest)
+        parziali = {p: x for p, x in parziali_di(v, digest).items() if p != prova}
+        return {"prove_lunghe": {**b, "versione": VERSIONE_PROVE_LUNGHE, "digest": digest or "",
+                                 "prove": {**(b.get("prove") or {}), prova: esito}, "parziali": parziali}}
     return _aggiorna(cartella, modello, cambi, None)
 
 
@@ -374,13 +400,14 @@ def segna_attesa(cartella, modello, in_attesa: bool, digest: str = "", *, da_cap
     def cambi(v):
         b = _lunghe_valide(v, digest)
         return {"prove_lunghe": {"versione": VERSIONE_PROVE_LUNGHE, "digest": digest or "", "in_attesa": in_attesa,
-                                 "prove": {} if da_capo else b.get("prove") or {}}}
+                                 "prove": {} if da_capo else b.get("prove") or {},
+                                 "parziali": {} if da_capo else parziali_di(v, digest)}}
     return _aggiorna(cartella, modello, cambi, None)
 
 
-def voto_lungo(lunghe: dict, compito: str, con_32k: bool = True) -> float | None:
-    """Il voto della prova lunga che conta per `compito`, o None. `con_32k` falso: anche per i compiti a 32K si
-    usa la prova a 16K, perché uno dei modelli a confronto non ha l'altra."""
+def prova_lunga_usata(lunghe: dict, compito: str, con_32k: bool = True) -> str | None:
+    """Il nome della prova lunga che conta per `compito` e ha un voto, o None. `con_32k` falso: anche per i
+    compiti a 32K si usa la prova a 16K, perché uno dei modelli a confronto non ha l'altra."""
     famiglia = (PESI_LUNGHI.get(compito) or PESI_LUNGHI["chat"])[0]
     nomi = ["strumenti"] if famiglia == "strumenti" else ["documento_16k"]
     if famiglia == "documento" and con_32k and compito in COMPITI_32K:
@@ -388,8 +415,14 @@ def voto_lungo(lunghe: dict, compito: str, con_32k: bool = True) -> float | None
     for nome in nomi:
         x = (lunghe.get(nome) or {}).get("punteggio")
         if isinstance(x, (int, float)) and not isinstance(x, bool):
-            return float(x)
+            return nome
     return None
+
+
+def voto_lungo(lunghe: dict, compito: str, con_32k: bool = True) -> float | None:
+    """Il voto della prova lunga che conta per `compito` (prova_lunga_usata), o None."""
+    nome = prova_lunga_usata(lunghe, compito, con_32k)
+    return None if nome is None else float(lunghe[nome]["punteggio"])
 
 
 # ---------- punteggio per compito ----------
@@ -1012,7 +1045,8 @@ def _voce_pubblica(modello: str, v: dict, digest: str = "") -> dict:
             "tok_s_misure": v.get("tok_s_misure") or 0, "aggiornato": v.get("aggiornato"),
             "lento": bool(isinstance(v.get("tok_s"), (int, float)) and 0 < v["tok_s"] < VELOCITA_LENTA),
             "dettagli": {p: v.get(f"{p}_dettaglio") or "" for p in PROVE},
-            "lunghe": {p: {k: e.get(k) for k in ("punteggio", "motivo", "token_letti", "aggiornato")}
+            "lunghe": {p: {k: e.get(k) for k in ("punteggio", "minimo", "massimo", "esecuzioni", "motivo",
+                                                 "token_letti", "aggiornato")}
                        for p, e in prove_lunghe_di(v, digest).items()},
             "lunghe_in_attesa": lunghe_in_attesa(v, digest),
             "punteggi": punteggi_per_compito(v, digest)}
@@ -1106,11 +1140,13 @@ def _lunghe_da_riga(motore, modelli, cartella, digests: dict, rifai: bool) -> No
 
     for nome in modelli:
         digest = digests.get(nome, "")
-        gia = () if rifai else tuple(prove_lunghe_di(voce(cartella, nome), digest))
+        v = voce(cartella, nome)
+        gia = () if rifai else tuple(prove_lunghe_di(v, digest))
         if len(gia) == len(PROVE_LUNGHE):
             continue
         for ev in prove_lunghe.esegui(motore, nome, tuple(prove_lunghe.FINESTRE.values()), digest=digest,
-                                      versione=getattr(motore, "versione", ""), cartella=cartella, gia=gia):
+                                      versione=getattr(motore, "versione", ""), cartella=cartella, gia=gia,
+                                      parziali={} if rifai else parziali_di(v, digest)):
             if ev["tipo"] in ("progresso", "errore"):
                 print(ev["testo"], flush=True)
             elif ev["tipo"] == "prova":

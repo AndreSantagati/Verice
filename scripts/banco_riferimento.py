@@ -252,7 +252,7 @@ def una_esecuzione(motore, voce: dict, variante: int, *, ferma_se_disturbato: bo
         limite = esito["avvio"].get("finestra_fluida") or esito["avvio"].get("finestra_max") or max(voce["finestre"])
         esito["lunghe"] = {}
         for ev in prove_lunghe.esegui(motore, nome, [f for f in voce["finestre"] if f <= limite], versione=motore.versione,
-                                      controllo=controllo, chat=reg.chat, variante=variante):
+                                      controllo=controllo, chat=reg.chat, varianti=(variante,)):
             if ev["tipo"] == "errore":
                 raise Fermo(ev["testo"])
             annullata = annullata or ev["tipo"] == "annullato"

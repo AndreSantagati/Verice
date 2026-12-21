@@ -1687,9 +1687,13 @@ def _testo_calibrazione(compito: str, voce: dict, tok_s: float | None, lunghe: d
         valore = voce.get(nome)
         if isinstance(valore, (int, float)) and not isinstance(valore, bool):
             parti.append(f"{ETICHETTE_PROVE.get(nome, nome)} {valore:.0f}%")
-    voto = cal.voto_lungo(lunghe or {}, compito)
-    if voto is not None:
-        parti.append(f"{ETICHETTE_LUNGHE[(cal.PESI_LUNGHI.get(compito) or cal.PESI_LUNGHI['chat'])[0]]} {voto:.0f}%")
+    usata = cal.prova_lunga_usata(lunghe or {}, compito)
+    if usata is not None:
+        e = lunghe[usata]
+        quante = e.get("esecuzioni")
+        mediana = f" (mediana di {quante})" if isinstance(quante, int) and quante > 1 else ""
+        parti.append(f"{ETICHETTE_LUNGHE[(cal.PESI_LUNGHI.get(compito) or cal.PESI_LUNGHI['chat'])[0]]} "
+                     f"{e['punteggio']:.0f}%{mediana}")
     if tok_s:
         parti.append(f"{tok_s:.0f} tok/s")
     return "calibrato: " + ", ".join(parti) if parti else "calibrato"

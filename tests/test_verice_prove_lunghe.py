@@ -25,9 +25,9 @@ DOCUMENTI = ("documento_16k", "documento_32k")
 IMPRONTE = {"documento_16k": "d3ce0d7a25e4f3bb", "documento_32k": "6d62999d2ea756b7"}
 
 
-def righe(prova="documento_16k", **cambi):
+def righe(prova="documento_16k", variante=1, **cambi):
     """Le risposte giuste, con le eventuali sostituzioni `d1="…"`."""
-    domande = P.documento(prova)["domande"]
+    domande = P.documento(prova, variante)["domande"]
     giuste = [P.NON_INDICATO if d["atteso"] is None else str(d["atteso"]) for d in domande]
     return "\n".join(f"{i}: {cambi.get(f'd{i}', g)}" for i, g in enumerate(giuste, start=1))
 
@@ -38,7 +38,7 @@ def test_il_documento_e_sempre_lo_stesso():
     """Cambiarlo vuol dire cambiare prova: insieme all'impronta va alzata VERSIONE_PROVE_LUNGHE."""
     impronte = {p: hashlib.sha256(json.dumps(P.messaggi_documento(p), ensure_ascii=False).encode()).hexdigest()[:16]
                 for p in DOCUMENTI}
-    assert (C.VERSIONE_PROVE_LUNGHE, impronte) == (1, IMPRONTE)
+    assert (C.VERSIONE_PROVE_LUNGHE, impronte) == (2, IMPRONTE)
 
 
 @pytest.mark.parametrize("prova", DOCUMENTI)
@@ -237,7 +237,7 @@ def test_la_prima_variante_degli_scenari_e_sempre_la_stessa():
     scenari = [{**s, "intruso": s["intruso"] and [s["intruso"][0], s["intruso"][1](s["file"][s["intruso"][0]])]}
                for s in P.scenari()]
     testo = json.dumps(scenari, ensure_ascii=False, sort_keys=True)
-    assert (C.VERSIONE_PROVE_LUNGHE, hashlib.sha256(testo.encode()).hexdigest()[:16]) == (1, "211a00fbac901f30")
+    assert (C.VERSIONE_PROVE_LUNGHE, hashlib.sha256(testo.encode()).hexdigest()[:16]) == (2, "211a00fbac901f30")
 
 
 @pytest.mark.parametrize("prova", DOCUMENTI)
@@ -279,24 +279,41 @@ def test_ogni_variante_degli_scenari_si_puo_risolvere_e_ha_le_stesse_trappole(va
 
 # ---------- esecuzione ----------
 
-class Finto:
-    """Il motore finto: risponde alle tre prove; `letti` token per finestra, `errori` per prova."""
+_TESTI = {}
 
-    def __init__(self, letti=None, errori=None, lettura=5000.0, prima=None):
+
+def variante_di(prova, messaggi):
+    """Quale variante del documento è stata mandata (None per gli strumenti)."""
+    if prova == "strumenti":
+        return None
+    if not _TESTI:
+        _TESTI.update({(p, P.messaggi_documento(p, v)[-1]["content"]): v for p in DOCUMENTI for v in P.VARIANTI})
+    return _TESTI[prova, messaggi[-1]["content"]]
+
+
+class Finto:
+    """Il motore finto: risponde alle tre prove, con le risposte giuste della variante chiesta; `letti` token per
+    finestra, `errori` per prova o per (prova, variante), `cambi` = {(prova, variante): risposte da sbagliare}."""
+
+    def __init__(self, letti=None, errori=None, lettura=5000.0, prima=None, cambi=None):
         self.letti, self.errori, self.lettura = letti or {16384: 12000, 32768: 24000}, errori or {}, lettura
-        self.prima, self.chiamate = prima, []
+        self.prima, self.chiamate, self.varianti, self.cambi = prima, [], [], cambi or {}
 
     def chat(self, motore, modello, messaggi, *, finestra, tools=None, **kw):
         prova = "strumenti" if tools else "documento_16k" if finestra == 16384 else "documento_32k"
+        variante = variante_di(prova, messaggi)
         self.chiamate.append((prova, finestra))
+        self.varianti.append((prova, variante))
         assert kw["temperatura"] == 0.0 and callable(kw["traccia"])
         if self.prima:
-            self.prima(prova)
-        if prova in self.errori:
-            raise self.errori[prova]
+            self.prima(prova, variante)
+        for chiave in (prova, (prova, variante)):
+            if chiave in self.errori:
+                raise self.errori[chiave]
         if tools:
             return "ESITO: NON FATTO", {"motivo": "stop", "tool_calls": []}
-        return righe(prova), {"motivo": "stop", "token_letti": self.letti[finestra], "lettura_tok_s": self.lettura}
+        return righe(prova, variante, **self.cambi.get((prova, variante), {})), {
+            "motivo": "stop", "token_letti": self.letti[finestra], "lettura_tok_s": self.lettura}
 
     def esegui(self, finestre=(32768, 16384), **kw):
         return list(P.esegui(OLLAMA, "m:1", finestre, chat=self.chat, versione="0.40.24", **kw))
@@ -310,11 +327,65 @@ def esiti(eventi):
 def test_esegue_le_tre_prove_e_le_salva_con_la_loro_origine(tmp_path):
     f = Finto()
     prove = esiti(f.esegui(cartella=tmp_path, digest="d1"))
-    assert [p for p, _ in f.chiamate] == ["documento_16k", "strumenti", "strumenti", "documento_32k"]
+    # Ogni prova su tre testi, prima tutte quelle a 16K: il modello si carica una volta per finestra.
+    assert f.varianti == [("documento_16k", 1), ("documento_16k", 2), ("documento_16k", 3), *[("strumenti", None)] * 6,
+                          ("documento_32k", 1), ("documento_32k", 2), ("documento_32k", 3)]
     assert prove["documento_16k"]["punteggio"] == 100.0 and prove["strumenti"]["punteggio"] == 0
-    e = C.prove_lunghe_di(C.voce(tmp_path, "m:1"), "d1")["documento_16k"]
-    assert (e["esecuzioni"], e["finestra"], e["token_letti"], e["motore"]) == (1, 16384, 12000, "Ollama 0.40.24")
-    assert e["aggiornato"]
+    v = C.voce(tmp_path, "m:1")
+    e = C.prove_lunghe_di(v, "d1")["documento_16k"]
+    assert (e["esecuzioni"], e["finestra"], e["token_letti"], e["motore"]) == (3, 16384, 12000, "Ollama 0.40.24")
+    assert [x["variante"] for x in e["varianti"]] == [1, 2, 3] and e["aggiornato"]
+    assert C.parziali_di(v, "d1") == {}
+
+
+def test_il_voto_e_la_mediana_delle_tre_varianti():
+    prova = "documento_16k"
+    cambi = {(prova, 2): {f"d{i}": "999" for i in range(1, 9)}, (prova, 3): {"d3": "999"}}
+    e = esiti(Finto(cambi=cambi).esegui())[prova]
+    voti = [100.0, *(P.valuta_documento(prova, righe(prova, v, **cambi[prova, v]), v)["punteggio"] for v in (2, 3))]
+    assert voti[1] < voti[2] < voti[0]
+    assert (e["punteggio"], e["minimo"], e["massimo"], e["esecuzioni"]) == (voti[2], voti[1], 100.0, 3)
+    assert [x["punteggio"] for x in e["varianti"]] == voti
+    assert e["motivo"].startswith("variante 2: domande non superate")
+
+
+def test_una_variante_senza_voto_non_entra_nella_mediana():
+    f = Finto(errori={("documento_16k", 2): httpx.ReadTimeout("lento")},
+              cambi={("documento_16k", 3): {"d3": "999"}})
+    e = esiti(f.esegui())["documento_16k"]
+    assert e["esecuzioni"] == 2 and e["varianti"][1] == {"variante": 2, "punteggio": None, "motivo": "tempo scaduto"}
+    assert e["punteggio"] == round((100.0 + e["minimo"]) / 2, 1) and e["massimo"] == 100.0
+    assert "variante 2: tempo scaduto" in e["motivo"]
+
+
+def test_con_una_variante_sola_l_esito_e_quello_della_variante():
+    f = Finto()
+    e = esiti(f.esegui(varianti=(2,)))["documento_16k"]
+    assert f.varianti[0] == ("documento_16k", 2) and f.varianti.count(("documento_16k", 2)) == 1
+    assert e["punteggio"] == 100.0 and e["esecuzioni"] == 1 and "giuste" in e
+    assert not {"varianti", "minimo", "massimo", "variante"} & set(e)
+
+
+def test_l_interruzione_a_meta_delle_varianti_riprende_dalla_variante_interrotta(tmp_path):
+    controllo = Scaricamento()
+    f = Finto(prima=lambda prova, variante: (prova, variante) == ("documento_16k", 2) and controllo.annulla())
+    assert f.esegui(cartella=tmp_path, controllo=controllo, digest="d1")[-1]["tipo"] == "annullato"
+    v = C.voce(tmp_path, "m:1")
+    assert C.prove_lunghe_di(v, "d1") == {}
+    assert [e["variante"] for e in C.parziali_di(v, "d1")["documento_16k"]] == [1]
+    f = Finto()
+    prove = esiti(f.esegui(cartella=tmp_path, digest="d1", parziali=C.parziali_di(v, "d1")))
+    assert [x for x in f.varianti if x[0] == "documento_16k"] == [("documento_16k", 2), ("documento_16k", 3)]
+    assert prove["documento_16k"]["esecuzioni"] == 3 and [x["variante"] for x in prove["documento_16k"]["varianti"]] == [1, 2, 3]
+    assert C.parziali_di(C.voce(tmp_path, "m:1"), "d1") == {}
+
+
+def test_attesa_e_rifare_da_capo_trattano_anche_i_parziali(tmp_path):
+    C.salva_variante(tmp_path, "m:1", "strumenti", {"variante": 1, "punteggio": 50.0}, "d1")
+    C.segna_attesa(tmp_path, "m:1", True, "d1")
+    assert C.parziali_di(C.voce(tmp_path, "m:1"), "d1") == {"strumenti": [{"variante": 1, "punteggio": 50.0}]}
+    C.segna_attesa(tmp_path, "m:1", True, "d1", da_capo=True)
+    assert C.parziali_di(C.voce(tmp_path, "m:1"), "d1") == {}
 
 
 @pytest.mark.parametrize("letti", [3000, 16384])
@@ -324,12 +395,16 @@ def test_un_testo_troncato_non_e_un_cattivo_voto(letti):
 
 
 def test_tempo_scaduto_strumenti_non_previsti_e_memoria_restano_senza_voto():
-    prove = esiti(Finto(errori={"documento_16k": httpx.ReadTimeout("lento"),
-                                "strumenti": StrumentiNonSupportati("no")}).esegui(finestre=(16384,)))
+    f = Finto(errori={"documento_16k": httpx.ReadTimeout("lento"), "strumenti": StrumentiNonSupportati("no")})
+    prove = esiti(f.esegui(finestre=(16384,)))
     assert [prove[p]["punteggio"] for p in P.FINESTRE] == [None, None, None]
-    assert prove["documento_16k"]["motivo"] == "tempo scaduto"
-    assert "non prevede gli strumenti" in prove["strumenti"]["motivo"]
+    assert prove["documento_16k"]["motivo"].startswith("variante 1: tempo scaduto; variante 2: tempo scaduto")
+    assert prove["documento_16k"]["esecuzioni"] == 0
+    # Strumenti non previsti e memoria che non basta: inutile provare le altre varianti.
+    assert prove["strumenti"]["motivo"] == "il modello non prevede gli strumenti"
     assert "memoria" in prove["documento_32k"]["motivo"]
+    assert [len(prove[p]["varianti"]) for p in ("strumenti", "documento_32k")] == [1, 1]
+    assert [p for p, _ in f.chiamate] == ["documento_16k"] * 3 + ["strumenti"]
 
 
 def test_la_prova_a_32k_si_salta_se_la_lettura_e_troppo_lenta():
@@ -345,7 +420,7 @@ def test_motore_spento_e_un_errore_e_non_si_salva(tmp_path):
 
 def test_l_interruzione_salva_solo_le_prove_finite_e_si_riprende_da_li(tmp_path):
     controllo = Scaricamento()
-    f = Finto(prima=lambda prova: prova == "strumenti" and controllo.annulla())
+    f = Finto(prima=lambda prova, _variante: prova == "strumenti" and controllo.annulla())
     assert f.esegui(cartella=tmp_path, controllo=controllo)[-1]["tipo"] == "annullato"
     fatte = C.prove_lunghe_di(C.voce(tmp_path, "m:1"))
     assert set(fatte) == {"documento_16k"}
@@ -590,6 +665,7 @@ def test_dopo_il_download_seguono_prove_brevi_e_lunghe(tmp_path, monkeypatch):
     _avvia_subito(s)
     v = C.voce(tmp_path, "alfa9:7b")
     assert C.stato_voce(v, "d-alfa") == "calibrato" and set(C.prove_lunghe_di(v, "d-alfa")) == set(P.PROVE)
+    assert C.prove_lunghe_di(v, "d-alfa")["documento_16k"]["esecuzioni"] == 3
     assert not C.lunghe_in_attesa(v, "d-alfa") and scaricati == ["alfa9:7b"]
     # Una volta sola: un'altra prova di avvio dopo un download non le rimette in coda.
     ev = _eventi(client.post("/api/modelli/prova", json={"modello": "alfa9:7b", "dopo_download": True}))[-1]
@@ -748,6 +824,19 @@ def test_nel_catalogo_serve_il_margine_anche_senza_velocita():
 def test_la_spiegazione_nomina_la_prova_lunga():
     c = _scelto("chat", alfa9__7b=_voce((80, 80, 80), 40.0, documento=75))
     assert "documento lungo 75%" in c["spiegazione"] and c["calibrazione"]["lungo"] == 75
+    voce = _voce((80, 80, 80), 40.0, documento=75)
+    voce["prove_lunghe"]["prove"]["documento_16k"]["esecuzioni"] = 3
+    assert "documento lungo 75% (mediana di 3)" in _scelto("chat", alfa9__7b=voce)["spiegazione"]
+
+
+def test_nel_consiglio_conta_la_mediana_e_non_la_prima_variante(tmp_path):
+    """Variante 1 perfetta, le altre due sbagliate: con la mediana il voto è basso, e decide il modello."""
+    prova = "documento_16k"
+    tutte = {f"d{i}": "999" for i in range(1, 9)}
+    e = esiti(Finto(cambi={(prova, 2): tutte, (prova, 3): tutte}).esegui())[prova]
+    assert e["varianti"][0]["punteggio"] == 100.0 and e["punteggio"] < 50
+    alfa, beta = _voce((80, 80, 80), 40.0, documento=e["punteggio"]), _voce((80, 80, 80), 40.0, documento=70)
+    assert _scelto("chat", alfa9__7b=alfa, beta9__7b=beta)["modello"] == "beta9:7b"
 
 
 # ---------- il codice dei modelli si controlla prima di eseguirlo ----------

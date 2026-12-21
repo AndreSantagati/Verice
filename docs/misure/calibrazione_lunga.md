@@ -19,14 +19,14 @@ Lavorano a computer libero (`sottofondo.py`):
 - partono dopo 60 secondi senza chiamate ai modelli;
 - aspettano se in Ollama c'è un modello che Verice non ha caricato;
 - si fermano alla prima chiamata vera, e riprovano più tardi;
-- salvano ogni prova appena finisce, e riprendono da lì anche dopo un riavvio;
+- salvano ogni testo appena finisce, e riprendono da lì anche dopo un riavvio;
 - «Ferma» le toglie dalla coda.
 
 ## Documento lungo
 
-Un regolamento inventato, sempre uguale, che occupa circa tre quarti della finestra. Contiene una regola
-generale, due deroghe lontane fra loro, un rimando fra articoli, un cambio di categoria a partire da una
-data, e molti articoli di contorno con numeri simili. Otto domande in una richiesta sola: sei chiedono di
+Un regolamento inventato, uguale per tutti i modelli, che occupa circa tre quarti della finestra.
+Contiene una regola generale, due deroghe lontane fra loro, un rimando fra articoli, un cambio di
+categoria a partire da una data, e molti articoli di contorno con numeri simili. Otto domande in una richiesta sola: sei chiedono di
 unire almeno due fatti, due non hanno risposta nel testo.
 
 | Risposta | Punti |
@@ -50,11 +50,21 @@ sola. Nel secondo compito il file cambia a metà lavoro, e bisogna rileggerlo.
 
 Le ultime tre righe contano solo se almeno una modifica è riuscita: chi non fa niente prende 0.
 
+## Tre testi per prova
+
+Ogni prova si fa su tre varianti: stesse regole, domande e trappole, con nomi, numeri e posizioni diversi.
+Conta la mediana dei tre voti; minimo e massimo si vedono nella Modalità avanzata, passando sul voto. Il
+banco di riferimento qui sotto ha mostrato che una variante sola si scosta dalla mediana fino a 40
+punti. Durata sulla RTX 5080: 44 s per `qwen3.5:4b` (misurata, una esecuzione, 21/12/2026, Ollama
+0.40.25, voti identici a quelli del banco). Per gli altri modelli è stimata dai giri del banco, che
+comprendono anche la prova di avvio: al massimo 2 minuti fino a 12B, 3 per la 26B, 5-6 per la 35B.
+
 ## Prove senza voto
 
-Una prova resta senza voto, e non conta, se il testo non è arrivato intero al modello, se passano 10
-minuti senza risposta, se la memoria non basta o se il modello non prevede gli strumenti. Quella a 32K si
-salta se solo per leggere servirebbero più di 5 minuti.
+Un testo resta senza voto se non è arrivato intero al modello o se passano 10 minuti senza risposta: la
+mediana si fa con gli altri, e la prova resta senza voto solo se non ne ha nessuno. Se la memoria non basta,
+se il modello non prevede gli strumenti o se, a 32K, solo per leggere servirebbero più di 5 minuti, la
+prova resta senza voto e gli altri testi non si provano.
 
 ## Quanto contano
 
@@ -76,8 +86,9 @@ Pesi scelti dall'autore il 20/12/2026, non misurati. Il resto del punteggio vien
   `catalogo_utente.json` non si tocca.
 
 I voti stanno in `calibrazione_modelli.json`, sotto `prove_lunghe`, con data, finestra, token letti,
-versione di Ollama e numero di esecuzioni (una). Hanno una versione propria: cambiare le prove lunghe non
-fa scadere quelle brevi. Non valgono più se cambiano i pesi del modello.
+versione di Ollama, mediana, minimo, massimo e voto di ogni testo. Hanno una versione propria (2 dal
+21/12/2026, quando si è passati da un testo a tre): cambiare le prove lunghe non fa scadere quelle brevi.
+Non valgono più se cambiano i pesi del modello.
 
 ## Il codice scritto dai modelli
 
@@ -115,7 +126,8 @@ bastano a dire che le prove distinguono, non a fare una classifica. Voti da 0 a 
 
 21/12/2026, stessa macchina, Ollama 0.40.25: tre varianti per modello, nessuna esecuzione disturbata. File:
 [riferimento/2026-12-21_win-rtx5080-64gb.md](riferimento/2026-12-21_win-rtx5080-64gb.md). Qui sotto il voto
-della variante 1, l'unica che Verice usava fino a questa misura, accanto alla mediana delle tre.
+della variante 1, l'unica che Verice usava fino a questa misura, accanto alla mediana delle tre, che da
+allora è il voto usato.
 
 | Modello | Documento 16K | Documento 32K | Strumenti |
 |---|---|---|---|

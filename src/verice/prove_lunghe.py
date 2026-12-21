@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 import re
+import statistics
 
 import httpx
 
@@ -39,9 +40,11 @@ FINESTRE = {"documento_16k": 16384, "strumenti": 16384, "documento_32k": 32768}
 # Caratteri del documento. Circa tre quarti della finestra, la soglia oltre cui Verice passa alla finestra
 # più grande (motori.SOGLIA_GRADINO): con un testo più lungo si misurerebbe una situazione che non capita.
 CARATTERI = {"documento_16k": 42_000, "documento_32k": 86_000}
-# Varianti della stessa prova: stesse regole e domande, con nomi, numeri e posizioni diversi. Verice usa la prima;
-# le altre servono al banco di riferimento (scripts/banco_riferimento.py), perché a temperatura 0 ripetere lo
-# stesso testo ridà lo stesso voto e non dice quanto il voto dipende dal testo. Semi scelti prima di misurare.
+# Varianti della stessa prova: stesse regole e domande, con nomi, numeri e posizioni diversi. A temperatura 0
+# ripetere lo stesso testo ridà lo stesso voto e non dice quanto il voto dipende dal testo: sul banco di
+# riferimento (21/12/2026, 5 modelli) la variante 1 si scostava di 15 punti o più dalla mediana in 5 casi su 15.
+# Per questo Verice le fa tutte e tre e tiene la mediana; il banco (scripts/banco_riferimento.py) ne fa una per
+# esecuzione. Semi scelti prima di misurare.
 VARIANTI = (1, 2, 3)
 SEMI = {"documento_16k": (20261220, 20261221, 20261222), "documento_32k": (32768, 32769, 32770)}
 TIMEOUT = 600                   # secondi senza ricevere niente: comprende la lettura di tutto il testo
@@ -441,6 +444,10 @@ class _NonMisurata(RuntimeError):
     """La prova non dice niente del modello (testo troncato, tempo scaduto): si registra senza voto."""
 
 
+class _Saltata(_NonMisurata):
+    """Non vale la pena provare nessuna variante (la memoria non basta, la lettura sarebbe troppo lenta)."""
+
+
 def _prova_documento(prova: str, chiama, variante: int) -> dict:
     messaggi = messaggi_documento(prova, variante)
     testo, fine = chiama(messaggi, MAX_TOKEN_DOCUMENTO)
@@ -456,65 +463,108 @@ def _prova_strumenti(chiama, variante: int) -> dict:
                              for s in scenari(variante)])
 
 
+def _voto(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _compatto(esito: dict) -> dict:
+    """Quello che di una variante si tiene nel file: il dettaglio delle domande lo ha già il motivo."""
+    return {k: esito.get(k) for k in ("variante", "punteggio", "motivo", "token_letti", "lettura_tok_s")
+            if esito.get(k) is not None or k in ("variante", "punteggio")}
+
+
+def aggrega(varianti: list[dict]) -> dict:
+    """L'esito di una prova da quelli delle sue varianti: la mediana dei voti, con minimo, massimo e quante
+    varianti hanno un voto. Senza nessun voto, punteggio None. Il motivo dice di quale variante parla."""
+    voti = [e["punteggio"] for e in varianti if _voto(e.get("punteggio"))]
+    motivi = [(e["variante"], e["motivo"]) for e in varianti if e.get("motivo")]
+    motivo = motivi[0][1] if len(varianti) == 1 else "; ".join(f"variante {v}: {m[:200]}" for v, m in motivi)
+    primo = next((e for e in varianti if e.get("token_letti")), {})
+    return {"punteggio": round(statistics.median(voti), 1) if voti else None,
+            "minimo": min(voti) if voti else None, "massimo": max(voti) if voti else None,
+            "esecuzioni": len(voti), "motivo": motivo,
+            "varianti": [{k: e.get(k) for k in ("variante", "punteggio", "motivo")} for e in varianti],
+            **{k: primo[k] for k in ("token_letti", "lettura_tok_s") if primo.get(k) is not None}}
+
+
 def esegui(motore, modello: str, finestre, *, digest: str = "", versione: str = "", cartella=None,
-           controllo: Scaricamento | None = None, chat=None, gia=(), variante: int = 1):
+           controllo: Scaricamento | None = None, chat=None, gia=(), varianti=VARIANTI, parziali=None):
     """Esegue le prove lunghe su `modello` e restituisce eventi: {"tipo": "progresso", "modello", "prova", "fatte",
     "totale", "testo"} e {"tipo": "prova", "modello", "prova", "esito"} per ognuna, poi {"tipo": "risultato",
     "modello", "prove"}, {"tipo": "annullato"} o {"tipo": "errore", "testo"} (il server non risponde).
 
     `finestre`: quelle in cui il modello entra in memoria; le prove che ne chiedono una più grande si registrano
-    senza voto. `gia`: prove già fatte, da saltare. Con `cartella` ogni prova si salva appena finisce, così
-    un'interruzione fa perdere al massimo quella in corso. Solo Ollama: gli altri motori decidono la finestra
-    nel loro programma, e un testo che non ci sta darebbe un voto al motore e non al modello."""
+    senza voto. `gia`: prove già fatte, da saltare. `varianti`: i testi su cui fare ogni prova; con più di uno
+    l'esito è aggregato (aggrega), con uno solo è quello della variante, come lo usa il banco di riferimento.
+    Con `cartella` ogni variante si salva appena finisce (fra i parziali) e ogni prova quando le ha tutte: un'
+    interruzione fa perdere al massimo la variante in corso. `parziali`: {prova: [esiti delle varianti già
+    fatte]}, da calibrazione.parziali_di. Solo Ollama: gli altri motori decidono la finestra nel loro programma,
+    e un testo che non ci sta darebbe un voto al motore e non al modello."""
     if getattr(motore, "tipo", "") != "ollama":
         raise ValueError("le prove lunghe funzionano solo con Ollama")
     chat, controllo = chat or chat_completa, controllo or Scaricamento()
+    varianti, parziali, molte = tuple(varianti), parziali or {}, len(varianti) > 1
     da_fare = [p for p in FINESTRE if p not in gia]
     fatte: dict[str, dict] = {}
     lettura = None
     for i, prova in enumerate(da_fare):
-        if controllo.annullato.is_set():
-            yield {"tipo": "annullato", "modello": modello}
-            return
-        yield {"tipo": "progresso", "modello": modello, "prova": prova, "fatte": i, "totale": len(da_fare),
-               "testo": f"{modello}: {ETICHETTE[prova]} ({i + 1} di {len(da_fare)})…"}
         finestra = FINESTRE[prova]
-
-        def chiama(messaggi, max_token, finestra=finestra, **altro):
-            testo, fine = chat(motore, modello, messaggi, temperatura=0.0, max_token=max_token, finestra=finestra,
-                               timeout=TIMEOUT, traccia=controllo.traccia, **altro)
-            if not fine or fine.get("motivo") == "interrotta":
-                raise _NonMisurata("il motore ha chiuso la risposta a metà")
-            return testo, fine
-
-        try:
-            if finestra not in finestre:
-                raise _NonMisurata("la memoria di questo computer non basta per questa lunghezza")
-            if prova == "strumenti":
-                esito = _prova_strumenti(chiama, variante)
-            else:
-                attesa = CARATTERI[prova] / 3.5 / lettura if lettura else 0
-                if attesa > MASSIMA_LETTURA_S:
-                    raise _NonMisurata(f"saltata: solo per leggere il testo servirebbero circa {attesa / 60:.0f} minuti")
-                esito = _prova_documento(prova, chiama, variante)
-                lettura = esito["lettura_tok_s"] or lettura
-        except StrumentiNonSupportati:
-            esito = {"punteggio": None, "motivo": "il modello non prevede gli strumenti"}
-        except Exception as e:  # noqa: BLE001 — una prova non riuscita non ferma le altre
+        esiti = [e for e in parziali.get(prova) or [] if e.get("variante") in varianti] if molte else []
+        for variante in [v for v in varianti if v not in {e["variante"] for e in esiti}]:
             if controllo.annullato.is_set():
                 yield {"tipo": "annullato", "modello": modello}
                 return
-            if isinstance(e, httpx.TransportError) and not isinstance(e, httpx.ReadTimeout):
-                yield {"tipo": "errore", "modello": modello, "testo": "Il programma dei modelli non risponde."}
+            quale = f", testo {variante} di {len(varianti)}" if molte else ""
+            yield {"tipo": "progresso", "modello": modello, "prova": prova, "fatte": i, "totale": len(da_fare),
+                   "testo": f"{modello}: {ETICHETTE[prova]}{quale} ({i + 1} di {len(da_fare)})…"}
+
+            def chiama(messaggi, max_token, finestra=finestra, **altro):
+                testo, fine = chat(motore, modello, messaggi, temperatura=0.0, max_token=max_token, finestra=finestra,
+                                   timeout=TIMEOUT, traccia=controllo.traccia, **altro)
+                if not fine or fine.get("motivo") == "interrotta":
+                    raise _NonMisurata("il motore ha chiuso la risposta a metà")
+                return testo, fine
+
+            basta = False                       # vero: inutile provare le altre varianti
+            try:
+                if finestra not in finestre:
+                    raise _Saltata("la memoria di questo computer non basta per questa lunghezza")
+                if prova == "strumenti":
+                    esito = _prova_strumenti(chiama, variante)
+                else:
+                    attesa = CARATTERI[prova] / 3.5 / lettura if lettura else 0
+                    if attesa > MASSIMA_LETTURA_S:
+                        raise _Saltata(f"saltata: solo per leggere il testo servirebbero circa {attesa / 60:.0f} minuti")
+                    esito = _prova_documento(prova, chiama, variante)
+                    lettura = esito["lettura_tok_s"] or lettura
+            except StrumentiNonSupportati:
+                esito, basta = {"punteggio": None, "motivo": "il modello non prevede gli strumenti"}, True
+            except _Saltata as e:
+                esito, basta = {"punteggio": None, "motivo": str(e)}, True
+            except Exception as e:  # noqa: BLE001 — una prova non riuscita non ferma le altre
+                if controllo.annullato.is_set():
+                    yield {"tipo": "annullato", "modello": modello}
+                    return
+                if isinstance(e, httpx.TransportError) and not isinstance(e, httpx.ReadTimeout):
+                    yield {"tipo": "errore", "modello": modello, "testo": "Il programma dei modelli non risponde."}
+                    return
+                motivo = "tempo scaduto" if isinstance(e, httpx.TimeoutException) else str(e)[:300]
+                _log.info("%s, %s (variante %s) non misurata: %s", modello, prova, variante, motivo)
+                esito = {"punteggio": None, "motivo": motivo}
+            if controllo.annullato.is_set():    # una risposta tagliata dall'annullamento non è un voto
+                yield {"tipo": "annullato", "modello": modello}
                 return
-            motivo = "tempo scaduto" if isinstance(e, httpx.TimeoutException) else str(e)[:300]
-            _log.info("%s, %s non misurata: %s", modello, prova, motivo)
-            esito = {"punteggio": None, "motivo": motivo}
-        if controllo.annullato.is_set():        # una risposta tagliata dall'annullamento non è un voto
-            yield {"tipo": "annullato", "modello": modello}
-            return
-        esito = {**esito, "finestra": finestra, "esecuzioni": 1, "motore": f"Ollama {versione}".strip(),
-                 "aggiornato": calibrazione._ora()}
+            esito = {**esito, "variante": variante}
+            esiti.append(esito)
+            if basta:
+                break
+            if molte and cartella is not None:
+                calibrazione.salva_variante(cartella, modello, prova, _compatto(esito), digest)
+        if molte:
+            esito = aggrega(sorted(esiti, key=lambda e: e["variante"]))
+        else:
+            esito = {k: v for k, v in esiti[0].items() if k != "variante"} | {"esecuzioni": 1}
+        esito = {**esito, "finestra": finestra, "motore": f"Ollama {versione}".strip(), "aggiornato": calibrazione._ora()}
         fatte[prova] = esito
         if cartella is not None:
             calibrazione.salva_prova_lunga(cartella, modello, prova, esito, digest)

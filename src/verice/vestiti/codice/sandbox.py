@@ -10,10 +10,17 @@ Un container per esecuzione, rimosso alla fine anche in caso di timeout. `--pull
 nessun download implicito; l'immagine si scarica una volta a mano (`docker pull IMMAGINE`).
 """
 import json
+import math
+import os
 import platform
+import re
+import signal
 import subprocess
+import sys
+import tempfile
 import time
 import uuid
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 # python:3.12-slim, digest dell'indice multi-architettura (9 novembre 2026): risolve da sé
 # arm64 su Apple Silicon e amd64 su x86_64.
@@ -210,3 +217,193 @@ def esegui_test(file: dict, moduli_test, timeout=60, piattaforma: str | None = N
     if MARCATORE not in _testo(p.stdout) and p.returncode == 125:   # errore del demone o dell'immagine, non del codice
         raise RuntimeError(f"docker non ha avviato il container: {_testo(p.stderr)[:1000]}")
     return _esito(p, secondi)
+
+
+_PREFISSO_DRIVE = re.compile(r"^[A-Za-z]:")
+_NOME_RUNNER_LOCALE = "_esegui.py"
+
+
+def _valida_percorso_relativo(rel: str, radice: Path) -> Path:
+    """Valida rigorosamente `rel` come percorso relativo sicuro dentro `radice`."""
+    if not isinstance(rel, str) or not rel or not rel.strip():
+        raise ValueError(f"percorso file vuoto o non valido: {rel!r}")
+    if "\x00" in rel:
+        raise ValueError(f"percorso file contiene byte nullo: {rel!r}")
+    if rel[0] in ("/", "\\") or _PREFISSO_DRIVE.match(rel):
+        raise ValueError(f"percorso assoluto o con prefisso di unità non ammesso: {rel!r}")
+    if PurePosixPath(rel).is_absolute() or PureWindowsPath(rel).is_absolute() or PureWindowsPath(rel).drive:
+        raise ValueError(f"percorso assoluto non ammesso: {rel!r}")
+    parti = re.split(r"[/\\]", rel)
+    if any(p in ("", ".", "..") for p in parti):
+        raise ValueError(f"componente di percorso non valido in {rel!r}")
+    if "/".join(parti) == _NOME_RUNNER_LOCALE:
+        raise ValueError(f"nome file riservato: {_NOME_RUNNER_LOCALE}")
+
+    radice_res = radice.resolve()
+    cur = radice
+    for parte in parti:
+        cur = cur / parte
+        if cur.is_symlink():
+            raise ValueError(f"collegamento simbolico non ammesso nel percorso: {rel!r}")
+    dest = radice.joinpath(*parti)
+    dest_res = dest.resolve()
+    if dest_res == radice_res or not dest_res.is_relative_to(radice_res):
+        raise ValueError(f"il percorso esce dalla cartella di lavoro: {rel!r}")
+    return dest
+
+
+def _ambiente_pulito(tmpdir: str) -> dict[str, str]:
+    """Ambiente minimo per eseguire il sottoprocesso Python senza esporre variabili dell'utente."""
+    env = {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUNBUFFERED": "1",
+        "TMP": tmpdir,
+        "TEMP": tmpdir,
+        "TMPDIR": tmpdir,
+    }
+    for chiave in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "LANG", "LC_ALL"):
+        valore = os.environ.get(chiave)
+        if valore:
+            env[chiave] = valore
+    return env
+
+
+def _limiti_posix(timeout: float):
+    """Restituisce `preexec_fn` best-effort su POSIX per limitare CPU e spazio indirizzi."""
+    if os.name == "nt":
+        return None
+    try:
+        import resource
+    except ImportError:
+        return None
+
+    cpu_lim = max(2, int(math.ceil(float(timeout))) + 2)
+    as_lim = 1024 * 1024 * 1024  # 1 GiB best-effort
+
+    def _applica():
+        for risorsa, valore in (
+            (getattr(resource, "RLIMIT_CPU", None), cpu_lim),
+            (getattr(resource, "RLIMIT_AS", None), as_lim),
+        ):
+            if risorsa is None:
+                continue
+            try:
+                soft, hard = resource.getrlimit(risorsa)
+                nuovo = valore if hard == resource.RLIM_INFINITY else min(valore, hard)
+                if soft == resource.RLIM_INFINITY or nuovo < soft:
+                    resource.setrlimit(risorsa, (nuovo, hard))
+            except (ValueError, OSError):
+                pass
+
+    return _applica
+
+
+def _termina_albero_processi(proc: subprocess.Popen) -> None:
+    """Termina il processo figlio e tutti i suoi discendenti su timeout."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+        except Exception:
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def esegui_test_locale(file: dict[str, str], moduli_test, timeout: int = 60) -> dict:
+    """Esegue i test in un sottoprocesso Python isolato (senza container Docker).
+
+    Applica validazione stretta dei percorsi relativi in `file`, ambiente pulito (`-I -B`),
+    limiti best-effort (`setrlimit` su POSIX) e terminazione dell'intero albero di processi
+    su timeout (`taskkill /F /T /PID` su Windows, `killpg` su POSIX).
+    Restituisce lo stesso schema di `esegui_test()` con `"isolamento": "processo_locale"`.
+    """
+    if not isinstance(file, dict):
+        raise ValueError("`file` dev'essere un dizionario {percorso_relativo: testo}")
+    moduli = [str(m) for m in moduli_test]
+    payload = json.dumps({
+        "file": {},
+        "moduli_test": moduli,
+        "per_test_timeout": _limite_per_test(timeout),
+    })
+    sorgente_runner = (
+        AVVIO
+        .replace("dati = json.load(sys.stdin)", f"dati = json.loads({json.dumps(payload)})", 1)
+        .replace('workdir = dati.get("workdir") or "/work"', 'workdir = dati.get("workdir") or os.getcwd()', 1)
+        .replace("faulthandler.dump_traceback_later(per_test_timeout, file=sys.stderr, exit=True)",
+                 "faulthandler.dump_traceback_later(per_test_timeout, file=sys.stderr, exit=False)", 1)
+    )
+
+    with tempfile.TemporaryDirectory(prefix="verice-local-", ignore_cleanup_errors=True) as tmpdir:
+        radice = Path(tmpdir)
+        destinazioni: list[tuple[Path, str]] = []
+        for rel, testo in file.items():
+            if not isinstance(testo, str):
+                raise ValueError(f"contenuto non testuale per {rel!r}")
+            destinazioni.append((_valida_percorso_relativo(rel, radice), testo))
+        for dest, testo in destinazioni:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(testo, encoding="utf-8", newline="\n")
+
+        runner = radice / _NOME_RUNNER_LOCALE
+        runner.write_text(sorgente_runner, encoding="utf-8", newline="\n")
+
+        tmp_env = radice / ".verice_tmp"
+        tmp_env.mkdir(exist_ok=True)
+        env = _ambiente_pulito(str(tmp_env))
+
+        cmd = [sys.executable, "-I", "-B", _NOME_RUNNER_LOCALE]
+        popen_kw: dict = {
+            "cwd": str(radice),
+            "env": env,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+        }
+        if os.name == "nt":
+            popen_kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            popen_kw["start_new_session"] = True
+            preexec = _limiti_posix(timeout)
+            if preexec is not None:
+                popen_kw["preexec_fn"] = preexec
+
+        inizio = time.monotonic()
+        proc = subprocess.Popen(cmd, **popen_kw)
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            _termina_albero_processi(proc)
+            try:
+                out_rimasto, err_rimasto = proc.communicate(timeout=2)
+            except Exception:
+                out_rimasto, err_rimasto = "", ""
+            stdout_tot = _testo(exc.stdout) + _testo(out_rimasto)
+            stderr_tot = _testo(exc.stderr) + _testo(err_rimasto)
+            exc_norm = subprocess.TimeoutExpired(cmd, timeout, output=stdout_tot, stderr=stderr_tot)
+            res = _esito_timeout(exc_norm, round(time.monotonic() - inizio, 2))
+            res.setdefault("dettaglio", f"timeout dopo {timeout}s")
+            res["isolamento"] = "processo_locale"
+            return res
+
+        secondi = round(time.monotonic() - inizio, 2)
+        completato = subprocess.CompletedProcess(cmd, proc.returncode, stdout=stdout, stderr=stderr)
+        res = _esito(completato, secondi)
+        res.setdefault("dettaglio", "")
+        res["isolamento"] = "processo_locale"
+        return res

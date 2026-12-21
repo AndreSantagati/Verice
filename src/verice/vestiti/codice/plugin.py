@@ -42,10 +42,16 @@ class Programmatore:
 
     def stato(self, ambiente: dict) -> dict:
         if not ambiente.get("docker"):
+            if codice.esecuzione_locale_attiva():
+                return {"stato": "limitato", "motivo": "Docker non è attivo: la verifica userà il processo Python "
+                                                       "locale isolato (VERICE_ESECUZIONE_LOCALE=1)."}
             return {"stato": "limitato", "motivo": "Docker non è attivo: il codice verrà scritto ma non eseguito né "
                                                    "verificato. Avvia Docker Desktop per la verifica automatica."}
         pronta, motivo = self._stato_sandbox()
         if not pronta:
+            if codice.esecuzione_locale_attiva():
+                return {"stato": "limitato", "motivo": f"Docker non pronto ({motivo}): la verifica userà il processo "
+                                                       "Python locale isolato (VERICE_ESECUZIONE_LOCALE=1)."}
             return {"stato": "limitato", "motivo": f"L'ambiente di prova isolato non è pronto ({motivo}): il codice "
                                                    "verrà scritto ma non verificato."}
         return {"stato": "pronto", "motivo": ""}
@@ -67,10 +73,11 @@ class Programmatore:
                                    progetto=progetto, ttcv=True)
         else:
             verificabile = bool(contesto.docker) and self._stato_sandbox()[0]
+            locale_attivo = (not verificabile) and codice.esecuzione_locale_attiva()
             eventi = codice.risolvi(contesto.motore, contesto.modello, contesto.testo, contesto.storia,
                                     modalita=modalita, max_token=max(contesto.max_token, 6144),
-                                    docker=verificabile, num_ctx=num_ctx,
-                                    traccia=traccia_di(contesto), progetto=progetto)
+                                    docker=verificabile, esecuzione_locale=locale_attivo,
+                                    num_ctx=num_ctx, traccia=traccia_di(contesto), progetto=progetto)
         for ev in eventi:
             if ev["tipo"] == "risultato":
                 yield {"tipo": "testo", "testo": ev["testo"]}

@@ -41,8 +41,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from ... import hardware
-from ...motori import (CARATTERI_PER_TOKEN_DENSO, GRADINI_FINESTRA, SOGLIA_GRADINO, chat_completa,
-                       estrai_json, finestra_a_gradini, stima_token)
+from ...motori import (AVVISO_SOLO_RAGIONAMENTO, CARATTERI_PER_TOKEN_DENSO, GRADINI_FINESTRA, SOGLIA_GRADINO,
+                       chat_completa, estrai_json, finestra_a_gradini, stima_token)
 from ..vuln_scanner import motore_scan as MS
 from . import grafo as G
 from . import ttcv as TTCV
@@ -58,6 +58,10 @@ MAX_TOKEN_MODIFICHE = 6144
 MAX_TOKEN_REVISIONE = 512
 MAX_TOKEN_RECUPERO = 1024
 AVVISO_REVISIONE_FALLITA = "Controllo automatico della patch non riuscito: verifica attentamente il diff prima di applicarlo"
+AVVISO_ESECUZIONE_LOCALE = (
+    "Verifica eseguita in processo Python locale isolato (senza container Docker: "
+    "il codice è stato eseguito sul computer corrente)."
+)
 NOTA_FORMATO_PATCH = "Nessuna patch estratta: il modello non ha usato il formato richiesto (CERCA/SOSTITUISCI o diff)."
 FINESTRA_SCONOSCIUTA = 16384     # LM Studio e llama-server fissano la finestra al caricamento: stima
 MIN_BUDGET = 6000
@@ -639,6 +643,7 @@ class Modifica:
     sostituisci: str
     esito: str = ""                   # "applicata" | motivo dello scarto
     percorso: str = ""                # il percorso reale a cui si applica
+    completa: bool = False
 
 
 _APRI = re.compile(
@@ -646,7 +651,13 @@ _APRI = re.compile(
 )
 _SEPARA = re.compile(r"^[ \t]*={5,9}[ \t]*$")
 _CHIUDI = re.compile(r"^[ \t]*>{5,9}[ \t]*SOSTITUISCI[ \t]*$")
+_APRI_COMPLETO = re.compile(
+    r"^[ \t]*<{5,9}[ \t]*FILE_COMPLETO[ \t]+(?:file[ \t]*[=:][ \t]*)?[\"'`]?(?P<file>.+?)[\"'`]?[ \t]*$"
+)
+_CHIUDI_COMPLETO = re.compile(r"^[ \t]*>{5,9}[ \t]*FINE_FILE[ \t]*$")
+MAX_RIGHE_FILE_COMPLETO = 300
 _NUMERO_RIGA = re.compile(r"^\s*\d+: ?")
+_NUMERO_RIGA_ESTESO = re.compile(r"^\s*\d+\s*[:|]\s?")
 _PREFISSO_GIT_SPAZIO = re.compile(r"^[ab][ \t]+(.+)$")
 _PREFISSO_GIT = re.compile(r"^[ab](?:[/\\]|[ \t]+)(.+)$")
 _RECINTO_DIFF = re.compile(
@@ -759,12 +770,15 @@ def _estrai_hunk_diff(corpo: str, file_default: str = "") -> list[Modifica]:
 
 
 def estrai_modifiche(testo: str) -> tuple[list[Modifica], str]:
-    """(blocchi CERCA/SOSTITUISCI o fallback ```diff, testo con segnaposto «[[MODIFICA n]]»)."""
+    """(blocchi CERCA/SOSTITUISCI o FILE_COMPLETO o fallback ```diff, testo con segnaposto «[[MODIFICA n]]»)."""
     modifiche, out, stato, corrente = [], [], None, None
     t = testo or ""
     for riga in t.splitlines():
         if stato is None and (m := _APRI.match(riga)):
             stato, corrente = "cerca", {"file": _pulisci_file_blocco(m["file"]), "cerca": [], "sost": []}
+            continue
+        if stato is None and (m := _APRI_COMPLETO.match(riga)):
+            stato, corrente = "completo", {"file": _pulisci_file_blocco(m["file"]), "sost": []}
             continue
         if stato == "cerca" and _SEPARA.match(riga):
             stato = "sost"
@@ -774,9 +788,14 @@ def estrai_modifiche(testo: str) -> tuple[list[Modifica], str]:
             out.append(f"[[MODIFICA {len(modifiche)}]]")
             stato = None
             continue
+        if stato == "completo" and _CHIUDI_COMPLETO.match(riga):
+            modifiche.append(Modifica(corrente["file"], "", "\n".join(corrente["sost"]), completa=True))
+            out.append(f"[[MODIFICA {len(modifiche)}]]")
+            stato = None
+            continue
         if stato == "cerca":
             corrente["cerca"].append(riga)
-        elif stato == "sost":
+        elif stato in ("sost", "completo"):
             corrente["sost"].append(riga)
         else:
             out.append(riga)
@@ -850,6 +869,164 @@ def _risolvi_file(nome: str, esistenti: list[str], radice: str = "") -> str | No
     return None
 
 
+def _prefisso_spazi(riga: str) -> tuple[int, bool]:
+    """(spazi iniziali, True se l'indentazione iniziale contiene tabulazioni)."""
+    ws = riga[:len(riga) - len(riga.lstrip(" \t"))]
+    if "\t" in ws:
+        return 0, True
+    return len(ws), False
+
+
+def _applica_indent_normalizzato(righe: list[str], cerca: list[str],
+                                 sost: list[str]) -> tuple[int | None, list[str] | None, str]:
+    """Fallback sicuro se CERCA non ha corrispondenze esatte: normalizza i soli spazi comuni
+    e applica solo con una singola corrispondenza univoca e senza conflitti tab/spazi."""
+    piene_cerca = [r for r in cerca if r.strip()]
+    if not piene_cerca:
+        return None, None, "le righe da sostituire non si trovano nel file"
+    for r in piene_cerca:
+        if _prefisso_spazi(r)[1]:
+            return None, None, "le righe da sostituire non si trovano nel file"
+    cerca_indent = min(_prefisso_spazi(r)[0] for r in piene_cerca)
+    cerca_dedent = [_norma(r[cerca_indent:]) if r.strip() else "" for r in cerca]
+    cerca_lstrip = [_norma(r.lstrip(" ")) if r.strip() else "" for r in cerca]
+
+    posizioni: list[tuple[int, int]] = []
+    tab_conflitti = 0
+    for i in range(len(righe) - len(cerca) + 1):
+        finestra = righe[i:i + len(cerca)]
+        if any(bool(fr.strip()) != bool(cr.strip()) for fr, cr in zip(finestra, cerca)):
+            continue
+        piene_fin = [fr for fr in finestra if fr.strip()]
+        if any(_prefisso_spazi(fr)[1] for fr in piene_fin):
+            ws_fin = [fr[:len(fr) - len(fr.lstrip(" \t"))] for fr in piene_fin]
+            comune = ws_fin[0]
+            for w in ws_fin[1:]:
+                while not w.startswith(comune):
+                    comune = comune[:-1]
+            fin_dedent_tab = [_norma(fr[len(comune):]) if fr.strip() else "" for fr in finestra]
+            fin_lstrip_tab = [_norma(fr.lstrip(" \t")) if fr.strip() else "" for fr in finestra]
+            if fin_dedent_tab == cerca_dedent or fin_lstrip_tab == cerca_lstrip:
+                tab_conflitti += 1
+            continue
+        matched_indent = min(_prefisso_spazi(fr)[0] for fr in piene_fin)
+        fin_dedent = [_norma(fr[matched_indent:]) if fr.strip() else "" for fr in finestra]
+        if fin_dedent == cerca_dedent:
+            posizioni.append((i, matched_indent))
+
+    if tab_conflitti:
+        return None, None, "le righe da sostituire non si trovano nel file (conflitto di indentazione tab/spazi)"
+    if not posizioni:
+        return None, None, "le righe da sostituire non si trovano nel file"
+    if len(posizioni) > 1:
+        return None, None, f"le righe da sostituire compaiono {len(posizioni)} volte: blocco ambiguo"
+
+    idx, matched_indent = posizioni[0]
+    for r in sost:
+        if not r.strip():
+            continue
+        sp_s, tab_s = _prefisso_spazi(r)
+        if tab_s or sp_s < cerca_indent:
+            return None, None, "indentazione di SOSTITUISCI incompatibile con la normalizzazione"
+
+    delta = matched_indent - cerca_indent
+    if delta > 0:
+        sost_adj = [(" " * delta + r) if r.strip() else "" for r in sost]
+    elif delta < 0:
+        sost_adj = [r[-delta:] if r.strip() else "" for r in sost]
+    else:
+        sost_adj = list(sost)
+    return idx, sost_adj, ""
+
+
+def _applica_trimmed_univoco(righe: list[str], cerca: list[str],
+                             sost: list[str]) -> tuple[int | None, int | None, list[str] | None, str]:
+    """Fallback 4: abbina le righe non vuote ordinate (con `.strip()`) ignorando righe vuote
+    extra o mancanti, SOLO se la finestra contigua minima e' strettamente univoca."""
+    cerca_trim = [_norma(r).strip() for r in cerca if r.strip()]
+    if not cerca_trim:
+        return None, None, None, "le righe da sostituire non si trovano nel file"
+    non_vuote = [(idx, _norma(r).strip()) for idx, r in enumerate(righe) if r.strip()]
+    m = len(cerca_trim)
+    posizioni: list[tuple[int, int]] = []
+    for k in range(len(non_vuote) - m + 1):
+        if [non_vuote[k + j][1] for j in range(m)] == cerca_trim:
+            posizioni.append((non_vuote[k][0], non_vuote[k + m - 1][0] + 1))
+    if not posizioni:
+        return None, None, None, "le righe da sostituire non si trovano nel file"
+    if len(posizioni) > 1:
+        return None, None, None, f"le righe da sostituire compaiono {len(posizioni)} volte: blocco ambiguo"
+
+    start_idx, end_idx = posizioni[0]
+    piene_match = [r for r in righe[start_idx:end_idx] if r.strip()]
+    piene_cerca = [r for r in cerca if r.strip()]
+    piene_sost = [r for r in sost if r.strip()]
+    tab_match = any(_prefisso_spazi(r)[1] for r in piene_match)
+    tab_cerca = any(_prefisso_spazi(r)[1] for r in piene_cerca)
+    tab_sost = any(_prefisso_spazi(r)[1] for r in piene_sost)
+    spazi_sost = any(r[:1] == " " for r in piene_sost)
+    if tab_match != tab_cerca:
+        return None, None, None, "le righe da sostituire non si trovano nel file (conflitto di indentazione tab/spazi)"
+    if (not tab_match and tab_sost) or (tab_match and piene_sost and (spazi_sost or (piene_match[0].startswith("\t") and not tab_sost))):
+        return None, None, None, "le righe da sostituire non si trovano nel file (conflitto di indentazione tab/spazi)"
+    sost_adj = list(sost)
+    if not (tab_match or tab_cerca or tab_sost) and piene_match and piene_cerca and piene_sost:
+        c_first_sp = _prefisso_spazi(piene_cerca[0])[0]
+        m_first_sp = _prefisso_spazi(piene_match[0])[0]
+        delta = m_first_sp - c_first_sp
+        if delta != 0 and all(_prefisso_spazi(r)[0] >= c_first_sp for r in piene_cerca) and \
+                all(_prefisso_spazi(r)[0] >= c_first_sp for r in piene_sost):
+            if delta > 0:
+                sost_adj = [(" " * delta + r) if r.strip() else "" for r in sost]
+            else:
+                sost_adj = [r[-delta:] if r.strip() else "" for r in sost]
+    return start_idx, end_idx, sost_adj, ""
+
+
+def _trova_finestra_fallback(righe: list[str], cerca: list[str],
+                             sost: list[str]) -> tuple[int | None, int | None, list[str] | None, str]:
+    """Tier 2 -> Tier 3 (numeri riga 12:/12|) -> Tier 4 (trimmed non-empty univoco)."""
+    # Tier 2: indent-normalized unique match
+    idx_norm, sost_norm, err_norm = _applica_indent_normalizzato(righe, cerca, sost)
+    if idx_norm is not None and sost_norm is not None:
+        return idx_norm, idx_norm + len(cerca), sost_norm, ""
+    if err_norm != "le righe da sostituire non si trovano nel file":
+        return None, None, None, err_norm
+
+    # Tier 3: line-number-prefix stripped unique match (es. `12: ` o `12 | `)
+    cerca_eff = cerca
+    sost_eff = sost
+    if any(_NUMERO_RIGA_ESTESO.match(r) for r in cerca if r.strip()):
+        cerca_sn = [_NUMERO_RIGA_ESTESO.sub("", r, count=1) if r.strip() else r for r in cerca]
+        while cerca_sn and not cerca_sn[-1].strip():
+            cerca_sn.pop()
+        while cerca_sn and not cerca_sn[0].strip():
+            cerca_sn.pop(0)
+        piene_sost = [r for r in sost if r.strip()]
+        if piene_sost and all(_NUMERO_RIGA_ESTESO.match(r) for r in piene_sost):
+            sost_sn = [_NUMERO_RIGA_ESTESO.sub("", r, count=1) if r.strip() else r for r in sost]
+        else:
+            sost_sn = sost
+        if cerca_sn:
+            chiave_sn = [_norma(r) for r in cerca_sn]
+            pos_sn = [k for k in range(len(righe) - len(cerca_sn) + 1)
+                      if [_norma(r) for r in righe[k:k + len(cerca_sn)]] == chiave_sn]
+            if len(pos_sn) == 1:
+                return pos_sn[0], pos_sn[0] + len(cerca_sn), sost_sn, ""
+            if len(pos_sn) > 1:
+                return None, None, None, f"le righe da sostituire compaiono {len(pos_sn)} volte: blocco ambiguo"
+            idx_sn, sost_sn_adj, err_sn = _applica_indent_normalizzato(righe, cerca_sn, sost_sn)
+            if idx_sn is not None and sost_sn_adj is not None:
+                return idx_sn, idx_sn + len(cerca_sn), sost_sn_adj, ""
+            if err_sn != "le righe da sostituire non si trovano nel file":
+                return None, None, None, err_sn
+            cerca_eff = cerca_sn
+            sost_eff = sost_sn
+
+    # Tier 4: trimmed non-empty line unique match
+    return _applica_trimmed_univoco(righe, cerca_eff, sost_eff)
+
+
 def applica_modifiche(modifiche: list[Modifica], sorgenti: dict[str, str], radice: str = "") -> dict[str, str]:
     """{percorso: testo nuovo} applicando in memoria i blocchi validi; ogni blocco riceve il suo esito.
     Un blocco si scarta se il file non esiste, se CERCA è vuoto, non c'è o c'è più volte, se tocca
@@ -862,6 +1039,38 @@ def applica_modifiche(modifiche: list[Modifica], sorgenti: dict[str, str], radic
             mod.esito = "file non presente fra quelli letti"
             continue
         mod.percorso = p
+        testo = nuovi.get(p, sorgenti[p])
+        if mod.completa:
+            if len(sorgenti[p].splitlines()) > MAX_RIGHE_FILE_COMPLETO:
+                mod.esito = f"FILE_COMPLETO ammesso solo per file fino a {MAX_RIGHE_FILE_COMPLETO} righe"
+                continue
+            sost_comp = _senza_numeri(mod.sostituisci.split("\n")) if mod.sostituisci else []
+            piene_comp = [r for r in sost_comp if r.strip()]
+            if piene_comp and all(_NUMERO_RIGA_ESTESO.match(r) for r in piene_comp):
+                sost_comp = [_NUMERO_RIGA_ESTESO.sub("", r, count=1) if r.strip() else r for r in sost_comp]
+            if any("[nascosto]" in r for r in sost_comp):
+                mod.esito = "tocca righe con segreti oscurati: va fatta a mano"
+                continue
+            nuovo = "\n".join(sost_comp)
+            if not nuovo.strip():
+                mod.esito = "blocco FILE_COMPLETO vuoto"
+                continue
+            if sorgenti[p].endswith("\n") and not nuovo.endswith("\n"):
+                nuovo += "\n"
+            if nuovo == testo:
+                mod.esito = "nessuna differenza rispetto al file attuale"
+                continue
+            if p.endswith(".py"):
+                try:
+                    ast.parse(nuovo)
+                except (SyntaxError, ValueError) as e:
+                    mod.esito = (f"scartata: errore di sintassi nella patch (non è Python valido, "
+                                 f"riga {getattr(e, 'lineno', '?')})")
+                    continue
+            nuovi[p] = nuovo
+            mod.esito = "applicata"
+            continue
+
         cerca = _senza_numeri(mod.cerca.split("\n"))
         sost = _senza_numeri(mod.sostituisci.split("\n")) if mod.sostituisci else []
         while cerca and not cerca[-1].strip():
@@ -874,22 +1083,25 @@ def applica_modifiche(modifiche: list[Modifica], sorgenti: dict[str, str], radic
         if any("[nascosto]" in r for r in cerca + sost):
             mod.esito = "tocca righe con segreti oscurati: va fatta a mano"
             continue
-        testo = nuovi.get(p, sorgenti[p])
         righe = testo.split("\n")
         chiave = [_norma(r) for r in cerca]
         posizioni = [i for i in range(len(righe) - len(cerca) + 1)
                      if [_norma(r) for r in righe[i:i + len(cerca)]] == chiave]
-        if not posizioni:
-            mod.esito = "le righe da sostituire non si trovano nel file"
-            continue
-        if len(posizioni) > 1:
-            mod.esito = f"le righe da sostituire compaiono {len(posizioni)} volte: blocco ambiguo"
-            continue
-        i = posizioni[0]
-        originali = "\n".join(righe[i:i + len(cerca)])
+        if posizioni:
+            if len(posizioni) > 1:
+                mod.esito = f"le righe da sostituire compaiono {len(posizioni)} volte: blocco ambiguo"
+                continue
+            i, fine_i = posizioni[0], posizioni[0] + len(cerca)
+        else:
+            i, fine_i, sost_fb, err_fb = _trova_finestra_fallback(righe, cerca, sost)
+            if i is None or fine_i is None or sost_fb is None:
+                mod.esito = err_fb
+                continue
+            sost = sost_fb
+        originali = "\n".join(righe[i:fine_i])
         if ("«««" in "\n".join(cerca) or "»»»" in "\n".join(cerca)) and "«««" not in originali and "»»»" not in originali:
             sost = [r.replace("«««", "<<<").replace("»»»", ">>>") for r in sost]
-        nuovo = "\n".join(righe[:i] + sost + righe[i + len(cerca):])
+        nuovo = "\n".join(righe[:i] + sost + righe[fine_i:])
         if nuovo == testo:
             mod.esito = "nessuna differenza rispetto al file attuale"
             continue
@@ -1309,6 +1521,224 @@ def _prova_test_dettagliata(g: G.Grafo, nuovi: dict[str, str], esegui,
             "stato": stato_dopo, **({"dettaglio": dettaglio} if dettaglio else {})}, prima, dopo
 
 
+def _modulo_da_percorso(percorso: str) -> str | None:
+    p = PurePosixPath(percorso)
+    if p.suffix != ".py":
+        return None
+    parti = list(p.parent.parts)
+    if any(not seg.isidentifier() for seg in (*parti, p.stem)):
+        return None
+    return ".".join([*parti, p.stem])
+
+
+def radici_import(file_dict: Mapping[str, str] | set[str] | list[str] | tuple[str, ...]) -> list[str]:
+    """Radici di importazione Python (es. 'src', '') preservando i pacchetti `src/<pkg>`."""
+    percorsi = sorted({str(p).replace("\\", "/").lstrip("./") for p in file_dict if str(p).strip()})
+    tutti = set(percorsi)
+    radici: list[str] = []
+    viste: set[str] = set()
+
+    def _aggiungi(r: str):
+        if r not in viste:
+            viste.add(r)
+            radici.append(r)
+
+    for p in percorsi:
+        if not p.endswith("/__init__.py"):
+            continue
+        parti = p.split("/")[:-1]
+        for i in range(1, len(parti)):
+            pref = "/".join(parti[:i])
+            if any("/".join(parti[:k]) + "/__init__.py" in tutti for k in range(1, i + 1)):
+                continue
+            if "/".join(parti[:i + 1]) + "/__init__.py" in tutti:
+                _aggiungi(pref)
+    for p in percorsi:
+        if not p.endswith((".py", ".pyi")):
+            continue
+        parti = p.split("/")
+        if len(parti) >= 2 and parti[0].lower() in ("src", "source", "lib") and f"{parti[0]}/__init__.py" not in tutti:
+            _aggiungi(parti[0])
+    _aggiungi("")
+    return radici
+
+
+def test_progetto_adatti(g: G.Grafo, nuovi: dict[str, str]) -> list[tuple[str, list[str]]]:
+    """Elenco ordinato di `(test_path, moduli)` per modifiche multi-file o con import locali.
+    Combina i test collegati ai file modificati e quelli dei chiamanti diretti (1 hop)."""
+    if not nuovi:
+        return []
+    diretti: list[str] = []
+    indiretti: list[str] = []
+    for p in sorted(nuovi):
+        if not p.endswith(".py") or p not in g.nodi:
+            continue
+        if g.nodi[p].get("test"):
+            diretti.append(p)
+        t_dir = set(g.nodi[p].get("testato_da") or ())
+        t_dir |= {a["da"] for a in g.archi_di("testa") if a["a"] == p}
+        diretti.extend(sorted(t_dir))
+        for dep in g.entranti(p, ("importa", "chiama")):
+            if dep in g.nodi and not g.nodi[dep].get("test"):
+                t_dep = set(g.nodi[dep].get("testato_da") or ())
+                t_dep |= {a["da"] for a in g.archi_di("testa") if a["a"] == dep}
+                indiretti.extend(sorted(t_dep))
+    ordinati: list[str] = []
+    visti: set[str] = set()
+    for t in diretti + indiretti:
+        if t not in visti:
+            visti.add(t)
+            ordinati.append(t)
+    out: list[tuple[str, list[str]]] = []
+    for t in ordinati:
+        if not t.endswith(".py"):
+            continue
+        testo_t = nuovi[t] if t in nuovi else g.testi.get(t, "")
+        if "unittest" not in testo_t:
+            continue
+        mod = _modulo_da_percorso(t)
+        out.append((t, [mod] if mod else [PurePosixPath(t).stem]))
+    return out
+
+
+def _codice_runner_test(radici: list[str], test_paths: list[str]) -> str:
+    specs = [(tp, _modulo_da_percorso(tp)) for tp in test_paths]
+    return (
+        "import importlib.util\n"
+        "import os\n"
+        "import sys\n"
+        "import unittest\n\n"
+        "_ROOT = os.path.dirname(os.path.abspath(__file__))\n"
+        f"for _rel in reversed({radici!r}):\n"
+        "    _p = os.path.normpath(os.path.join(_ROOT, _rel)) if _rel else _ROOT\n"
+        "    if _p not in sys.path:\n"
+        "        sys.path.insert(0, _p)\n\n\n"
+        "def load_tests(loader, standard_tests, pattern):\n"
+        "    suite = unittest.TestSuite()\n"
+        f"    for _rel_test, _mod_name in {specs!r}:\n"
+        "        if _mod_name:\n"
+        "            suite.addTests(loader.loadTestsFromName(_mod_name))\n"
+        "        else:\n"
+        "            _abs = os.path.normpath(os.path.join(_ROOT, _rel_test))\n"
+        "            _nome = '_verice_t_' + os.path.splitext(os.path.basename(_rel_test))[0]\n"
+        "            _spec = importlib.util.spec_from_file_location(_nome, _abs)\n"
+        "            _mod = importlib.util.module_from_spec(_spec)\n"
+        "            sys.modules[_nome] = _mod\n"
+        "            _spec.loader.exec_module(_mod)\n"
+        "            suite.addTests(loader.loadTestsFromModule(_mod))\n"
+        "    return suite\n"
+    )
+
+
+def file_per_prova_progetto(g: G.Grafo, nuovi: dict[str, str],
+                            test_path: str | list[str] | tuple[str, ...]) -> tuple[dict[str, str], list[str]]:
+    """Raccoglie file modificati, dipendenze locali transitive e test preservando la gerarchia.
+    Se esistono radici come `src/`, più test o cartelle non-pacchetto, inietta `_verice_run_test.py`
+    così `unittest` trova i pacchetti anche con `python -I -B`."""
+    test_paths = [test_path] if isinstance(test_path, str) else list(test_path)
+    archi_imp = g.archi_di("importa")
+    coda = [p for p in (*sorted(nuovi), *test_paths) if p]
+    visitati: set[str] = set()
+    while coda:
+        cur = coda.pop(0)
+        if cur in visitati:
+            continue
+        visitati.add(cur)
+        for a in archi_imp:
+            if a["da"] == cur and a["a"] not in visitati:
+                coda.append(a["a"])
+        parti = PurePosixPath(cur).parts[:-1]
+        for k in range(1, len(parti) + 1):
+            init_p = "/".join(parti[:k]) + "/__init__.py"
+            if (init_p in g.testi or init_p in nuovi) and init_p not in visitati:
+                coda.append(init_p)
+
+    file_dict: dict[str, str] = {}
+    for p in sorted(visitati):
+        if p in nuovi:
+            file_dict[p] = nuovi[p]
+        elif p in g.testi:
+            file_dict[p] = g.testi[p]
+
+    radici = radici_import(file_dict)
+    # Aggiungi radici dedotte dagli import effettivi nel grafo (es. cartella test senza __init__.py)
+    for a in archi_imp:
+        da, dest = a["da"], a["a"]
+        if da not in file_dict or dest not in file_dict or not dest.endswith((".py", ".pyi")):
+            continue
+        parti_dest = dest.split("/")
+        parti_mod = parti_dest[:-1] + [PurePosixPath(dest).stem]
+        for imp in g.interni.get(da, {}).get("import", []):
+            if imp.get("livello"):
+                continue
+            mod_ref = imp.get("modulo") or (imp.get("nomi", [("", None)])[0][0] if imp.get("nomi") else "")
+            if not mod_ref:
+                continue
+            top = mod_ref.split(".")[0]
+            if top in parti_mod:
+                idx = parti_mod.index(top)
+                if idx > 0:
+                    cand = "/".join(parti_mod[:idx])
+                    if f"{cand}/__init__.py" not in file_dict and cand not in radici:
+                        radici.insert(max(0, len(radici) - 1), cand)
+
+    radici_extra = [r for r in radici if r]
+    mod_diretti = [_modulo_da_percorso(tp) for tp in test_paths]
+    usa_wrapper = bool(radici_extra or len(test_paths) != 1 or mod_diretti[0] is None)
+    if usa_wrapper:
+        runner = "_verice_run_test.py"
+        while runner in file_dict:
+            runner = "_" + runner
+        file_dict[runner] = _codice_runner_test(radici, test_paths)
+        return file_dict, [runner[:-3]]
+    return file_dict, [mod_diretti[0]]
+
+
+def _esegui_locale(file: dict, moduli, timeout: int | None = None) -> dict:
+    from . import sandbox as S
+
+    fn = getattr(S, "esegui_test_locale", None)
+    if fn is None:
+        raise RuntimeError("esegui_test_locale non disponibile nel modulo sandbox")
+    if timeout is None:
+        return fn(file, moduli)
+    return fn(file, moduli, timeout=timeout)
+
+
+def _prova_progetto_dettagliata(g: G.Grafo, nuovi: dict[str, str], esegui,
+                                annullato=None) -> tuple[dict | None, dict | None, dict | None]:
+    """(prova, esito_prima, esito_dopo) multi-file / package-aware tramite `test_progetto_adatti`."""
+    if _fermato(annullato):
+        return None, None, None
+    adatti = test_progetto_adatti(g, nuovi)
+    if not adatti:
+        return None, None, None
+    test_paths = [t for t, _ in adatti]
+    etichetta = test_paths[0] if len(test_paths) == 1 else f"{test_paths[0]} (+{len(test_paths) - 1})"
+    baseline_nuovi = {p: g.testi[p] for p in nuovi if p in g.testi}
+    file_prima, mod_prima = file_per_prova_progetto(g, baseline_nuovi, test_paths)
+    prima = esegui(file_prima, mod_prima)
+    pp, tp = _conta_test(prima)
+    stato_prima = prima.get("stato")
+    if stato_prima != "completato" or tp == 0:
+        dettaglio = (_errore_import(prima) or str(prima.get("dettaglio") or "").strip()[:140]
+                     or "nessun test eseguito prima della modifica")
+        return {"test": etichetta, "prima": [pp, tp], "dopo": None, "saltato_dopo": True,
+                "stato": stato_prima, "dettaglio": dettaglio}, prima, None
+    if _fermato(annullato):
+        return None, prima, None
+    file_dopo, mod_dopo = file_per_prova_progetto(g, nuovi, test_paths)
+    dopo = esegui(file_dopo, mod_dopo)
+    pd, td = _conta_test(dopo)
+    stato_dopo = dopo.get("stato")
+    dettaglio = ""
+    if stato_dopo != "completato" or td == 0:
+        dettaglio = (_errore_import(dopo) or str(dopo.get("dettaglio") or "").strip()[:140]
+                     or (f"esecuzione {stato_dopo}" if stato_dopo != "completato" else "nessun test eseguito dopo la modifica"))
+    return {"test": etichetta, "prima": [pp, tp], "dopo": [pd, td], "saltato_dopo": False,
+            "stato": stato_dopo, **({"dettaglio": dettaglio} if dettaglio else {})}, prima, dopo
+
+
 def prova_test(g: G.Grafo, nuovi: dict[str, str], esegui, annullato=None) -> dict | None:
     """Il test prima e dopo la modifica (vedi `test_adatto`); None se il caso non si presta o viene fermato."""
     return _prova_test_dettagliata(g, nuovi, esegui, annullato=annullato)[0]
@@ -1583,10 +2013,15 @@ def _risultato(testo, dettagli, avvisi, artefatti=None):
 def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | None = None, *,
              num_ctx: int | None = None, traccia=None, annullato=None, docker=None, esegui=None,
              progetto: str = "", hw: dict | None = None, kv_type: str | None = None,
-             ttcv: bool = False, max_tentativi: int | None = None):
+             ttcv: bool = False, max_tentativi: int | None = None,
+             esecuzione_locale: bool = False, adatta_ragionamento: bool = False):
     """Generatore di eventi come codice.risolvi: {"tipo": "stato", ...} … {"tipo": "risultato", ...}.
     `docker`: funzione senza argomenti → bool, chiamata solo se c'è un test da provare; `esegui`:
-    l'esecuzione dei test (default: la sandbox di codice.py)."""
+    l'esecuzione dei test (default: la sandbox Docker di codice.py, oppure locale se opt-in)."""
+    esecuzione_locale_eff = bool(esecuzione_locale or os.environ.get("VERICE_ESECUZIONE_LOCALE") == "1")
+    num_ctx_eff = (
+        max(num_ctx, GRADINI_FINESTRA[0]) if num_ctx is not None else FINESTRA_SCONOSCIUTA
+    ) if esecuzione_locale_eff else num_ctx
     avvisi: list[str] = []
     passi, passo = 4, 0
 
@@ -1654,13 +2089,13 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
             coda = f"\n\nRicorda la richiesta: {richiesta}" + (CODA_MODIFICHE if modifiche_chieste else "")
             # Dai conteggi presi durante la lettura: nessun file si rilegge per stimare lo spazio.
             completo = sum(g.interni[p]["caratteri"] + 7 * (g.interni[p]["a_capo"] + 1) for p in g.nodi) + 200 * len(g.nodi)
-            tetto_finestra = _tetto_finestra(motore, modello, num_ctx, hw=hw, kv_type=kv_type)
+            tetto_finestra = _tetto_finestra(motore, modello, num_ctx_eff, hw=hw, kv_type=kv_type)
 
             def _calcola_budget(st: list[dict], istr: str):
                 sist = sistema_base + ("\n\n" + istr if istr else "")
                 fissi = (len(sist) + len(intestazione) + len(coda) + MARGINE_TRASPARENZA
                          + sum(len(m["content"]) for m in st))
-                fin, bud = _budget(num_ctx, fissi, completo, max_token, tetto=tetto_finestra)
+                fin, bud = _budget(num_ctx_eff, fissi, completo, max_token, tetto=tetto_finestra)
                 sp = _spazio_budget(fin or FINESTRA_SCONOSCIUTA, fissi, max_token)
                 return sist, fin, bud, sp
 
@@ -1693,10 +2128,10 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
                                f"attorno agli usi {len(sel.intorno)}, solo firme {len(sel.firme)}, esclusi per spazio {len(sel.esclusi)}.")
                 messaggi = [{"role": "system", "content": sistema}, *storia_breve,
                             {"role": "user", "content": intestazione + sel.testo + trasparenza + coda}]
-                if num_ctx:
-                    finestra = finestra_a_gradini(stima_token(messaggi), max_token, num_ctx)
+                if num_ctx_eff:
+                    finestra = finestra_a_gradini(stima_token(messaggi), max_token, num_ctx_eff)
                     if tetto_finestra is not None:
-                        finestra = min(finestra, max(num_ctx, tetto_finestra))
+                        finestra = min(finestra, max(num_ctx_eff, tetto_finestra))
                 yield stato(f"Il modello analizza {len(sel.interi) + len(sel.parziali)} file scelti dalla mappa…")
                 testo_modello, fine_modello = "", {}
                 if _fermato(annullato):
@@ -1724,7 +2159,7 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
             yield stato("Estraggo la patch nel formato verificabile…")
             modifiche = recupera_modifiche(
                 motore, modello, testo_modello, modificabili, sorgenti,
-                num_ctx=num_ctx, tetto_finestra=tetto_finestra,
+                num_ctx=finestra or num_ctx_eff, tetto_finestra=tetto_finestra,
                 traccia=traccia, annullato=annullato, maschera=lib.maschera,
             )
 
@@ -1738,10 +2173,13 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
     # Pre-calcolo del budget TTCV: su T0/T1/no-GPU non si interroga neppure Docker.
     budget_hw = TTCV.budget_ttcv(
         hw, docker_attivo=(False if docker is False else True), max_tentativi=max_tentativi,
+        usa_esecuzione_locale=esecuzione_locale_eff,
     )
     max_tent_eff = budget_hw["max_tentativi"] if ttcv else 1
     storico_ttcv: list[dict] = []
     ultimo_errore_ttcv = ""
+    ultima_traccia_ttcv = ""
+    nuovi_prec_ttcv: dict[str, str] = {}
     prova = None
     patch = ""
     nuovi: dict[str, str] = {}
@@ -1751,6 +2189,7 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
     esegui_din = esegui
     patch_prec_str = ""
     modifiche_iniziali = modifiche
+    isolamento_usato = "nessuno"
 
     for tentativo in range(1, max_tent_eff + 1):
         if tentativo > 1:
@@ -1763,21 +2202,42 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
             utente_rip = TTCV.prompt_riparazione_ttcv(
                 richiesta_rip, ultimo_errore_ttcv, modificabili, sorgenti,
                 patch_prec_str, maschera=lib.maschera,
+                traccia_test=ultima_traccia_ttcv, nuovi_precedenti=nuovi_prec_ttcv or None,
             )
             messaggi_rip = [{"role": "system", "content": TTCV.PROMPT_RIPARAZIONE_TTCV},
                             {"role": "user", "content": utente_rip}]
+            usa_rag = bool(adatta_ragionamento and tentativo >= 3)
+            max_tok_rip = max(TTCV.MAX_TOKEN_RIPARAZIONE, 4096) if usa_rag else TTCV.MAX_TOKEN_RIPARAZIONE
             finestra_rip = None
-            if num_ctx:
-                finestra_rip = finestra_a_gradini(stima_token(messaggi_rip), TTCV.MAX_TOKEN_RIPARAZIONE, num_ctx)
+            base_ctx_rip = finestra or num_ctx_eff
+            if base_ctx_rip:
+                finestra_rip = finestra_a_gradini(stima_token(messaggi_rip), max_tok_rip, base_ctx_rip)
                 if tetto_finestra is not None:
-                    finestra_rip = min(finestra_rip, max(num_ctx, tetto_finestra))
+                    finestra_rip = min(finestra_rip, max(base_ctx_rip, tetto_finestra))
             try:
-                testo_rip, _ = chat_completa(motore, modello, messaggi_rip, temperatura=0.0,
-                                             max_token=TTCV.MAX_TOKEN_RIPARAZIONE, finestra=finestra_rip, **_kw(traccia))
+                kw_rip = {"ragionamento": True} if usa_rag else {}
+                testo_rip, fine_rip = chat_completa(
+                    motore, modello, messaggi_rip, temperatura=0.0,
+                    max_token=max_tok_rip, finestra=finestra_rip, **kw_rip, **_kw(traccia),
+                )
             except Exception as e:  # noqa: BLE001 — fallback trasparente al budget
                 ultimo_errore_ttcv = f"riparazione non riuscita ({type(e).__name__})"
                 break
-            testo_rip = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>\s*", "", testo_rip or "", flags=re.S | re.I).strip()
+            testo_rip_pulito = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>\s*", "", testo_rip or "", flags=re.S | re.I)
+            testo_rip_pulito = re.sub(r"^.*</think(?:ing)?>\s*", "", testo_rip_pulito, flags=re.S | re.I).strip()
+            avvisi_rip = (fine_rip or {}).get("avvisi") or []
+            if usa_rag and (not testo_rip_pulito or AVVISO_SOLO_RAGIONAMENTO in avvisi_rip) and not _fermato(annullato):
+                try:
+                    testo_rip, fine_rip = chat_completa(
+                        motore, modello, messaggi_rip, temperatura=0.0,
+                        max_token=max_tok_rip, finestra=finestra_rip, ragionamento=False, **_kw(traccia),
+                    )
+                    testo_rip_pulito = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>\s*", "", testo_rip or "", flags=re.S | re.I)
+                    testo_rip_pulito = re.sub(r"^.*</think(?:ing)?>\s*", "", testo_rip_pulito, flags=re.S | re.I).strip()
+                except Exception as e:  # noqa: BLE001 — fallback trasparente al budget
+                    ultimo_errore_ttcv = f"riparazione non riuscita ({type(e).__name__})"
+                    break
+            testo_rip = testo_rip_pulito
             if not testo_rip or re.fullmatch(r"`*NESSUNA_PATCH`*", testo_rip, re.I):
                 ultimo_errore_ttcv = "il modello non ha prodotto alcuna riparazione applicabile"
                 break
@@ -1801,11 +2261,15 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
         candidate_ok = [m for m in modifiche if m.esito == "applicata" and m.percorso in nuovi]
 
         if not modifiche and tentativo == 1:
-            break
+            if not (esecuzione_locale_eff and ttcv and max_tent_eff > 1):
+                break
 
         if not nuovi:
             motivi_scarto = [f"{m.file}: {m.esito}" for m in modifiche if m.esito]
-            det_appl = "; ".join(motivi_scarto[:4]) or "nessuna modifica valida estratta o applicabile"
+            if not modifiche and tentativo == 1:
+                det_appl = "la risposta iniziale non conteneva blocchi CERCA/SOSTITUISCI validi"
+            else:
+                det_appl = "; ".join(motivi_scarto[:4]) or "nessuna modifica valida estratta o applicabile"
             g_copia = {"ok": False, "file_verificati": [], "dettaglio": det_appl}
             g_statico = {"ok": False, "ast_ok": False, "nuovi_finding": [], "finding_prima": 0,
                          "finding_dopo": 0, "dettaglio": det_appl}
@@ -1813,6 +2277,8 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
             prova = None
             ok_tentativo = False
             ultimo_errore_ttcv = det_appl
+            ultima_traccia_ttcv = ""
+            nuovi_prec_ttcv = {}
             storico_ttcv.append({
                 "tentativo": tentativo, "esito": "fallito",
                 "gate_copia": g_copia, "gate_statico": g_statico, "gate_dinamico": None,
@@ -1822,24 +2288,42 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
             continue
 
         patch_prec_str = patch
+        nuovi_prec_ttcv = dict(nuovi)
         g_copia = TTCV.gate_copia_isolata(sorgenti, nuovi, patch)
         g_statico = TTCV.gate_statico(sorgenti, nuovi, lib)
         g_dinamico = None
         prova = None
 
-        # Gate dinamico su container isolato: solo se i gate statici passano, l'hardware lo consente,
-        # c'è un test unittest adatto sul grafo e Docker è attivo.
-        if (g_copia["ok"] and g_statico["ok"] and budget_hw["usa_docker"]
-                and not _fermato(annullato) and test_adatto(g, nuovi) and _docker_attivo()):
-            if esegui_din is None:
-                from .codice import _esegui_docker as esegui_din
-            try:
-                prova, es_prima, es_dopo = _prova_test_dettagliata(g, nuovi, esegui_din, annullato=annullato)
-                g_dinamico = TTCV.gate_dinamico_da_prova(g, nuovi, prova, es_prima, es_dopo)
-            except Exception as e:  # noqa: BLE001 — la prova è un di più
-                avvisi.append(f"La prova dei test nell'ambiente isolato non è riuscita ({type(e).__name__}).")
-                g_dinamico = {"ok": False, "regressioni": [], "migliorati": [],
-                              "dettaglio": f"esecuzione sandbox fallita ({type(e).__name__})"}
+        # Gate dinamico su container Docker (Tier 1) o processo locale opt-in (Tier 2).
+        coppia_leg = test_adatto(g, nuovi)
+        adatti_proj = test_progetto_adatti(g, nuovi) if esecuzione_locale_eff else []
+        ha_test_din = bool(coppia_leg or adatti_proj)
+        if g_copia["ok"] and g_statico["ok"] and not _fermato(annullato) and ha_test_din:
+            usa_docker_din = bool(budget_hw["usa_docker"] and _docker_attivo())
+            usa_locale_din = bool(not usa_docker_din and esecuzione_locale_eff and budget_hw.get("usa_esecuzione_locale"))
+            if usa_docker_din or usa_locale_din:
+                if usa_docker_din:
+                    isolamento_usato = "docker"
+                    if esegui_din is None:
+                        from .codice import _esegui_docker as esegui_din
+                else:
+                    isolamento_usato = "processo_locale"
+                    if esegui_din is None:
+                        esegui_din = _esegui_locale
+                try:
+                    if not esecuzione_locale_eff:
+                        prova, es_prima, es_dopo = _prova_test_dettagliata(g, nuovi, esegui_din, annullato=annullato)
+                    elif coppia_leg is not None and "/" not in coppia_leg[0] and "/" not in coppia_leg[1] and len(adatti_proj) <= 1:
+                        prova, es_prima, es_dopo = _prova_test_dettagliata(g, nuovi, esegui_din, annullato=annullato)
+                    elif adatti_proj:
+                        prova, es_prima, es_dopo = _prova_progetto_dettagliata(g, nuovi, esegui_din, annullato=annullato)
+                    else:
+                        prova, es_prima, es_dopo = _prova_test_dettagliata(g, nuovi, esegui_din, annullato=annullato)
+                    g_dinamico = TTCV.gate_dinamico_da_prova(g, nuovi, prova, es_prima, es_dopo)
+                except Exception as e:  # noqa: BLE001 — la prova è un di più
+                    avvisi.append(f"La prova dei test nell'ambiente isolato non è riuscita ({type(e).__name__}).")
+                    g_dinamico = {"ok": False, "regressioni": [], "migliorati": [],
+                                  "dettaglio": f"esecuzione sandbox fallita ({type(e).__name__})"}
 
         parti_err = []
         if not g_copia["ok"]:
@@ -1851,6 +2335,10 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
 
         ok_tentativo = not parti_err
         ultimo_errore_ttcv = "; ".join(parti_err)
+        ultima_traccia_ttcv = (
+            str(g_dinamico.get("traccia_errore") or "")
+            if (g_dinamico is not None and not g_dinamico["ok"]) else ""
+        )
         storico_ttcv.append({
             "tentativo": tentativo,
             "esito": "superato" if ok_tentativo else "fallito",
@@ -1880,7 +2368,21 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
 
     revisione = None
     if patch:
-        if _fermato(annullato):
+        test_dinamico_superato = bool(
+            esecuzione_locale_eff
+            and ttcv
+            and ultimo_esito
+            and ultimo_esito["esito"] == "superato"
+            and (ultimo_esito.get("gate_dinamico") or {}).get("ok")
+        )
+        if test_dinamico_superato:
+            revisione = {
+                "stato": "approvata",
+                "approvata": True,
+                "motivo": "patch verificata dai gate deterministici e dai test automatici",
+                "problemi": [],
+            }
+        elif _fermato(annullato):
             revisione = {"stato": "non_revisionata", "approvata": None,
                          "motivo": "analisi interrotta prima del controllo", "problemi": []}
         else:
@@ -1888,7 +2390,7 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
             yield stato("Controllo la coerenza della patch proposta…")
             revisione = revisiona_patch(
                 motore, modello, instr.richiesta.strip() or "Analizza e migliora il codice.",
-                patch, nuovi, sorgenti, num_ctx=num_ctx, tetto_finestra=tetto_finestra,
+                patch, nuovi, sorgenti, num_ctx=finestra or num_ctx_eff, tetto_finestra=tetto_finestra,
                 traccia=traccia, annullato=annullato, maschera=lib.maschera,
             )
         if revisione["stato"] == "bocciata":
@@ -1908,6 +2410,7 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
         hw,
         docker_attivo=(bool(docker_valutato[0]) if docker_valutato[0] is not None else (docker is not False)),
         max_tentativi=max_tentativi,
+        usa_esecuzione_locale=esecuzione_locale_eff,
     )
     test_ok = bool(prova and not prova.get("saltato_dopo") and prova.get("stato") == "completato"
                    and prova.get("dopo") and prova["dopo"][1] and prova["dopo"][0] == prova["dopo"][1])
@@ -1921,9 +2424,12 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
         verificato=bool(patch and gate_ok_finale and (prova is None or test_ok)),
         budget_esaurito=budget_esaurito,
         patch_presente=bool(patch),
+        isolamento=isolamento_usato if (esecuzione_locale_eff or isolamento_usato != "nessuno") else None,
     )
     if ttcv and budget_hw["limitato"] and storico_ttcv:
         avvisi.append(budget_hw["motivo"])
+    if isolamento_usato == "processo_locale" and AVVISO_ESECUZIONE_LOCALE not in avvisi:
+        avvisi.append(AVVISO_ESECUZIONE_LOCALE)
     if nuovi and candidate_ok:
         stato_rev = (revisione or {}).get("stato")
         if test_ok:
@@ -1999,6 +2505,8 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
             piede.append(f"- Controllo automatico della patch: approvata ({revisione['motivo']}).")
     if prova:
         piede.append("- " + _riepilogo_prova(prova))
+        if isolamento_usato == "processo_locale":
+            piede.append("- " + AVVISO_ESECUZIONE_LOCALE)
     elif nuovi:
         piede.append("- La modifica non è stata provata con i test: applicala su una copia e fai girare i tuoi test.")
     if storico_ttcv:
@@ -2037,6 +2545,8 @@ def analizza(motore, modello: str, instr: Instradamento, storia: list[dict] | No
                 "contesto": sel.a_dict() if sel else {}, "percorsi_inesistenti": controllo["inesistenti"],
                 "modifiche": verifica["modifiche"], "file_modificati": sorted(nuovi), "num_ctx": finestra,
                 "verificato": test_ok, "ttcv": certificato_ttcv}
+    if esecuzione_locale_eff or isolamento_usato != "nessuno":
+        dettagli["isolamento"] = isolamento_usato
     if revisione is not None:
         dettagli["revisione_patch"] = revisione
     if prova:

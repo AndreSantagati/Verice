@@ -29,14 +29,25 @@ rete, root in sola lettura, utente non root, limiti di memoria e processi). Se
 Docker non c'è, il codice non viene eseguito e la risposta lo dichiara.
 """
 import ast
+import builtins
+import doctest
 import logging
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ... import hardware
-from ...motori import chat_completa, estrai_json, finestra_a_gradini, stima_token
+from ...motori import (
+    AVVISO_SOLO_RAGIONAMENTO,
+    GRADINI_FINESTRA,
+    MARGINE_RISPOSTA_CHAT,
+    chat_completa,
+    estrai_json,
+    finestra_a_gradini,
+    stima_token,
+)
 from ...utilita_verifica import e_stub, funzioni_stub
 
 _log = logging.getLogger(__name__)
@@ -150,7 +161,15 @@ class Candidato:
     errore: str | None = None
     esiti: dict = field(default_factory=dict)   # nome test -> "passato"/"fallito"/...
     errori_import: dict = field(default_factory=dict)   # modulo di test -> dettaglio
+    dettagli_fallimenti: dict = field(default_factory=dict)  # test -> traceback/errore
+    esiti_spec: dict = field(default_factory=dict)  # test spec-jury -> esito
+    dettagli_spec: dict = field(default_factory=dict)  # test spec-jury -> dettaglio
+    ast_ok: bool = True
+    errore_ast: str = ""
+    errore_sicurezza: bool = False
+    dettaglio_sicurezza: str = ""
     riparato: bool = False
+    indice_originale: int | None = None
 
     @property
     def valido(self):
@@ -272,6 +291,20 @@ def docker_disponibile() -> bool:
     return stato_sandbox()[0]
 
 
+AVVISO_ESECUZIONE_LOCALE = (
+    "Verifica eseguita in processo Python locale isolato "
+    "(senza container Docker: il codice è stato eseguito sul computer corrente)."
+)
+_MODULO_SPEC = "test_spec_verice"
+_MODULO_DOCTEST = "test_doctest_verice"
+_LIBRERIA_SICUREZZA = None
+
+
+def esecuzione_locale_attiva(esecuzione_locale: bool = False) -> bool:
+    """True se l'esecuzione locale opt-in è richiesta per argomento o `VERICE_ESECUZIONE_LOCALE=1`."""
+    return bool(esecuzione_locale) or os.environ.get("VERICE_ESECUZIONE_LOCALE") == "1"
+
+
 def _esegui_docker(file: dict, moduli: list[str], timeout: int = 60) -> dict:
     from . import sandbox
     # La sandbox sceglie la piattaforma da platform.machine() (mai amd64 forzato su arm64); se
@@ -280,7 +313,96 @@ def _esegui_docker(file: dict, moduli: list[str], timeout: int = 60) -> dict:
     return sandbox.esegui_test(file, moduli, timeout=timeout, piattaforma=_PIATTAFORMA_DEMONE)
 
 
-def valuta_incrociata(candidati: list[Candidato], esegui=_esegui_docker) -> None:
+def _esegui_locale(file: dict, moduli: list[str], timeout: int = 60) -> dict:
+    from . import sandbox
+    return sandbox.esegui_test_locale(file, moduli, timeout=timeout)
+
+
+def _libreria():
+    global _LIBRERIA_SICUREZZA
+    if _LIBRERIA_SICUREZZA is None:
+        from ..vuln_scanner import motore_scan as MS
+        _LIBRERIA_SICUREZZA = MS.Libreria(MS.carica_regole())
+    return _LIBRERIA_SICUREZZA
+
+
+def _ast_valido(sorgente: str | None) -> bool:
+    if not sorgente:
+        return False
+    try:
+        ast.parse(sorgente)
+        return True
+    except (SyntaxError, ValueError):
+        return False
+
+
+def _valuta_statico(c: Candidato) -> dict:
+    """Controllo statico deterministico: AST Python, anti-stub e delta sicurezza."""
+    if not c.codice:
+        c.ast_ok = False
+        c.errore_ast = "codice assente"
+        return {"ok": False, "ast_ok": False, "stub": False, "sicurezza_ok": True}
+    try:
+        ast.parse(c.codice)
+        c.ast_ok = True
+        c.errore_ast = ""
+    except (SyntaxError, ValueError) as e:
+        c.ast_ok = False
+        c.errore_ast = f"riga {getattr(e, 'lineno', '?')}: {getattr(e, 'msg', e)}"
+    stub = e_stub(c.codice)
+    try:
+        from . import ttcv
+        sec = ttcv.delta_sicurezza({"soluzione.py": ""}, {"soluzione.py": c.codice}, _libreria())
+        c.errore_sicurezza = not sec["ok"]
+        c.dettaglio_sicurezza = "" if sec["ok"] else str(sec.get("dettaglio") or "")
+    except Exception:  # noqa: BLE001 — fail-open se la libreria di regole non è disponibile
+        c.errore_sicurezza = False
+        c.dettaglio_sicurezza = ""
+    return {
+        "ok": c.ast_ok and not stub and not c.errore_sicurezza,
+        "ast_ok": c.ast_ok,
+        "stub": stub,
+        "sicurezza_ok": not c.errore_sicurezza,
+    }
+
+
+def _cap_dettaglio(testo: str, limite: int = 900) -> str:
+    t = (testo or "").strip()
+    if len(t) <= limite:
+        return t
+    return t[-limite:]
+
+
+def _e_test_spec(nome: str) -> bool:
+    return nome == _MODULO_SPEC or nome.startswith(f"{_MODULO_SPEC}.")
+
+
+def _registra_esiti_candidato(c: Candidato, esito: dict, *, spec_attiva: bool = False) -> None:
+    test_dict = esito.get("test") or {}
+    if spec_attiva:
+        primari = {n: t for n, t in test_dict.items() if not _e_test_spec(n)}
+        spec = {n: t for n, t in test_dict.items() if _e_test_spec(n)}
+        c.esiti_spec = {n: t.get("esito") for n, t in spec.items()}
+        c.dettagli_spec = {n: _cap_dettaglio(str(t.get("dettaglio", "")))
+                           for n, t in spec.items() if t.get("esito") != "passato"}
+    else:
+        primari = test_dict
+        c.esiti_spec = {}
+        c.dettagli_spec = {}
+    c.esiti = {nome: t.get("esito") for nome, t in primari.items()}
+    c.errori_import = {nome: str(t.get("dettaglio", ""))[-400:]
+                       for nome, t in primari.items() if "." not in nome}
+    c.dettagli_fallimenti = {nome: _cap_dettaglio(str(t.get("dettaglio", "")))
+                             for nome, t in primari.items() if t.get("esito") != "passato"}
+    if esito.get("stato") != "completato" and not c.esiti:
+        c.errore = f"esecuzione: {esito.get('stato')} — {str(esito.get('dettaglio', ''))[-300:]}"
+    else:
+        c.errore = None
+
+
+def valuta_incrociata(candidati: list[Candidato], esegui=_esegui_docker, *,
+                      file_extra: dict[str, str] | None = None,
+                      moduli_extra: list[str] | None = None) -> None:
     """Esegue il codice di ogni candidato contro i test di tutti i candidati validi.
 
     I test del candidato j stanno nel modulo `test_c{j}`; l'esito per test si
@@ -289,13 +411,13 @@ def valuta_incrociata(candidati: list[Candidato], esegui=_esegui_docker) -> None
     validi = [c for c in candidati if c.valido]
     file_test = {f"test_c{c.indice}.py": c.test for c in validi}
     moduli = [f"test_c{c.indice}" for c in validi]
+    extra_f = dict(file_extra or {})
+    extra_m = list(moduli_extra or [])
+    spec_attiva = _MODULO_SPEC in extra_m
     for c in validi:
-        esito = esegui({"soluzione.py": c.codice, **file_test}, moduli)
-        c.esiti = {nome: t.get("esito") for nome, t in (esito.get("test") or {}).items()}
-        c.errori_import = {nome: str(t.get("dettaglio", ""))[-400:]
-                           for nome, t in (esito.get("test") or {}).items() if "." not in nome}
-        if esito.get("stato") != "completato" and not c.esiti:
-            c.errore = f"esecuzione: {esito.get('stato')} — {str(esito.get('dettaglio', ''))[-300:]}"
+        _valuta_statico(c)
+        esito = esegui({"soluzione.py": c.codice, **file_test, **extra_f}, [*moduli, *extra_m])
+        _registra_esiti_candidato(c, esito, spec_attiva=spec_attiva)
 
 
 def test_discriminanti(candidati: list[Candidato]) -> set[str]:
@@ -322,10 +444,19 @@ def punteggio(c: Candidato) -> int:
     return sum(1 for e in c.esiti.values() if e == "passato")
 
 
-def merito(c: Candidato) -> tuple[bool, int]:
-    """Prima l'implementazione vera, poi i test superati: una simulazione con test facili non vince mai
-    contro codice vero, qualunque sia il conto dei test."""
-    return not e_stub(c.codice), punteggio(c)
+def punteggio_spec(c: Candidato) -> int:
+    return sum(1 for n, e in c.esiti_spec.items() if "." in n and e == "passato")
+
+
+def merito(c: Candidato) -> tuple[bool, bool, bool, int, int]:
+    """Ordine di merito: AST valido, non-stub, sicurezza pulita, test primari, poi spec-jury tie-breaker."""
+    return (
+        bool(c.ast_ok and _ast_valido(c.codice)),
+        not e_stub(c.codice),
+        not c.errore_sicurezza,
+        punteggio(c),
+        punteggio_spec(c),
+    )
 
 
 def scegli(candidati: list[Candidato]) -> Candidato | None:
@@ -339,7 +470,13 @@ def scegli(candidati: list[Candidato]) -> Candidato | None:
 
 def _suo(c: Candidato, nome: str) -> bool:
     # Un errore d'import del modulo di test è registrato col solo nome del modulo, senza punto.
-    return nome == f"test_c{c.indice}" or nome.startswith(f"test_c{c.indice}.")
+    idx = c.indice_originale if c.indice_originale is not None else c.indice
+    return (
+        nome == f"test_c{idx}"
+        or nome.startswith(f"test_c{idx}.")
+        or nome == _MODULO_DOCTEST
+        or nome.startswith(f"{_MODULO_DOCTEST}.")
+    )
 
 
 def falliti_propri(c: Candidato) -> list[str]:
@@ -347,7 +484,14 @@ def falliti_propri(c: Candidato) -> list[str]:
 
 
 def da_riparare(c: Candidato) -> bool:
-    return bool(falliti_propri(c)) or not c.esiti or bool(c.errore) or e_stub(c.codice)
+    return (
+        bool(falliti_propri(c))
+        or not c.esiti
+        or bool(c.errore)
+        or e_stub(c.codice)
+        or not c.ast_ok
+        or c.errore_sicurezza
+    )
 
 
 def leggi_json(testo: str) -> dict | None:
@@ -553,6 +697,297 @@ def avviso_storia(omessi: int) -> str:
 AVVISO_TRIAGE_GUASTO = ("Il controllo preliminare della richiesta non è riuscito (il modello non ha risposto nel "
                         "formato atteso): ho scritto il codice senza, quindi eventuali premesse errate o dati "
                         "mancanti non sono stati segnalati.")
+AVVISO_SPEC_JURY = ("Alcuni test indipendenti sui casi limite non sono stati superati: "
+                    "controlla la gestione dei casi limite.")
+
+STATO_CONTRATTO = "Analizzo specifiche, firme e casi limite…"
+MAX_TOKEN_CONTRATTO = 512
+_VOCI_CONTRATTO = ("firme", "invarianti", "casi_limite", "trappole")
+SCHEMA_CONTRATTO = {
+    "type": "object",
+    "properties": {k: {"type": "array", "items": {"type": "string"}} for k in _VOCI_CONTRATTO},
+    "required": list(_VOCI_CONTRATTO),
+    "additionalProperties": False,
+}
+PROMPT_CONTRATTO = """Analizza la richiesta di codice Python e produci SOLO un oggetto JSON compatto con:
+- "firme": firme di funzioni/classi da implementare (se la richiesta cita nomi o parametri espliciti, copiali alla lettera senza rinominarli);
+- "invarianti": regole, relazioni matematiche o vincoli ESPLICITAMENTE dichiarati nella richiesta;
+- "casi_limite": casi limite ESPLICITAMENTE richiesti o chiaramente implicati dalla specifica;
+- "trappole": errori comuni o ambiguità da evitare.
+REGOLA RIGIDA: Estrai SOLO firme, invarianti e casi limite ESPLICITAMENTE dichiarati nella richiesta. NON inventare limiti numerici, eccezioni (ValueError/TypeError) o vincoli non richiesti dal testo.
+Non scrivere codice, solo JSON valido."""
+
+STATO_SPEC_JURY = "Preparo test indipendenti sui casi limite…"
+MAX_TOKEN_SPEC_JURY = 2048
+PROMPT_SPEC_JURY = """Sei un ingegnere QA rigoroso. Scrivi SOLO un modulo `test_spec_verice.py` con test `unittest` indipendenti basati esclusivamente sulla richiesta (e sull'eventuale contratto), senza vedere la soluzione.
+Copri casi limite, tipi/valori estremi, errori attesi e invarianti. Importa i simboli da `soluzione`.
+Usa solo la libreria standard, niente rete, nessun file esterno alla cartella temporanea, esecuzione rapida (< 2s).
+Rispondi con un solo blocco ```python file=test_spec_verice.py ... ```."""
+
+
+def valida_contratto(dati) -> dict | None:
+    """Normalizza il contratto JSON estratto, o None se vuoto/malformato (fail-open)."""
+    if not isinstance(dati, dict):
+        return None
+    out: dict[str, list[str]] = {}
+    for k in _VOCI_CONTRATTO:
+        voci = dati.get(k)
+        if voci is None:
+            out[k] = []
+            continue
+        if not isinstance(voci, list):
+            return None
+        out[k] = [re.sub(r"\s+", " ", v).strip()[:240] for v in voci if isinstance(v, str) and v.strip()][:8]
+    if not any(out.values()):
+        return None
+    return out
+
+
+def estrai_contratto(motore, modello: str, richiesta: str, storia: list[dict] | None = None, *,
+                     finestra: int | None = None, traccia=None, progetto: str = "") -> dict | None:
+    """Estrae firme, invarianti, casi limite e trappole (fail-open: None se fallisce)."""
+    storia = storia or []
+    sistema = PROMPT_CONTRATTO + (f"\n\n{progetto}" if progetto else "")
+    messaggi = [{"role": "system", "content": sistema}, *storia[-4:], {"role": "user", "content": richiesta}]
+    try:
+        testo, _ = chat_completa(
+            motore, modello, messaggi, temperatura=0.0, max_token=MAX_TOKEN_CONTRATTO,
+            schema=SCHEMA_CONTRATTO, finestra=finestra, **_kw_traccia(traccia),
+        )
+        return valida_contratto(leggi_json(testo))
+    except Exception:  # noqa: BLE001 — fail-open: senza contratto si procede comunque
+        _log.debug("estrazione contratto fallita (fail-open)", exc_info=True)
+        return None
+
+
+def _nota_contratto(contratto: dict | None) -> str:
+    if not contratto:
+        return ""
+    righe = [
+        "Specifiche e casi limite estratti dalla richiesta (le firme, i nomi di funzioni/classi e i "
+        "parametri indicati esplicitamente dall'utente nella richiesta hanno SEMPRE priorità su queste note):"
+    ]
+    etichette = (
+        ("firme", "Firme attese"),
+        ("invarianti", "Invarianti"),
+        ("casi_limite", "Casi limite da coprire"),
+        ("trappole", "Errori da evitare"),
+    )
+    for chiave, titolo in etichette:
+        voci = contratto.get(chiave) or []
+        if voci:
+            righe.append(f"- {titolo}: " + "; ".join(voci))
+    return "\n".join(righe)
+
+
+def _estrai_modulo_spec(testo: str) -> str | None:
+    """Estrae e valida sintatticamente il modulo `test_spec_verice.py` (fail-open -> None)."""
+    blocchi, _ = blocchi_recintati(testo)
+    scelto = None
+    for intest, corpo in blocchi:
+        if intest and not re.match(r"^(python|py)\b", intest, re.I) and "file" not in intest.lower():
+            continue
+        _, pulito = _nome_file(intest, corpo)
+        if pulito.strip():
+            scelto = pulito
+            break
+    if not scelto:
+        return None
+    try:
+        albero = ast.parse(scelto)
+    except (SyntaxError, ValueError):
+        return None
+    ha_test = any(
+        isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
+        for n in ast.walk(albero)
+    )
+    if not ha_test or "unittest" not in scelto:
+        return None
+    return scelto
+
+
+def _genera_test_spec(motore, modello: str, richiesta: str, contratto_dati: dict | None = None, *,
+                      finestra: int | None = None, traccia=None, progetto: str = "") -> str | None:
+    """Genera test unittest indipendenti da richiesta e contratto senza vedere i candidati (fail-open)."""
+    nota_c = _nota_contratto(contratto_dati)
+    sistema = PROMPT_SPEC_JURY + (f"\n\n{progetto}" if progetto else "") + (f"\n\n{nota_c}" if nota_c else "")
+    messaggi = [{"role": "system", "content": sistema}, {"role": "user", "content": richiesta}]
+    try:
+        testo, _ = chat_completa(
+            motore, modello, messaggi, temperatura=0.0, max_token=MAX_TOKEN_SPEC_JURY,
+            finestra=finestra, **_kw_traccia(traccia),
+        )
+        return _estrai_modulo_spec(testo)
+    except Exception:  # noqa: BLE001 — fail-open: la spec-jury non blocca mai la sintesi
+        _log.debug("generazione spec-jury fallita (fail-open)", exc_info=True)
+        return None
+
+
+def _filtra_spec_valida(candidati: list[Candidato]) -> bool:
+    """Scarta i risultati della spec-jury se il modulo di spec non si è caricato su nessun candidato valido."""
+    validi = [c for c in candidati if c.valido]
+    if not validi or not any(c.esiti_spec for c in validi):
+        return False
+    ha_test_spec = any("." in k for c in validi for k in c.esiti_spec)
+    ha_primari = any("." in k for c in validi for k in c.esiti)
+    if not ha_test_spec and ha_primari:
+        for c in validi:
+            c.esiti_spec.clear()
+            c.dettagli_spec.clear()
+        return False
+    return ha_test_spec
+
+
+def _da_riparare_con_spec(c: Candidato, spec_attiva: bool) -> bool:
+    if da_riparare(c):
+        return True
+    if not spec_attiva or not c.esiti_spec:
+        return False
+    return any(e != "passato" for n, e in c.esiti_spec.items() if "." in n)
+
+
+_NOMI_BUILTIN = frozenset(dir(builtins))
+
+
+def _nomi_liberi_espressione(nodo: ast.AST) -> tuple[set[str], set[str]]:
+    """Restituisce (nomi_chiamati_o_attributi, altri_nomi_caricati) in un'espressione."""
+    chiamati: set[str] = set()
+    altri: set[str] = set()
+    for n in ast.walk(nodo):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+            chiamati.add(n.func.id)
+        elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+            altri.add(n.id)
+    return chiamati, altri - chiamati
+
+
+def _estrai_test_doctest(richiesta: str) -> str | None:
+    """Estrae esempi `>>>` dalla richiesta in un modulo unittest deterministico (fail-open -> None)."""
+    if not isinstance(richiesta, str) or ">>>" not in richiesta:
+        return None
+    try:
+        esempi = doctest.DocTestParser().get_examples(richiesta)
+    except Exception:  # noqa: BLE001 — fail-open se il testo ha blocchi `>>>` malformati
+        return None
+    if not esempi:
+        return None
+
+    setup_stmts: list[str] = []
+    setup_nomi: set[str] = set()
+    metodi: list[str] = []
+
+    for ex in esempi:
+        src = (ex.source or "").strip()
+        want = (ex.want or "").strip()
+        if not src:
+            continue
+        try:
+            albero = ast.parse(src)
+        except (SyntaxError, ValueError):
+            continue
+        if not albero.body:
+            continue
+
+        # Eventuali istruzioni di setup senza output atteso (es. `>>> a = [1, 2]`, `>>> def helper(v): ...`)
+        if not want:
+            tipi_setup = (
+                ast.Assign,
+                ast.AnnAssign,
+                ast.Import,
+                ast.ImportFrom,
+                ast.FunctionDef,
+                ast.ClassDef,
+            )
+            if all(isinstance(s, tipi_setup) for s in albero.body):
+                valido_setup = True
+                nuovi_nomi: set[str] = set()
+                for s in albero.body:
+                    if isinstance(s, ast.Assign):
+                        _, altri_rhs = _nomi_liberi_espressione(s.value)
+                        if altri_rhs - _NOMI_BUILTIN - setup_nomi - nuovi_nomi - {"soluzione"}:
+                            valido_setup = False
+                            break
+                        for t in s.targets:
+                            for n in ast.walk(t):
+                                if isinstance(n, ast.Name):
+                                    nuovi_nomi.add(n.id)
+                    elif isinstance(s, ast.AnnAssign):
+                        if s.value is not None:
+                            _, altri_rhs = _nomi_liberi_espressione(s.value)
+                            if altri_rhs - _NOMI_BUILTIN - setup_nomi - nuovi_nomi - {"soluzione"}:
+                                valido_setup = False
+                                break
+                        if isinstance(s.target, ast.Name):
+                            nuovi_nomi.add(s.target.id)
+                    elif isinstance(s, (ast.FunctionDef, ast.ClassDef)):
+                        nuovi_nomi.add(s.name)
+                    elif isinstance(s, (ast.Import, ast.ImportFrom)):
+                        for alias in s.names:
+                            nuovi_nomi.add((alias.asname or alias.name).split(".")[0])
+                if valido_setup:
+                    setup_nomi.update(nuovi_nomi)
+                    setup_stmts.extend(ast.unparse(s) for s in albero.body)
+            continue
+
+        if len(albero.body) != 1 or not isinstance(albero.body[0], ast.Expr):
+            continue
+        expr = albero.body[0].value
+        if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "print":
+            continue
+        if "..." in want or "Traceback" in want or ("<" in want and " at 0x" in want):
+            continue
+        try:
+            atteso = ast.literal_eval(want)
+        except (ValueError, SyntaxError, MemoryError, RecursionError):
+            continue
+
+        chiamati, altri = _nomi_liberi_espressione(expr)
+        non_risolti = altri - _NOMI_BUILTIN - setup_nomi - {"soluzione"}
+        if non_risolti:
+            continue
+        if not chiamati and not any(isinstance(n, ast.Attribute) for n in ast.walk(expr)):
+            continue
+
+        idx = len(metodi)
+        righe_metodo = [f"    def test_doctest_{idx}(self):"]
+        for st in setup_stmts:
+            for riga in st.splitlines():
+                righe_metodo.append(f"        {riga}")
+        righe_metodo.append(f"        val = ({ast.unparse(expr)})")
+        righe_metodo.append(f"        atteso = {repr(atteso)}")
+        if atteso is None:
+            righe_metodo.append("        self.assertIsNone(val)")
+        elif isinstance(atteso, bool):
+            righe_metodo.append("        self.assertIsInstance(val, bool)")
+            righe_metodo.append("        self.assertEqual(val, atteso)")
+        elif isinstance(atteso, int):
+            righe_metodo.append("        self.assertNotIsInstance(val, bool)")
+            righe_metodo.append("        self.assertEqual(val, atteso)")
+        elif isinstance(atteso, float):
+            righe_metodo.append("        self.assertIsInstance(val, (int, float))")
+            righe_metodo.append("        self.assertNotIsInstance(val, bool)")
+            righe_metodo.append("        self.assertAlmostEqual(val, atteso, places=5)")
+        else:
+            righe_metodo.append("        self.assertEqual(val, atteso)")
+        metodi.append("\n".join(righe_metodo))
+        if len(metodi) >= 12:
+            break
+
+    if not metodi:
+        return None
+    modulo = (
+        "import unittest\n"
+        "import soluzione\n"
+        "from soluzione import *\n\n\n"
+        "class TestDoctestRichiesta(unittest.TestCase):\n"
+        + "\n\n".join(metodi)
+        + "\n"
+    )
+    try:
+        ast.parse(modulo)
+    except (SyntaxError, ValueError):
+        return None
+    return modulo
 
 
 def _messaggi(richiesta: str, storia: list[dict], nota: str = "") -> list[dict]:
@@ -563,7 +998,9 @@ def _messaggi(richiesta: str, storia: list[dict], nota: str = "") -> list[dict]:
 
 def risolvi(motore, modello: str, richiesta: str, storia: list[dict] | None = None, *,
             modalita: str | None = None, n: int | None = None, max_token: int = 6144, esegui=None,
-            docker=None, triage: bool = True, num_ctx: int | None = None, traccia=None, progetto: str = ""):
+            docker=None, triage: bool = True, num_ctx: int | None = None, traccia=None, progetto: str = "",
+            esecuzione_locale: bool = False, contratto: bool = False, max_riparazioni: int = 1,
+            spec_jury: bool = False, adatta_ragionamento: bool = False):
     """Generatore di eventi: {"tipo": "stato", "testo", "passo", "passi"} ...
     {"tipo": "risultato", "testo", "dettagli", "avvisi"}.
 
@@ -573,24 +1010,25 @@ def risolvi(motore, modello: str, richiesta: str, storia: list[dict] | None = No
 
     `modalita`: "rapida" (default, anche per valori sconosciuti) = 1 candidato, verificato e
     riparato se fallisce; "approfondita" = 3 candidati a confronto. `n` esplicito vince sulla
-    modalità (prove e banchi). Senza Docker si scrive comunque un candidato solo.
+    modalità (prove e banchi). Senza Docker (e senza opt-in locale) si scrive un candidato solo.
 
     Con `triage` (default) una chiamata leggera controlla prima premesse e dati: se la
     richiesta va chiarita si risponde con il chiarimento, senza candidati né Docker.
 
-    `num_ctx` (finestra minima, dal manifest o dalla conversazione): triage e candidati
-    usano tutti la stessa finestra a gradini, almeno `num_ctx`, così Ollama non ricarica il
-    modello fra una chiamata e l'altra; la riparazione sale di gradino solo se serve. La
-    finestra più grande usata finisce in `dettagli["num_ctx"]`. None = finestra calcolata
-    da motori.py chiamata per chiamata (comportamento precedente).
-
-    `progetto` (Blocco 1): istruzioni e file del progetto della conversazione, già nel budget di
-    caratteri dello scheletro; si aggiungono alle istruzioni di sistema di ogni chiamata."""
+    Opzioni R2 (tutte opt-in, default retrocompatibili):
+    - `esecuzione_locale`: esegue i test in sottoprocesso Python isolato quando Docker è assente;
+    - `contratto`: estrae in modo fail-open firme, invarianti e casi limite prima di generare;
+    - `max_riparazioni`: tentativi massimi di riparazione guidata da tracce/gate statici;
+    - `spec_jury`: test indipendenti sui casi limite (non bloccanti, usati come tie-breaker);
+    - `adatta_ragionamento`: escalation a `ragionamento=True` solo in stallo (`attempt >= 3`) con
+      budget >= 4096 e fallback automatico a `ragionamento=False` su uscita vuota.
+    """
     storia = storia or []
     progetto = (progetto or "").strip()
     extra_progetto = [{"role": "system", "content": progetto}] if progetto else None
     modalita = modalita_valida(modalita)
     esito_triage = None
+    contratto_dati = None
     finestra = None
     avvisi: list[str] = []
 
@@ -599,16 +1037,26 @@ def risolvi(motore, modello: str, richiesta: str, storia: list[dict] | None = No
     storia, omessi = storia_compatta(storia, richiesta, max_token, extra=extra_progetto)
     if omessi:
         avvisi.append(avviso_storia(omessi))
+    docker_attivo = docker_disponibile() if docker is None else bool(docker)
+    locale_attivo = (not docker_attivo) and esecuzione_locale_attiva(esecuzione_locale)
+    verificabile = docker_attivo or locale_attivo
+    r2_attivo = bool(locale_attivo or contratto or spec_jury or adatta_ragionamento)
+    margine_finestra = MARGINE_RISPOSTA_CHAT if (not num_ctx and r2_attivo) else max_token
     if num_ctx:
         finestra = finestra_a_gradini(stima_token(_messaggi(richiesta, storia, progetto)), max_token, num_ctx)
-    docker = docker_disponibile() if docker is None else docker
-    esegui = esegui or _esegui_docker
+    elif r2_attivo:
+        finestra = finestra_a_gradini(
+            stima_token(_messaggi(richiesta, storia, progetto)), MARGINE_RISPOSTA_CHAT, GRADINI_FINESTRA[0]
+        )
+    isolamento = "docker" if docker_attivo else ("processo_locale" if locale_attivo else "nessuno")
+    esegui = esegui or (_esegui_locale if locale_attivo else _esegui_docker)
     n = n or MODALITA[modalita]["candidati"]
-    n = n if docker else 1     # senza esecuzione non c'è modo di scegliere: un candidato solo
+    n = n if verificabile else 1     # senza esecuzione non c'è modo di scegliere: un candidato solo
+    max_riparazioni = max(0, int(max_riparazioni))
     etichetta = etichetta_modalita(modalita, n)
-    base = {"modalita": modalita, "candidati": n, "etichetta": etichetta}
-    # Avanzamento per la pagina: un passo per triage, candidato e verifica (+1 se si ripara).
-    passi = int(triage) + n + int(bool(docker))
+    base = {"modalita": modalita, "candidati": n, "etichetta": etichetta, "isolamento": isolamento}
+    # Avanzamento per la pagina: un passo per triage, contratto, spec-jury, candidato e verifica.
+    passi = int(triage) + int(bool(contratto)) + n + int(verificabile) + int(verificabile and bool(spec_jury))
     passo = 0
 
     def stato(testo):
@@ -627,11 +1075,25 @@ def risolvi(motore, modello: str, richiesta: str, storia: list[dict] | None = No
                    "dettagli": {"verificato": False, "chiarimento": True, "triage": esito_triage,
                                 "num_ctx": finestra, **base}, "avvisi": avvisi}
             return
-    # Il blocco del progetto viaggia con la nota del triage: arriva a candidati e riparazione.
-    nota = "\n\n".join(x for x in (progetto, _nota_generazione(esito_triage)) if x)
+
+    if contratto:
+        yield stato(STATO_CONTRATTO)
+        contratto_dati = estrai_contratto(motore, modello, richiesta, storia,
+                                          finestra=finestra, traccia=traccia, progetto=progetto)
+
+    # Il blocco del progetto viaggia con la nota del triage e del contratto: arriva a candidati e riparazione.
+    nota = "\n\n".join(x for x in (progetto, _nota_generazione(esito_triage), _nota_contratto(contratto_dati)) if x)
     if finestra:
-        # La nota del triage allunga il prompt: si ricontrolla, senza mai scendere.
-        finestra = finestra_a_gradini(stima_token(_messaggi(richiesta, storia, nota)), max_token, finestra)
+        # La nota del triage/contratto allunga il prompt: si ricontrolla, senza mai scendere.
+        finestra = finestra_a_gradini(stima_token(_messaggi(richiesta, storia, nota)), margine_finestra, finestra)
+
+    spec_codice = None
+    if verificabile and spec_jury:
+        yield stato(STATO_SPEC_JURY)
+        spec_codice = _genera_test_spec(motore, modello, richiesta, contratto_dati,
+                                        finestra=finestra, traccia=traccia, progetto=progetto)
+    doctest_codice = _estrai_test_doctest(richiesta) if (verificabile and r2_attivo) else None
+
     candidati = []
     for i in range(1, n + 1):
         yield stato("Scrivo la soluzione…" if n == 1 else f"Scrivo la soluzione {i} di {n}…")
@@ -654,74 +1116,92 @@ def risolvi(motore, modello: str, richiesta: str, storia: list[dict] | None = No
         candidati.append(c)
 
     if not any(c.valido for c in candidati):
-        dettagli = "; ".join(f"candidato {c.indice}: {c.errore}" for c in candidati)
+        dettagli_scartati = "; ".join(f"candidato {c.indice}: {c.errore}" for c in candidati)
         grezzo = next((c.spiegazione for c in candidati if c.spiegazione), "")
         yield {"tipo": "risultato", "testo": (grezzo + "\n\n" if grezzo else "") +
-               f"> ⚠ Nessun candidato nel formato atteso ({dettagli}). Il codice non è stato verificato.",
+               f"> ⚠ Nessun candidato nel formato atteso ({dettagli_scartati}). Il codice non è stato verificato.",
                "dettagli": {"verificato": False, "scartati": _scartati(candidati), "triage": esito_triage,
                             "num_ctx": finestra, **base}, "avvisi": avvisi}
         return
 
-    if not docker:
+    if not verificabile:
         c = scegli(candidati)
+        dettagli = {"verificato": False, "motivo": "docker assente", "triage": esito_triage,
+                    "simulazione": e_stub(c.codice), "stub": _stub(candidati), "num_ctx": finestra, **base}
+        if contratto:
+            dettagli["contratto"] = contratto_dati
         yield {"tipo": "risultato",
-               "testo": _formatta(c, candidati, set(), verificato=False, triage=esito_triage, etichetta=etichetta),
-               "dettagli": {"verificato": False, "motivo": "docker assente", "triage": esito_triage,
-                            "simulazione": e_stub(c.codice), "stub": _stub(candidati), "num_ctx": finestra, **base},
+               "testo": _formatta(c, candidati, set(), verificato=False, triage=esito_triage,
+                                  etichetta=etichetta, isolamento=isolamento),
+               "dettagli": dettagli,
                "artefatti": artefatti_di(c), "avvisi": avvisi}
         return
 
     yield stato("Provo la soluzione con i suoi test, in un ambiente isolato…" if n == 1 else
                 f"Metto alla prova le {n} soluzioni con tutti i test, in un ambiente isolato…")
-    valuta_incrociata(candidati, esegui)
+    file_extra: dict[str, str] = {}
+    moduli_extra: list[str] = []
+    if spec_codice:
+        file_extra[f"{_MODULO_SPEC}.py"] = spec_codice
+        moduli_extra.append(_MODULO_SPEC)
+    if doctest_codice:
+        file_extra[f"{_MODULO_DOCTEST}.py"] = doctest_codice
+        moduli_extra.append(_MODULO_DOCTEST)
+    if file_extra:
+        valuta_incrociata(candidati, esegui, file_extra=file_extra, moduli_extra=moduli_extra)
+        spec_attiva = _filtra_spec_valida(candidati) if spec_codice else False
+    else:
+        valuta_incrociata(candidati, esegui)
+        spec_attiva = False
     migliore = scegli(candidati)
 
-    if da_riparare(migliore):
+    def stato_riparazione(testo_stato):
+        nonlocal passi
         passi += 1
-        yield stato("Alcuni test non passano: correggo la soluzione…" if n == 1 else
-                    f"La soluzione {migliore.indice} non supera tutti i suoi test: la correggo…")
-        riparato, finestra, fine_riparazione = _ripara(motore, modello, richiesta, migliore, max_token, storia,
-                                                       nota, finestra, traccia=traccia, progetto=progetto)
-        raccogli(fine_riparazione)
-        resta = "resta la soluzione migliore fra quelle scritte, con i test che non passa."
-        tagliata = fine_riparazione.get("motivo") == "length"
-        if riparato is None:
-            avvisi.append(f"La correzione automatica non è riuscita (il modello non ha risposto): {resta}")
-        elif not riparato.codice:
-            avvisi.append("La correzione automatica non è riuscita (la risposta non conteneva soluzione.py"
-                          + (", tagliata dal limite di generazione" if tagliata else "") + f"): {resta}")
-        else:
-            if not riparato.test:
-                # Correzione parziale: il codice c'è, i test no. Si prova lo stesso con la giuria
-                # congelata, e i test da mostrare e scaricare restano quelli del candidato corretto.
-                riparato.test = migliore.test
-                avvisi.append("La correzione ha riscritto solo soluzione.py"
-                              + (" (risposta tagliata dal limite di generazione)" if tagliata else "")
-                              + ": l'ho provata con i test già scritti.")
-            # Giuria congelata: il riparato si misura solo sui test dei candidati originali,
-            # senza riscrivere gli esiti degli altri e senza poter aggiungere test suoi facili.
-            giuria = {f"test_c{c.indice}.py": c.test for c in candidati if c.valido}
-            esito = esegui({"soluzione.py": riparato.codice, **giuria}, [n[:-3] for n in giuria])
-            riparato.esiti = {n: t.get("esito") for n, t in (esito.get("test") or {}).items()}
-            if merito(riparato) > merito(migliore):          # codice vero prima, poi i test superati
-                candidati.append(riparato)
-                migliore = riparato
-            else:
-                avvisi.append(f"La correzione automatica non ha migliorato i test ({punteggio(riparato)}/"
-                              f"{len(riparato.esiti)} contro {punteggio(migliore)}/{len(migliore.esiti)}): "
-                              "l'ho scartata e " + resta)
+        return stato(testo_stato)
+
+    giuria_originale = {f"test_c{c.indice}.py": c.test for c in candidati if c.valido}
+    giuria_file = {
+        **giuria_originale,
+        **({f"{_MODULO_SPEC}.py": spec_codice} if spec_attiva and spec_codice else {}),
+        **({f"{_MODULO_DOCTEST}.py": doctest_codice} if doctest_codice else {}),
+    }
+    giuria_moduli = [n_mod[:-3] for n_mod in giuria_file]
+    migliore, finestra, tentativi_riparazione = yield from _ripara_iterativo(
+        motore, modello, richiesta, migliore, candidati, esegui, giuria_file, giuria_moduli,
+        max_token=max_token, storia=storia, nota=nota, finestra=finestra,
+        margine_finestra=margine_finestra, traccia=traccia,
+        progetto=progetto, max_riparazioni=max_riparazioni, adatta_ragionamento=adatta_ragionamento,
+        spec_attiva=spec_attiva, avvisi=avvisi, raccogli=raccogli, n=n, stato_fn=stato_riparazione,
+    )
+
+    if locale_attivo and AVVISO_ESECUZIONE_LOCALE not in avvisi:
+        avvisi.append(AVVISO_ESECUZIONE_LOCALE)
+    if spec_attiva and not da_riparare(migliore) and _da_riparare_con_spec(migliore, True):
+        if AVVISO_SPEC_JURY not in avvisi:
+            avvisi.append(AVVISO_SPEC_JURY)
 
     # Una simulazione scelta perché lo erano tutte non è codice verificato, qualunque sia il conto.
     dettagli = {"verificato": not e_stub(migliore.codice), "simulazione": e_stub(migliore.codice),
                 "stub": _stub(candidati), "scelto": migliore.indice,
                 "punteggi": {c.indice: punteggio(c) for c in candidati if c.esiti},
                 "scartati": _scartati(candidati), "triage": esito_triage, "num_ctx": finestra, **base}
+    if contratto:
+        dettagli["contratto"] = contratto_dati
+    if spec_jury:
+        dettagli["spec_jury"] = {
+            "attiva": spec_attiva,
+            "passati": punteggio_spec(migliore),
+            "totale": sum(1 for k in migliore.esiti_spec if "." in k),
+        }
+    if tentativi_riparazione > 1 or max_riparazioni != 1:
+        dettagli["tentativi_riparazione"] = tentativi_riparazione
     rilancio = rilancio_consigliato(migliore, modalita, n, richiesta)
     if rilancio is not None:
         dettagli["rilancio_consigliato"] = rilancio
     yield {"tipo": "risultato",
            "testo": _formatta(migliore, candidati, test_discriminanti(candidati), verificato=True,
-                              triage=esito_triage, etichetta=etichetta),
+                              triage=esito_triage, etichetta=etichetta, isolamento=isolamento),
            "dettagli": dettagli,
            "artefatti": artefatti_di(migliore), "avvisi": avvisi}
 
@@ -752,13 +1232,47 @@ def _kw_traccia(traccia) -> dict:
     return {"traccia": traccia} if traccia is not None else {}
 
 
+def _codice_numerato(codice: str, max_caratteri: int = 4000) -> str:
+    righe = [f"{idx:>4} | {riga}" for idx, riga in enumerate((codice or "").splitlines(), 1)]
+    testo = "\n".join(righe)
+    if len(testo) <= max_caratteri:
+        return testo
+    return testo[:max_caratteri] + "\n... (troncato)"
+
+
+def _dettagli_errori_riparazione(c: Candidato, max_caratteri: int = 2500) -> str:
+    blocchi: list[str] = []
+    if not c.ast_ok and c.errore_ast:
+        blocchi.append(f"Errore di sintassi in soluzione.py: {c.errore_ast}")
+    if c.errore_sicurezza and c.dettaglio_sicurezza:
+        blocchi.append(f"Problema di sicurezza da correggere: {c.dettaglio_sicurezza}")
+    for nome, det in list((c.dettagli_fallimenti or {}).items())[:6]:
+        if det:
+            blocchi.append(f"[{nome}]\n{det}")
+    for nome, det in list((c.dettagli_spec or {}).items())[:4]:
+        if det:
+            blocchi.append(f"[{nome}]\n{det}")
+    if not blocchi:
+        return ""
+    testo = "\n\n".join(blocchi)
+    if len(testo) > max_caratteri:
+        testo = testo[:max_caratteri] + "\n... (dettagli troncati)"
+    numerato = _codice_numerato(c.codice or "")
+    return f"Dettagli dei fallimenti:\n{testo}\n\nsoluzione.py con numeri di riga:\n```text\n{numerato}\n```"
+
+
 def _ripara(motore, modello, richiesta, c: Candidato, max_token, storia=None, nota="",
-            finestra: int | None = None, traccia=None, progetto: str = "") -> tuple[Candidato | None, int | None, dict]:
+            finestra: int | None = None, traccia=None, progetto: str = "", *,
+            temperatura: float = 0.2, ragionamento: bool | None = None,
+            preserva_finestra: bool = False, indice_nuovo: int | None = None,
+            margine_finestra: int | None = None) -> tuple[Candidato | None, int | None, dict]:
     """(candidato riparato o None, finestra usata, evento di fine del modello). Con una finestra
     fissa si sale di gradino solo se il codice e i test da correggere non ci stanno più. None se
     il modello non ha risposto: l'errore va nel log e risolvi() lo dice sotto la risposta."""
     falliti = falliti_propri(c)[:8]
+    spec_falliti = [n for n, e in (c.esiti_spec or {}).items() if "." in n and e != "passato"][:4]
     motivo = ("Questi test non passano: " + ", ".join(falliti) if falliti
+              else ("Questi test sui casi limite non passano: " + ", ".join(spec_falliti)) if spec_falliti
               else f"L'esecuzione non è andata a buon fine ({c.errore or 'nessun test eseguito'})"
               if c.errore or not c.esiti else "")
     if e_stub(c.codice):
@@ -766,26 +1280,140 @@ def _ripara(motore, modello, richiesta, c: Candidato, max_token, storia=None, no
                   + "; ".join(funzioni_stub(c.codice)) + ". Implementala davvero con la libreria standard: "
                   "lo script può leggere i file dal percorso indicato, i test li creano in una cartella "
                   "temporanea" + (". " + motivo if motivo else ""))
+    elif not c.ast_ok and c.errore_ast:
+        motivo = f"Errore di sintassi ({c.errore_ast})" + (". " + motivo if motivo else "")
+    elif c.errore_sicurezza and c.dettaglio_sicurezza:
+        motivo = f"Problema di sicurezza ({c.dettaglio_sicurezza})" + (". " + motivo if motivo else "")
+
+    dettagli_tracce = _dettagli_errori_riparazione(c)
+    solo_spec_nota = (
+        "Nota: i test principali della soluzione passano già; i test sopra sono controlli indipendenti "
+        "sui casi limite. Modifica soluzione.py SOLO se il fallimento riflette un reale bug rispetto alle specifiche. "
+        if (not falliti and spec_falliti and not e_stub(c.codice) and c.ast_ok and not c.errore_sicurezza)
+        else ""
+    )
+    istruzione_finale = (
+        (f"{motivo}. " if motivo else "")
+        + (f"\n\n{dettagli_tracce}\n\n" if dettagli_tracce else "")
+        + solo_spec_nota
+        + "Correggi soluzione.py (correggi test_soluzione.py solo se il test contraddice la richiesta). "
+          "Rispondi di nuovo con i due blocchi completi."
+    )
     turno = [
         {"role": "assistant", "content": f"```python file=soluzione.py\n{c.codice}```\n\n"
                                          f"```python file=test_soluzione.py\n{c.test}```"},
-        {"role": "user", "content": motivo +
-         ". Correggi soluzione.py (correggi test_soluzione.py solo se il test contraddice la richiesta). "
-         "Rispondi di nuovo con i due blocchi completi."}]
+        {"role": "user", "content": istruzione_finale},
+    ]
     # Il codice e i test da correggere allungano il prompt: la storia si ripota con loro dentro.
     storia, _ = storia_compatta(storia or [], richiesta, max_token,
                                 extra=turno + ([{"role": "system", "content": progetto}] if progetto else []))
     messaggi = _messaggi(richiesta, storia, nota) + turno
-    if finestra:
-        finestra = finestra_a_gradini(stima_token(messaggi), max_token, finestra)
+    if finestra and not preserva_finestra:
+        finestra = finestra_a_gradini(
+            stima_token(messaggi), max_token if margine_finestra is None else margine_finestra, finestra
+        )
+
+    kw_rag = {"ragionamento": ragionamento} if ragionamento is not None else {}
     try:
-        testo, fine = chat_completa(motore, modello, messaggi, temperatura=0.2, max_token=max_token,
-                                    finestra=finestra, **_kw_traccia(traccia))
+        testo, fine = chat_completa(motore, modello, messaggi, temperatura=temperatura, max_token=max_token,
+                                    finestra=finestra, **kw_rag, **_kw_traccia(traccia))
+        fine = fine or {}
+        if ragionamento is True and (not (testo or "").strip() or AVVISO_SOLO_RAGIONAMENTO in (fine.get("avvisi") or [])):
+            # Fallback automatico su output vuoto o solo-ragionamento: riprova senza ragionamento.
+            testo, fine = chat_completa(motore, modello, messaggi, temperatura=0.0, max_token=max_token,
+                                        finestra=finestra, ragionamento=False, **_kw_traccia(traccia))
+            fine = fine or {}
     except Exception:  # noqa: BLE001 — senza riparazione resta il candidato migliore
         _log.warning("riparazione del candidato %s fallita", c.indice, exc_info=True)
         return None, finestra, {}
     codice, test, spieg = estrai_blocchi(testo)
-    return Candidato(c.indice * 10, codice, test, spieg or c.spiegazione, riparato=True), finestra, fine or {}
+    nuovo_idx = indice_nuovo if indice_nuovo is not None else c.indice * 10
+    orig_idx = c.indice_originale if c.indice_originale is not None else c.indice
+    return Candidato(nuovo_idx, codice, test, spieg or c.spiegazione,
+                     riparato=True, indice_originale=orig_idx), finestra, fine or {}
+
+
+def _ripara_iterativo(
+    motore, modello, richiesta, migliore: Candidato, candidati: list[Candidato], esegui,
+    giuria_file: dict[str, str], giuria_moduli: list[str], *,
+    max_token: int, storia=None, nota: str = "", finestra: int | None = None,
+    margine_finestra: int | None = None,
+    traccia=None, progetto: str = "", max_riparazioni: int = 1,
+    adatta_ragionamento: bool = False, spec_attiva: bool = False,
+    avvisi: list[str] | None = None, raccogli=None, n: int = 1, stato_fn=None,
+):
+    """Ciclo di riparazione guidato da tracce e gate statici; conserva sempre il candidato con merito migliore."""
+    avvisi = avvisi if avvisi is not None else []
+    indice_base = migliore.indice
+    tentativi_riparazione = 0
+    migliorato_almeno_una_volta = False
+    ultimo_avviso_riparazione = None
+
+    for tentativo in range(1, max(0, int(max_riparazioni)) + 1):
+        if not da_riparare(migliore):
+            break
+        tentativi_riparazione = tentativo
+        if stato_fn is not None:
+            testo_stato = (
+                ("Alcuni test non passano: correggo la soluzione…" if n == 1 else
+                 f"La soluzione {migliore.indice} non supera tutti i suoi test: la correggo…")
+                if tentativo == 1 else f"Nuovo tentativo di correzione ({tentativo}/{max_riparazioni})…"
+            )
+            yield stato_fn(testo_stato)
+
+        usa_adattivo = bool(adatta_ragionamento)
+        ragionamento_turno = usa_adattivo and tentativo >= 3
+        max_token_turno = max(max_token, 4096) if ragionamento_turno else max_token
+        temperatura_turno = 0.0 if usa_adattivo else 0.2
+        riparato, finestra, fine_riparazione = _ripara(
+            motore, modello, richiesta, migliore, max_token_turno, storia, nota, finestra,
+            traccia=traccia, progetto=progetto, temperatura=temperatura_turno,
+            ragionamento=ragionamento_turno if usa_adattivo else None,
+            preserva_finestra=ragionamento_turno,
+            indice_nuovo=indice_base * 10 + (tentativo - 1),
+            margine_finestra=margine_finestra,
+        )
+        if raccogli is not None:
+            raccogli(fine_riparazione)
+        resta = "resta la soluzione migliore fra quelle scritte, con i test che non passa."
+        tagliata = fine_riparazione.get("motivo") == "length"
+        if riparato is None:
+            ultimo_avviso_riparazione = f"La correzione automatica non è riuscita (il modello non ha risposto): {resta}"
+            continue
+        if not riparato.codice:
+            ultimo_avviso_riparazione = (
+                "La correzione automatica non è riuscita (la risposta non conteneva soluzione.py"
+                + (", tagliata dal limite di generazione" if tagliata else "")
+                + f"): {resta}"
+            )
+            continue
+
+        if not riparato.test:
+            # Correzione parziale: il codice c'è, i test no. Si prova lo stesso con la giuria
+            # congelata, e i test da mostrare e scaricare restano quelli del candidato corretto.
+            riparato.test = migliore.test
+            avvisi.append("La correzione ha riscritto solo soluzione.py"
+                          + (" (risposta tagliata dal limite di generazione)" if tagliata else "")
+                          + ": l'ho provata con i test già scritti.")
+        _valuta_statico(riparato)
+        esito = esegui({"soluzione.py": riparato.codice, **giuria_file}, giuria_moduli)
+        _registra_esiti_candidato(riparato, esito, spec_attiva=spec_attiva)
+        if merito(riparato) > merito(migliore):          # AST, non-stub, sicurezza, test primari, spec
+            candidati.append(riparato)
+            migliore = riparato
+            migliorato_almeno_una_volta = True
+            ultimo_avviso_riparazione = None
+        else:
+            ultimo_avviso_riparazione = (
+                f"La correzione automatica non ha migliorato i test ({punteggio(riparato)}/"
+                f"{len(riparato.esiti)} contro {punteggio(migliore)}/{len(migliore.esiti)}): "
+                "l'ho scartata e " + resta
+            )
+
+    if ultimo_avviso_riparazione and not migliorato_almeno_una_volta:
+        avvisi.append(ultimo_avviso_riparazione)
+
+    return migliore, finestra, tentativi_riparazione
 
 
 AVVISO_SIMULAZIONE = ("Attenzione: il modello ha restituito una simulazione/segnaposto invece di "
@@ -798,7 +1426,7 @@ def _elenco(voci: list[str]) -> str:
 
 
 def _formatta(c: Candidato, candidati: list[Candidato], discriminanti: set[str], verificato: bool,
-             triage: dict | None = None, etichetta: str = "") -> str:
+             triage: dict | None = None, etichetta: str = "", isolamento: str = "docker") -> str:
     tag = f" ({etichetta})" if etichetta else ""
     righe = []
     if c.spiegazione:
@@ -832,7 +1460,11 @@ def _formatta(c: Candidato, candidati: list[Candidato], discriminanti: set[str],
                          f"su {len(originali)}: supera {punteggio(c)}/{tot} test di tutti i candidati")
             if propri:
                 riepilogo += f" ({propri_ok}/{len(propri)} dei suoi)"
-        righe.append(riepilogo + ". Eseguito in un ambiente isolato, senza rete.")
+        if isolamento == "processo_locale":
+            righe.append(riepilogo + ". Eseguito in processo Python locale isolato.")
+            righe.append(f"> ⚠ {AVVISO_ESECUZIONE_LOCALE}")
+        else:
+            righe.append(riepilogo + ". Eseguito in un ambiente isolato, senza rete.")
         falliti = [n for n, e in c.esiti.items() if e != "passato"]
         confrontati = len([x for x in candidati if x.esiti])
         if falliti:

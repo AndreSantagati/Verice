@@ -691,11 +691,37 @@ def _blocco_e_estratto_visivo(blocco: dict) -> bool:
     return "estratto visivo" in (blocco.get("testo") or "").lower()
 
 
-def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict]) -> dict:
+def _numero_presente(val_num: str, raw: set[str], norm: set[str]) -> bool:
+    return val_num in raw or bool(_normalizza_numeri_varianti(val_num) & norm)
+
+
+def _numeri_di(testi) -> tuple[set[str], set[str]]:
+    raw: set[str] = set()
+    norm: set[str] = set()
+    for t in testi:
+        r, n = _numeri_nel_testo(t)
+        raw |= r
+        norm |= n
+    return raw, norm
+
+
+def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict], testi_noti=()) -> dict:
     """Verifica deterministicamente tutte le citazioni ``[B#]``, ``[T#]`` e ``[IMG#]`` e gli
     eventuali valori numerici attribuiti a una tabella, distinguendo i blocchi certi da quelli
-    provenienti da ``estratto_visivo (da verificare)``."""
+    provenienti da ``estratto_visivo (da verificare)``.
+
+    Un numero di una frase che cita una sola tabella si cerca in quella tabella. Se lì non c'è, non si segnala
+    in due casi soltanto: compare in un altro blocco citato nella stessa frase, oppure la frase è un confronto
+    (contiene anche un valore che nella tabella c'è) e il numero compare in ``testi_noti``, cioè nella bozza in
+    revisione. È la forma di ogni rilievo giusto in «Revisiona bozza»: «la bozza dice 24 ore, [T1] impone 4 ore»
+    (21/12/2026: prima veniva marcato «non riscontrato»). Resta segnalato «[T1] impone 30 giorni» quando 30 è
+    solo nella bozza: attribuire alla tabella il numero della bozza è l'errore da trovare. Se nella frase non c'è
+    nessun valore vero della tabella, si segnalano anche i numeri della bozza (la frase è sbagliata comunque).
+    Rischio residuo noto:
+    in «[T1] impone 30 giorni invece di 180», con 180 nella tabella e 30 nella bozza, i numeri invertiti non si
+    vedono."""
     mappa = _mappa_blocchi_provenienza(blocchi_forniti)
+    noti_raw, noti_norm = _numeri_di(t for t in testi_noti or () if isinstance(t, str))
     citazioni_certe: list[str] = []
     citazioni_visive: list[str] = []
     citazioni_inesistenti: list[str] = []
@@ -728,13 +754,18 @@ def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict]) ->
         tid = tags_tab[0]
         testo_tab = mappa[tid].get("testo") or ""
         raw_tab, norm_tab = _numeri_nel_testo(testo_tab)
-        for mv in _RE_VALORE_NUM_UNITA.finditer(frase):
-            val_num = mv.group("num_pre") or mv.group("num") or ""
-            varianti = _normalizza_numeri_varianti(val_num)
-            if val_num not in raw_tab and not (varianti & norm_tab):
-                voce = {"tabella": f"[{tid}]", "valore": mv.group(0).strip()}
-                if voce not in valori_tabella_non_riscontrati:
-                    valori_tabella_non_riscontrati.append(voce)
+        altri = {id(b): b for t in dict.fromkeys(m.group(1).upper() for m in _RE_TAG_STRUTT.finditer(frase))
+                 if (b := mappa.get(t)) is not None and b is not mappa[tid]}
+        raw_altri, norm_altri = _numeri_di((b.get("testo") or "") for b in altri.values())
+        valori = [(mv, mv.group("num_pre") or mv.group("num") or "") for mv in _RE_VALORE_NUM_UNITA.finditer(frase)]
+        confronto = any(_numero_presente(n, raw_tab, norm_tab) for _mv, n in valori)
+        for mv, val_num in valori:
+            if _numero_presente(val_num, raw_tab, norm_tab) or _numero_presente(val_num, raw_altri, norm_altri) \
+                    or (confronto and _numero_presente(val_num, noti_raw, noti_norm)):
+                continue
+            voce = {"tabella": f"[{tid}]", "valore": mv.group(0).strip()}
+            if voce not in valori_tabella_non_riscontrati:
+                valori_tabella_non_riscontrati.append(voce)
 
     return {
         "ok": (not citazioni_inesistenti) and (not valori_tabella_non_riscontrati),
@@ -745,9 +776,9 @@ def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict]) ->
     }
 
 
-def postcontrollo_output(testo: str, blocchi: list[dict], *, segreti=()) -> dict:
+def postcontrollo_output(testo: str, blocchi: list[dict], *, segreti=(), testi_noti=()) -> dict:
     """Post-controllo deterministico su citazioni (`[fonte: ...]`, `[Bn]`, `[Tn]`, `[IMGn]`),
-    provenienza visiva e igiene segreti."""
+    provenienza visiva e igiene segreti. `testi_noti`: vedi verifica_riferimenti_strutturati."""
     pulito, n_segreti = igiene_segreti(testo, segreti)
     mappa = _mappa_blocchi_provenienza(blocchi)
     verificate: list[str] = []
@@ -781,7 +812,7 @@ def postcontrollo_output(testo: str, blocchi: list[dict], *, segreti=()) -> dict
 
     out = _RE_FONTE_PARENTESI.sub(_sost_fonte, pulito)
     out = _RE_TAG_STRUTT.sub(_sost_tag, out)
-    verifica_strutt = verifica_riferimenti_strutturati(pulito, blocchi)
+    verifica_strutt = verifica_riferimenti_strutturati(pulito, blocchi, testi_noti)
     return {
         "testo": out,
         "ok": not non_riscontrate,

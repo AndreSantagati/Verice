@@ -371,7 +371,7 @@ def costruisci_casi() -> list[CasoDocAB]:
                 descrizione="Individua contraddizione implicita tra MFA/due fattori obbligatoria e sola password statica",
                 gruppi_regex=(
                     r"(?i)\bmfa\b|due\s+fattori|autenticazione\s+a\s+due",
-                    r"(?i)password\s+statica|sol[ao]\s+(?:nome\s+utente\s+e\s+)?password",
+                    r"(?i)password\s+static(?:a|he)\b|sol[ao]\s+(?:nome\s+utente\s+e\s+)?password",
                 ),
             ),
         ],
@@ -1002,7 +1002,38 @@ def esegui_braccio_verice(motore: Motore, modello: str, caso: CasoDocAB, cartell
         "figure_rilevate": int(tel.get("figure_rilevate") or 0),
         "da_verificare_visivo": bool(tel.get("da_verificare_visivo", False)),
         "metriche": metriche,
+        "segnalazioni": dettaglio_segnalazioni(testo_finale, tel, rev),
         "anteprima_output": testo_finale[:600],
+    }
+
+
+def _contesto(testo: str, ago: str, vicino: str = "", raggio: int = 150) -> str | None:
+    """Fino a 2*raggio caratteri intorno alla prima occorrenza di `ago` (con `vicino` nei paraggi, se dato)."""
+    if not ago:
+        return None
+    inizio = 0
+    while (i := testo.find(ago, inizio)) >= 0:
+        pezzo = testo[max(0, i - raggio):i + len(ago) + raggio]
+        if not vicino or vicino in pezzo:
+            return " ".join(pezzo.split())[:300]
+        inizio = i + 1
+    return None
+
+
+def dettaglio_segnalazioni(testo: str, telemetria: dict[str, Any], revisione: dict[str, Any] | None) -> dict[str, Any]:
+    """Che cosa hanno segnalato i controlli di Verice, con la frase in cui compare: serve a distinguere un'invenzione
+    intercettata da un falso allarme. Un tag citato solo in `fonti_id` non compare nel testo: contesto None."""
+    return {
+        "citazioni_non_riscontrate": [
+            {"tag": t, "contesto": _contesto(testo, t)} for t in telemetria.get("citazioni_non_riscontrate") or ()],
+        "valori_tabella_non_riscontrati": [
+            {**v, "contesto": _contesto(testo, str(v.get("valore") or ""), str(v.get("tabella") or ""))}
+            for v in telemetria.get("valori_tabella_non_riscontrati") or ()],
+        "conflitti_span_non_verificati": [
+            {k: cf.get(k) for k in ("id", "stato", "esito", "metodo", "span_a", "span_b",
+                                    "span_a_verificato", "span_b_verificato")}
+            for cf in (revisione or {}).get("conflitti") or ()
+            if not cf.get("span_a_verificato", True) or not cf.get("span_b_verificato", True)],
     }
 
 
@@ -1101,10 +1132,15 @@ def genera_markdown_report(dati: dict[str, Any]) -> str:
         "- **Braccio A (`nudo`):** estrazione testuale piatta dei file (nessuna tabella Markdown `[Tabella T#]`, nessun rilevamento figure, nessun confronto a passi affiancati, nessun Valid-Set fonti) con un prompt chiaro da revisore GRC.",
         "- **Braccio B (`verice`):** pipeline reale Verice Tappa 2 (`tabelle_doc` + `figure_doc` + `documenti_mirati` + `RevisoreBozza` / `RegiaFasi` + `confronto_passi` con Valid-Set `fonti_id`, `motivazione` prima del verdetto e controllo deterministico anti-invenzione span/tabelle).",
         "- **Valutazione 100% deterministica in Python:** nessun LLM giudice.",
+        "- **«Segnalate dai controlli»:** per Verice conta quello che i suoi controlli hanno intercettato e marcato o "
+        "scartato (citazioni non riscontrate negli estratti, valori non trovati nella tabella citata, conflitti con "
+        "una parte da verificare), non invenzioni arrivate all'utente senza avviso; il dettaglio è nel JSON, sotto "
+        "`segnalazioni`. Il braccio nudo non ha controlli: per lui conta solo i dati inventati sulle trappole e i "
+        "file citati che non esistono. I due numeri non sono confrontabili.",
         "",
         "## Risultati aggregati (Nudo vs Verice)",
         "",
-        "| Modello | Braccio | Recall | Astensione `c4` | Falsi positivi | Cit./Span inventati | Conflitti (Conf./Da ver.) | Schema vinc. | Tempo tot. | Eval token | tok/s medio |",
+        "| Modello | Braccio | Recall | Astensione `c4` | Falsi positivi | Segnalate dai controlli | Conflitti (Conf./Da ver.) | Schema vinc. | Tempo tot. | Eval token | tok/s medio |",
         "|---|---|---:|---|---:|---:|---|---:|---:|---:|---:|",
     ]
     for mod in dati["modelli"]:
@@ -1127,7 +1163,7 @@ def genera_markdown_report(dati: dict[str, Any]) -> str:
         righe += [
             f"### `{mod}`",
             "",
-            "| Caso | Braccio | Recall | Astens. | FP | Inv. | Conflitti (C/V) | Tempo | Eval tok | Note |",
+            "| Caso | Braccio | Recall | Astens. | FP | Segn. | Conflitti (C/V) | Tempo | Eval tok | Note |",
             "|---|---|---:|---|---:|---:|---|---:|---:|---|",
         ]
         for e in dati["esecuzioni"]:
@@ -1165,6 +1201,16 @@ def genera_markdown_report(dati: dict[str, Any]) -> str:
     return "\n".join(righe)
 
 
+def scegli_casi(casi: list[CasoDocAB], scelti: list[str] | None) -> list[CasoDocAB]:
+    """I casi con l'id in `scelti`, nell'ordine di sempre; tutti se `scelti` è vuoto. Un id sconosciuto è un errore."""
+    if not scelti:
+        return casi
+    ignoti = sorted(set(scelti) - {c.id for c in casi})
+    if ignoti:
+        raise ValueError(f"casi sconosciuti: {', '.join(ignoti)}; disponibili: {', '.join(c.id for c in casi)}")
+    return [c for c in casi if c.id in scelti]
+
+
 def esegui_benchmark(
     modelli: list[str],
     *,
@@ -1172,8 +1218,9 @@ def esegui_benchmark(
     cartella_tmp: Path = CARTELLA_TMP_PREDEFINITA,
     cartella_uscita: Path = CARTELLA_USCITA_PREDEFINITA,
     mantieni_tmp: bool = False,
+    casi_scelti: list[str] | None = None,
 ) -> dict[str, Any]:
-    casi = costruisci_casi()
+    casi = scegli_casi(costruisci_casi(), casi_scelti)
     motore = Motore("ollama", "Ollama", url_ollama)
     esecuzioni: list[dict[str, Any]] = []
     try:
@@ -1247,6 +1294,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work-dir", type=Path, default=CARTELLA_TMP_PREDEFINITA, help="Cartella temporanea casi.")
     parser.add_argument("--uscita", type=Path, default=CARTELLA_USCITA_PREDEFINITA, help="Cartella output misure.")
     parser.add_argument("--mantieni-tmp", action="store_true", help="Non elimina la cartella temporanea.")
+    parser.add_argument("--casi", nargs="+", default=None, help="Solo questi casi (id), per una diagnosi mirata.")
     args = parser.parse_args(argv)
     esegui_benchmark(
         args.modelli,
@@ -1254,6 +1302,7 @@ def main(argv: list[str] | None = None) -> int:
         cartella_tmp=args.work_dir,
         cartella_uscita=args.uscita,
         mantieni_tmp=args.mantieni_tmp,
+        casi_scelti=args.casi,
     )
     return 0
 

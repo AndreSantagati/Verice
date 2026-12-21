@@ -423,8 +423,9 @@ class _Base(Regia):
                 self._registra_non_riscontrata(f"[{tag}]")
         return out
 
-    def _registra_postcontrollo(self, testo: str, blocchi: list[dict]) -> str:
-        post = DM.postcontrollo_output(testo, blocchi)
+    def _registra_postcontrollo(self, testo: str, blocchi: list[dict], testi_noti=()) -> str:
+        """`testi_noti`: testi i cui numeri valgono come fonte nei confronti con una tabella (la bozza in revisione)."""
+        post = DM.postcontrollo_output(testo, blocchi, testi_noti=testi_noti)
         ver = post["verifica_strutturata"]
         for c in post["citazioni_non_riscontrate"]:
             self._registra_non_riscontrata(c)
@@ -1201,15 +1202,18 @@ class RevisoreBozza(_Base):
             if not rif and not ancore_strutt:
                 raise ValueError(f"rilievo {n}: ancoralo ai documenti del prodotto citando almeno una frase (S..) "
                                  "o un blocco ([B..]/[T..]/[IMG..]) in 'problema', 'correzione' o 'fonti_id'")
-            problema_ctrl = self._registra_postcontrollo(problema, blocchi)
-            correzione_ctrl = self._registra_postcontrollo(correzione, blocchi)
+            # Il problema descrive la bozza: i suoi numeri vengono da lì, non dalla tabella con cui si confronta.
+            noti = (self.bozza,) if isinstance(self.bozza, str) else ()
+            problema_ctrl = self._registra_postcontrollo(problema, blocchi, noti)
+            correzione_ctrl = self._registra_postcontrollo(correzione, blocchi, noti)
             out.append({"tipo": r["tipo"], "problema": problema_ctrl, "correzione": correzione_ctrl,
                         "frasi": list(dict.fromkeys(rif)), "fonti_id": fid_ok})
         giudizio = o.get("giudizio")
         if not isinstance(giudizio, str) or not giudizio.strip():
             raise ValueError("'giudizio' è una frase sulla sezione")
         self._riferimenti(giudizio, ammesse, "giudizio")
-        giudizio_ctrl = self._registra_postcontrollo(giudizio, blocchi)
+        giudizio_ctrl = self._registra_postcontrollo(giudizio, blocchi,
+                                                     (self.bozza,) if isinstance(self.bozza, str) else ())
         return {"rilievi": out, "giudizio": giudizio_ctrl}
 
     def sezione(self, k: int, titolo: str, trovata: dict | None, controlli: list[dict]) -> dict:

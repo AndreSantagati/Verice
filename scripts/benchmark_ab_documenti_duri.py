@@ -6,10 +6,13 @@ Protocollo e soglie: docs/misure/ab_documenti_duri/README.md, scritti prima di m
     python scripts/benchmark_ab_documenti_duri.py --serie sviluppo --uscita <cartella>
     python scripts/benchmark_ab_documenti_duri.py --congela
     python scripts/benchmark_ab_documenti_duri.py --serie prova
+    python scripts/benchmark_ab_documenti_duri.py --serie prova2          # Fase 7c, con il braccio «verice_prima»
+    python scripts/benchmark_ab_documenti_duri.py --serie prova2_lunghi   # Fase 7c, solo verice e verice_prima
+    python scripts/benchmark_ab_documenti_duri.py --correzione-7c prova2 prova2_lunghi
 
 Ogni esecuzione (modello, caso, braccio) si aggiunge a `esecuzioni.jsonl` nella cartella di uscita: se il giro
-si interrompe, lo stesso comando riparte da dove era. La serie «prova» parte solo se le impronte dei casi
-coincidono con quelle congelate in `impronte.json`.
+si interrompe, lo stesso comando riparte da dove era, e rifà le esecuzioni cadute. Le serie «prova*» partono solo
+se le impronte dei casi coincidono con quelle congelate in `impronte.json`.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -34,6 +38,7 @@ if str(_QUI) not in sys.path:
 
 import benchmark_ab_documenti as ABD  # noqa: E402
 import casi_documenti_duri as G  # noqa: E402
+from verice import documenti_mirati as DM  # noqa: E402
 
 MODELLI_PREDEFINITI = ("qwen3.5:4b", "qwen3.5:9b", "qwen4:35b-a3b-q4_K_M")
 RIFERIMENTO_PREDEFINITO = "qwen4:35b-a3b-q4_K_M"
@@ -42,7 +47,22 @@ FILE_IMPRONTE = CARTELLA_MISURE / "impronte.json"
 FINESTRA_MAX = 32768
 # Misurato sulla serie prova (21/12/2026, tokenizzatore qwen3.5): 4,11-4,14 caratteri per token. 3,5 lascia margine.
 CARATTERI_PER_TOKEN = 3.5
-BRACCI = ("nudo", "verice")
+# verice_prima (Fase 7c): Verice senza l'estratto delle tabelle per righe e senza il controllo sulle assenze, solo
+# sui casi lunghi, per il confronto appaiato «Verice dopo contro Verice prima» sulle stesse frasi.
+BRACCI = ("nudo", "verice", "verice_prima")
+BRACCI_SOLO_LUNGA = frozenset({"verice_prima"})
+# Bracci di una serie quando non si sceglie con --bracci: la prova della 7b resta com'era. prova2_lunghi serve solo
+# al confronto Verice dopo/prima della 7c.
+BRACCI_PREDEFINITI = {"prova2": BRACCI, "prova2_lunghi": ("verice", "verice_prima")}
+BRACCI_BASE = ("nudo", "verice")
+# Modelli di una serie quando non si sceglie con --modelli: la regola della 7c riguarda il 9B e il 35B.
+MODELLI_PREDEFINITI_SERIE = {"prova2_lunghi": ("qwen3.5:9b", "qwen4:35b-a3b-q4_K_M")}
+# Un braccio che solleva un'eccezione (timeout del server, per esempio) si riprova una volta: dipende solo
+# dall'eccezione, mai dall'esito. Se cade anche la seconda volta il caso esce dai confronti appaiati.
+TENTATIVI = 2
+# Il primo caricamento di un modello grande può superare il timeout di una chiamata (21/12/2026: 35B in timeout a
+# 300 s alla prima chiamata della serie di sviluppo): si carica prima, con la finestra del braccio Verice.
+TIMEOUT_PRECARICA_S = 900.0
 # Versione del braccio nudo: 2 = documenti con le righe delle tabelle e formato di risposta esplicito;
 # 3 = tetto di uscita a 8192 token (con 2048 le uscite di 4B e 9B si fermavano a metà).
 VERSIONE_NUDO = 3
@@ -60,6 +80,9 @@ _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 SOGLIA_RECALL_PUNTI = 10.0
 SOGLIA_FP_PUNTI = 5.0
 SOGLIA_P = 0.05
+# Fase 7c, scritte nel README prima della misura: la correzione funziona se, sulla fascia lunga, i falsi positivi di
+# Verice dopo calano rispetto a Verice prima con p < SOGLIA_P e gli errori trovati non calano di più di 5 punti.
+SOGLIA_CALO_RECALL_CORREZIONE = 5.0
 TARATURA_RIFERIMENTO_MAX = 85.0
 TARATURA_PICCOLO_MIN = 20.0
 
@@ -150,32 +173,82 @@ def leggi_jsonl(percorso: Path) -> list[dict[str, Any]]:
     return [json.loads(r) for r in percorso.read_text(encoding="utf-8").splitlines() if r.strip()]
 
 
+def _chiave(r: dict[str, Any]) -> tuple[str, str, str]:
+    return r["modello"], r["caso"], r["braccio"]
+
+
+def ultimi_record(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Un record per (modello, caso, braccio): l'ultimo del file, ma uno riuscito vince su uno caduto. I record caduti
+    restano nel jsonl per la storia; quando la stessa cella è stata rifatta, l'analisi usa quella rifatta."""
+    scelti: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for r in records:
+        prima = scelti.get(_chiave(r))
+        if prima is None or not r.get("errore") or prima.get("errore"):
+            scelti[_chiave(r)] = r
+    return list(scelti.values())
+
+
 def controlla_impronte(serie: str, casi: list[G.CasoDuro], file_impronte: Path = FILE_IMPRONTE) -> str:
     attuale = G.impronta(casi)
-    if serie != "prova":
+    if not serie.startswith("prova"):
         return attuale
     if not file_impronte.exists():
-        raise SystemExit("la serie «prova» non è congelata: lancia prima --congela e salva impronte.json")
-    congelata = json.loads(file_impronte.read_text(encoding="utf-8")).get("prova")
+        raise SystemExit(f"la serie «{serie}» non è congelata: lancia prima --congela e salva impronte.json")
+    congelata = json.loads(file_impronte.read_text(encoding="utf-8")).get(serie)
+    if congelata is None:
+        raise SystemExit(f"la serie «{serie}» non è congelata: lancia prima --congela e salva impronte.json")
     if congelata != attuale:
-        raise SystemExit("i casi della prova non coincidono con quelli congelati: il generatore è cambiato dopo "
-                         "il congelamento. Servono semi nuovi, non gli stessi.")
+        raise SystemExit(f"i casi della serie «{serie}» non coincidono con quelli congelati: il generatore è "
+                         "cambiato dopo il congelamento. Servono semi nuovi, non gli stessi.")
     return attuale
 
 
 def congela(file_impronte: Path = FILE_IMPRONTE) -> dict[str, Any]:
-    dati = {
-        "versione_generatore": G.VERSIONE_GENERATORE,
-        "data_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "commit": ABD._commit_corrente(),
-        **{serie: G.impronta(G.genera_serie(serie)) for serie in G.SEMI},
-    }
+    """Aggiunge a `impronte.json` le serie che mancano e non riscrive quelle già congelate: se un'impronta scritta non
+    coincide con i casi di oggi, il generatore è cambiato e si ferma senza scrivere niente."""
+    esistenti: dict[str, Any] = {}
+    if file_impronte.exists():
+        esistenti = json.loads(file_impronte.read_text(encoding="utf-8"))
+    if esistenti and esistenti.get("versione_generatore") != G.VERSIONE_GENERATORE:
+        raise SystemExit(f"impronte.json è della versione {esistenti.get('versione_generatore')} del generatore, "
+                         f"non della {G.VERSIONE_GENERATORE}: servono semi nuovi e un file nuovo.")
+    attuali = {serie: G.impronta(G.genera_serie(serie)) for serie in G.SEMI}
+    diverse = [s for s, imp in attuali.items() if s in esistenti and esistenti[s] != imp]
+    if diverse:
+        raise SystemExit(f"impronte diverse da quelle congelate per {', '.join(diverse)}: il generatore è cambiato "
+                         "dopo il congelamento. Niente è stato scritto.")
+    nuove = [s for s in attuali if s not in esistenti]
+    if esistenti and not nuove:
+        return esistenti
+    quando = {"data_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "commit": ABD._commit_corrente()}
+    if not esistenti:
+        dati = {"versione_generatore": G.VERSIONE_GENERATORE, **quando, **attuali}
+    else:
+        dati = dict(esistenti)
+        aggiunte = dict(dati.get("aggiunte") or {})
+        for s in nuove:
+            dati[s] = attuali[s]
+            aggiunte[s] = quando
+        dati["aggiunte"] = aggiunte
     file_impronte.parent.mkdir(parents=True, exist_ok=True)
     file_impronte.write_text(json.dumps(dati, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return dati
 
 
 # ---------- Esecuzione ----------
+
+@contextmanager
+def verice_senza_correzioni_7c():
+    """Il braccio «Verice prima»: niente estratto delle tabelle per righe, niente controllo sulle assenze. Gli
+    interruttori tornano come erano anche se l'esecuzione cade."""
+    prima = (DM.ESTRATTO_TABELLE_PER_RIGHE, ABD.RFA.RevisoreBozza.CONTROLLO_ASSENZE)
+    DM.ESTRATTO_TABELLE_PER_RIGHE = False
+    ABD.RFA.RevisoreBozza.CONTROLLO_ASSENZE = False
+    try:
+        yield
+    finally:
+        DM.ESTRATTO_TABELLE_PER_RIGHE, ABD.RFA.RevisoreBozza.CONTROLLO_ASSENZE = prima
+
 
 def esegui_una(motore, modello: str, cd: G.CasoDuro, braccio: str, cartella: Path) -> dict[str, Any]:
     catturato: dict[str, str] = {}
@@ -184,18 +257,27 @@ def esegui_una(motore, modello: str, cd: G.CasoDuro, braccio: str, cartella: Pat
         catturato["testo"] = testo or ""
         return G.valuta_affermazioni(testo or "", cd.verita)
 
-    inizio = time.monotonic()
-    errore = ""
-    try:
-        if braccio == "nudo":
-            res = ABD.esegui_braccio_nudo(motore, modello, cd.caso, valutatore=valutatore,
-                                          finestra=finestra_nudo(cd.caso), estrai=estrai_con_righe,
-                                          prompt_sistema=PROMPT_NUDO, max_token=MAX_TOKEN_NUDO)
-        else:
-            res = ABD.esegui_braccio_verice(motore, modello, cd.caso, cartella, valutatore=valutatore)
-    except Exception as exc:  # noqa: BLE001 — un braccio che cade conta come uscita vuota, e si dice
-        errore = f"{type(exc).__name__}: {exc}"[:300]
-        res = {"tempo_s": round(time.monotonic() - inizio, 2), "metriche": G.valuta_affermazioni("", cd.verita)}
+    errori: list[str] = []
+    res: dict[str, Any] = {}
+    for _ in range(TENTATIVI):
+        catturato.clear()
+        inizio = time.monotonic()
+        try:
+            if braccio == "nudo":
+                res = ABD.esegui_braccio_nudo(motore, modello, cd.caso, valutatore=valutatore,
+                                              finestra=finestra_nudo(cd.caso), estrai=estrai_con_righe,
+                                              prompt_sistema=PROMPT_NUDO, max_token=MAX_TOKEN_NUDO)
+            elif braccio == "verice_prima":
+                with verice_senza_correzioni_7c():
+                    res = ABD.esegui_braccio_verice(motore, modello, cd.caso, cartella, valutatore=valutatore)
+            else:
+                res = ABD.esegui_braccio_verice(motore, modello, cd.caso, cartella, valutatore=valutatore)
+            break
+        except Exception as exc:  # noqa: BLE001 — un braccio che cade si riprova una volta, poi conta come caduto
+            errori.append(f"{type(exc).__name__}: {exc}"[:300])
+            res = {"tempo_s": round(time.monotonic() - inizio, 2), "metriche": G.valuta_affermazioni("", cd.verita)}
+    riuscito = len(errori) < TENTATIVI
+    errore = "" if riuscito else errori[-1]
     return {
         "modello": modello,
         "caso": cd.caso.id,
@@ -210,10 +292,30 @@ def esegui_una(motore, modello: str, cd: G.CasoDuro, braccio: str, cartella: Pat
         "max_token": res.get("max_token"),
         "stato_regia": res.get("stato_regia"),
         "chiamate": res.get("chiamate"),
+        "assenze_smentite": res.get("assenze_smentite"),
+        "assenze_annotate": res.get("assenze_annotate"),
         "errore": errore,
+        "tentativi": len(errori) + (1 if riuscito else 0),
+        "errore_primo_tentativo": errori[0] if errori else "",
         "metriche": res["metriche"],
         "testo": catturato.get("testo", ""),
     }
+
+
+def precarica(motore, modello: str) -> float | None:
+    """Carica `modello` con la finestra del braccio Verice prima del primo caso, perché il caricamento non mangi il
+    timeout di una chiamata. Secondi impiegati, o None se non ci è riuscito: non ferma mai la serie."""
+    inizio = time.monotonic()
+    try:
+        ABD.chat_completa(motore, modello, [{"role": "user", "content": "Rispondi: ok"}], temperatura=0.0,
+                          max_token=1, finestra=ABD.FINESTRA_BENCH, tetto_finestra=ABD.FINESTRA_BENCH,
+                          timeout=TIMEOUT_PRECARICA_S, ragionamento=False)
+    except Exception as exc:  # noqa: BLE001 — se il caricamento non riesce, ci provano le esecuzioni
+        print(f"  caricamento di {modello} non riuscito: {type(exc).__name__}: {exc}"[:300], flush=True)
+        return None
+    secondi = round(time.monotonic() - inizio, 1)
+    print(f"  {modello} caricato in {secondi} s", flush=True)
+    return secondi
 
 
 def esegui_serie(
@@ -225,7 +327,11 @@ def esegui_serie(
     cartella_tmp: Path,
     riferimento: str,
     file_impronte: Path = FILE_IMPRONTE,
+    bracci: list[str] | tuple[str, ...] | None = None,
+    fasce: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
+    """`bracci` e `fasce` restringono che cosa si esegue (sviluppo); l'impronta resta quella della serie intera."""
+    bracci = tuple(bracci or BRACCI_PREDEFINITI.get(serie, BRACCI_BASE))
     casi = G.genera_serie(serie)
     impronta = controlla_impronte(serie, casi, file_impronte)
     pesi = impronte_pesi(url, modelli)
@@ -235,28 +341,34 @@ def esegui_serie(
     for r in fatti:
         if r.get("impronta_casi") != impronta:
             raise SystemExit(f"{jsonl} contiene esecuzioni su casi diversi: usa un'altra cartella di uscita")
-    chiavi = {(r["modello"], r["caso"], r["braccio"]) for r in fatti if valida(r)}
+    chiavi = {_chiave(r) for r in fatti if valida(r) and not r.get("errore")}
     motore = ABD.Motore("ollama", "Ollama", url)
     cartelle = ABD.materializza_casi([cd.caso for cd in casi], cartella_tmp)
     try:
         for modello in modelli:
             print(f"\n=== {modello} ===", flush=True)
+            da_fare = [(cd, braccio) for cd in casi if not fasce or cd.fascia in fasce for braccio in bracci
+                       if (modello, cd.caso.id, braccio) not in chiavi
+                       and not (braccio in BRACCI_SOLO_LUNGA and cd.fascia != "lunga")]
+            if not da_fare:
+                continue
             try:
-                for cd in casi:
-                    for braccio in BRACCI:
-                        if (modello, cd.caso.id, braccio) in chiavi:
-                            continue
-                        print(f"  {cd.caso.id} {braccio}...", end=" ", flush=True)
-                        rec = esegui_una(motore, modello, cd, braccio, cartelle[cd.caso.id])
-                        rec |= {"impronta_casi": impronta, "impronta_pesi": pesi[modello],
-                                "data_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-                        m = rec["metriche"]
-                        print(f"errori {m['errori_trovati']}/{m['errori_totali']} fp {m['falsi_positivi']}/"
-                              f"{m['corrette_totali']} ast {m['astensioni']}/{m['assenti_totali']} "
-                              f"({rec['tempo_s']} s){' ERRORE ' + rec['errore'] if rec['errore'] else ''}",
-                              flush=True)
-                        with jsonl.open("a", encoding="utf-8") as f:
-                            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                precarica(motore, modello)
+                for cd, braccio in da_fare:
+                    print(f"  {cd.caso.id} {braccio}...", end=" ", flush=True)
+                    rec = esegui_una(motore, modello, cd, braccio, cartelle[cd.caso.id])
+                    rec |= {"impronta_casi": impronta, "impronta_pesi": pesi[modello],
+                            "data_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+                    m = rec["metriche"]
+                    assenze = f"assenze smentite {rec['assenze_smentite']} " if rec["assenze_smentite"] else ""
+                    print(f"errori {m['errori_trovati']}/{m['errori_totali']} fp {m['falsi_positivi']}/"
+                          f"{m['corrette_totali']} ast {m['astensioni']}/{m['assenti_totali']} "
+                          f"{assenze}"
+                          f"({rec['tempo_s']} s){' al 2° tentativo' if rec['tentativi'] > 1 else ''}"
+                          f"{' ERRORE ' + rec['errore'] if rec['errore'] else ''}",
+                          flush=True)
+                    with jsonl.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             finally:
                 ABD.scarica_modello(motore, modello, timeout=10.0)
     finally:
@@ -265,7 +377,7 @@ def esegui_serie(
     # Ogni uscita si rivaluta dal testo salvato con il correttore attuale; i record del nudo di una versione
     # precedente restano nel file per la storia, ma non entrano nell'analisi.
     verita = {cd.caso.id: cd.verita for cd in casi}
-    esecuzioni = [r for r in leggi_jsonl(jsonl) if r["modello"] in modelli and valida(r)]
+    esecuzioni = ultimi_record([r for r in leggi_jsonl(jsonl) if r["modello"] in modelli and valida(r)])
     for r in esecuzioni:
         r["metriche"] = G.valuta_affermazioni(r.get("testo") or "", verita[r["caso"]])
     dati = {
@@ -282,7 +394,7 @@ def esegui_serie(
                   "verita": [{"id": v.id, "tipo": v.tipo, "attesa": v.attesa, "frase": v.frase,
                               "riga_tabella": v.riga_tabella, "caratteri_prima": v.caratteri_prima}
                              for v in cd.verita]} for cd in casi],
-        **analizza(esecuzioni, modelli, riferimento),
+        **analizza(esecuzioni, modelli, riferimento, oltre_soglia=frasi_oltre_soglia(casi)),
     }
     (cartella_uscita / "risultati.json").write_text(
         json.dumps(dati, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -317,15 +429,25 @@ def _conta(esecuzioni: list[dict[str, Any]], filtro=lambda e, r: True) -> dict[s
 
 
 def _esiti_per_frase(esecuzioni: list[dict[str, Any]], modello: str, braccio: str) -> dict[tuple, str]:
+    """Esiti per (caso, frase) delle esecuzioni riuscite: una caduta non è un'uscita vuota del modello."""
     return {(r["caso"], e["id"]): e["esito"] for r in esecuzioni
-            if r["modello"] == modello and r["braccio"] == braccio for e in r["metriche"]["esiti"]}
+            if r["modello"] == modello and r["braccio"] == braccio and not r.get("errore")
+            for e in r["metriche"]["esiti"]}
+
+
+def _casi_caduti(esecuzioni: list[dict[str, Any]], *lati: tuple[str, str]) -> list[str]:
+    """«caso: modello braccio» per ogni esecuzione caduta di uno dei lati del confronto."""
+    return sorted(f"{r['caso']}: {r['modello']} {r['braccio']}" for r in esecuzioni
+                  if r.get("errore") and (r["modello"], r["braccio"]) in lati)
 
 
 def confronta(esecuzioni, a: tuple[str, str], b: tuple[str, str]) -> dict[str, Any]:
-    """Confronto appaiato frase per frase: `a` è il candidato, `b` il termine di paragone."""
+    """Confronto appaiato frase per frase: `a` è il candidato, `b` il termine di paragone. Un caso in cui uno dei due
+    bracci è caduto esce dal confronto e si elenca in `casi_esclusi`."""
     ea, eb = _esiti_per_frase(esecuzioni, *a), _esiti_per_frase(esecuzioni, *b)
     comuni = sorted(set(ea) & set(eb))
-    out: dict[str, Any] = {"a": f"{a[0]} {a[1]}", "b": f"{b[0]} {b[1]}"}
+    out: dict[str, Any] = {"a": f"{a[0]} {a[1]}", "b": f"{b[0]} {b[1]}",
+                           "casi_esclusi": _casi_caduti(esecuzioni, a, b)}
     for nome, positivo, attese in (("errori", "trovato", ("trovato", "segnalato_senza_valore", "mancato")),
                                    ("falsi_positivi", "falso_positivo",
                                     ("falso_positivo", "segnalazione_debole", "ok"))):
@@ -346,7 +468,40 @@ def confronta(esecuzioni, a: tuple[str, str], b: tuple[str, str]) -> dict[str, A
     return out
 
 
-def analizza(esecuzioni: list[dict[str, Any]], modelli: list[str], riferimento: str) -> dict[str, Any]:
+def frasi_oltre_soglia(casi: list[G.CasoDuro]) -> set[tuple[str, str]]:
+    """(caso, frase) la cui riga sta oltre i caratteri della tabella che entravano nel budget di un passo."""
+    return {(cd.caso.id, v.id) for cd in casi for v in cd.verita
+            if v.caratteri_prima > G.SOGLIA_CARATTERI_TABELLA}
+
+
+def confronta_correzione(esecuzioni: list[dict[str, Any]], modello: str,
+                         oltre_soglia: set[tuple[str, str]] | frozenset = frozenset()) -> dict[str, Any]:
+    """Fase 7c: Verice dopo contro Verice prima sulle stesse frasi (i casi lunghi, dove gira «verice_prima»).
+    Regola scritta prima: falsi positivi in calo con p < SOGLIA_P, errori trovati in calo al massimo di
+    SOGLIA_CALO_RECALL_CORREZIONE punti."""
+    out = confronta(esecuzioni, (modello, "verice"), (modello, "verice_prima"))
+    out.pop("migliora", None)
+    ea = _esiti_per_frase(esecuzioni, modello, "verice")
+    eb = _esiti_per_frase(esecuzioni, modello, "verice_prima")
+    corrette = [k for k in sorted(set(ea) & set(eb)) if ea[k] in ("falso_positivo", "segnalazione_debole", "ok")]
+    for nome, dentro in (("oltre_soglia", True), ("entro_soglia", False)):
+        k = [x for x in corrette if (x in oltre_soglia) == dentro]
+        out[f"fp_{nome}"] = {"frasi": len(k), "dopo": sum(ea[x] == "falso_positivo" for x in k),
+                             "prima": sum(eb[x] == "falso_positivo" for x in k)}
+    casi = {c for c, _ in set(ea) & set(eb)}
+    for nome, braccio in (("dopo", "verice"), ("prima", "verice_prima")):
+        sel = [r for r in esecuzioni if r["modello"] == modello and r["braccio"] == braccio and r["caso"] in casi]
+        out[f"assenze_smentite_{nome}"] = sum(int(r.get("assenze_smentite") or 0) for r in sel)
+        out[f"assenze_annotate_{nome}"] = sum(int(r.get("assenze_annotate") or 0) for r in sel)
+    fp, e = out["falsi_positivi"], out["errori"]
+    if e["frasi"] and fp["frasi"]:
+        out["funziona"] = (fp["solo_b"] > fp["solo_a"] and fp["p"] < SOGLIA_P
+                           and out["delta_recall_punti"] >= -SOGLIA_CALO_RECALL_CORREZIONE)
+    return out
+
+
+def analizza(esecuzioni: list[dict[str, Any]], modelli: list[str], riferimento: str,
+             oltre_soglia: set[tuple[str, str]] | frozenset = frozenset()) -> dict[str, Any]:
     aggregato, per_tipo, per_fascia = {}, {}, {}
     for m in modelli:
         for b in BRACCI:
@@ -354,23 +509,28 @@ def analizza(esecuzioni: list[dict[str, Any]], modelli: list[str], riferimento: 
             if not sel:
                 continue
             chiave = f"{m} | {b}"
-            aggregato[chiave] = _conta(sel) | {
+            riuscite = [r for r in sel if not r.get("errore")]  # le cadute si contano a parte, non come uscite vuote
+            aggregato[chiave] = _conta(riuscite) | {
                 "esecuzioni": len(sel),
                 "tempo_totale_s": round(sum(r.get("tempo_s") or 0 for r in sel), 1),
                 "errori_esecuzione": sum(bool(r.get("errore")) for r in sel),
-                "regia_non_verificata": sum(1 for r in sel if b == "verice" and r.get("stato_regia") != "verificato"),
+                "regia_non_verificata": sum(1 for r in sel
+                                            if b.startswith("verice") and r.get("stato_regia") != "verificato"),
                 "prompt_tokens_max": max((r.get("prompt_tokens") or 0) for r in sel),
                 "finestra_max": max((r.get("finestra") or 0) for r in sel),
             }
-            per_tipo[chiave] = {t: _conta(sel, lambda e, r, t=t: e["tipo"] == t) for t in G.DESCRIZIONE_TIPI}
-            per_fascia[chiave] = {f: _conta(sel, lambda e, r, f=f: r["fascia"] == f) for f in G.FASCE}
+            per_tipo[chiave] = {t: _conta(riuscite, lambda e, r, t=t: e["tipo"] == t) for t in G.DESCRIZIONE_TIPI}
+            per_fascia[chiave] = {f: _conta(riuscite, lambda e, r, f=f: r["fascia"] == f) for f in G.FASCE}
     confronti = []
     for m in modelli:
         if m == riferimento:
             continue
-        confronti.append({"tipo": "principale"} | confronta(esecuzioni, (m, "verice"), (m, "nudo")))
-        if riferimento in modelli:
+        if f"{m} | verice" in aggregato and f"{m} | nudo" in aggregato:
+            confronti.append({"tipo": "principale"} | confronta(esecuzioni, (m, "verice"), (m, "nudo")))
+        if f"{m} | verice" in aggregato and f"{riferimento} | nudo" in aggregato:
             confronti.append({"tipo": "secondario"} | confronta(esecuzioni, (m, "verice"), (riferimento, "nudo")))
+    correzione = [{"modello": m} | confronta_correzione(esecuzioni, m, oltre_soglia) for m in modelli
+                  if f"{m} | verice" in aggregato and f"{m} | verice_prima" in aggregato]
     taratura = {}
     rif = aggregato.get(f"{riferimento} | nudo")
     piccolo = aggregato.get(f"{modelli[0]} | nudo") if modelli else None
@@ -383,7 +543,54 @@ def analizza(esecuzioni: list[dict[str, Any]], modelli: list[str], riferimento: 
                    and piccolo["recall"] is not None and piccolo["recall"] > TARATURA_PICCOLO_MIN),
         }
     return {"aggregato": aggregato, "per_tipo": per_tipo, "per_fascia": per_fascia, "confronti": confronti,
-            "taratura": taratura}
+            "correzione_7c": correzione, "taratura": taratura}
+
+
+def correzione_7c_unita(serie: list[str], cartelle: list[Path] | None = None,
+                        file_impronte: Path = FILE_IMPRONTE) -> dict[str, Any]:
+    """Regola della 7c sui casi lunghi di più serie insieme (prova2 e prova2_lunghi): ogni serie dev'essere
+    congelata, i record si prendono dalla sua cartella con l'impronta giusta e si rivalutano con il correttore
+    attuale, come in `esegui_serie`."""
+    cartelle = cartelle or [CARTELLA_MISURE / s for s in serie]
+    if len(cartelle) != len(serie):
+        raise SystemExit("servono tante cartelle quante serie, nello stesso ordine")
+    esecuzioni: list[dict[str, Any]] = []
+    oltre: set[tuple[str, str]] = set()
+    fonti = []
+    for nome, cartella in zip(serie, cartelle):
+        casi = G.genera_serie(nome)
+        impronta = controlla_impronte(nome, casi, file_impronte)
+        verita = {cd.caso.id: cd.verita for cd in casi}
+        record = ultimi_record([r for r in leggi_jsonl(cartella / "esecuzioni.jsonl")
+                                if r.get("impronta_casi") == impronta and valida(r)
+                                and r["braccio"] in ("verice", "verice_prima")])
+        for r in record:
+            r["metriche"] = G.valuta_affermazioni(r.get("testo") or "", verita[r["caso"]])
+        esecuzioni += record
+        oltre |= frasi_oltre_soglia(casi)
+        fonti.append({"serie": nome, "impronta_casi": impronta, "cartella": cartella.as_posix(),
+                      "casi_lunghi": sum(cd.fascia == "lunga" for cd in casi), "esecuzioni": len(record)})
+    modelli = sorted({r["modello"] for r in esecuzioni if r["braccio"] == "verice"}
+                     & {r["modello"] for r in esecuzioni if r["braccio"] == "verice_prima"})
+    return {"data_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "commit": ABD._commit_corrente(),
+            "versione_generatore": G.VERSIONE_GENERATORE, "fonti": fonti,
+            "correzione_7c": [{"modello": m} | confronta_correzione(esecuzioni, m, oltre) for m in modelli]}
+
+
+def scrivi_correzione_7c(dati: dict[str, Any], cartella_uscita: Path) -> Path:
+    cartella_uscita.mkdir(parents=True, exist_ok=True)
+    (cartella_uscita / "correzione_7c.json").write_text(json.dumps(dati, ensure_ascii=False, indent=2) + "\n",
+                                                         encoding="utf-8")
+    righe = ["# Fase 7c: Verice dopo contro Verice prima, casi lunghi di più serie", "",
+             f"- **Data (UTC):** {dati['data_utc']} · **commit:** `{dati['commit']}` · **generatore:** versione "
+             f"{dati['versione_generatore']}"]
+    righe += [f"- **{f['serie']}:** {f['casi_lunghi']} casi lunghi, {f['esecuzioni']} esecuzioni lette da "
+              f"`{f['cartella']}`, impronta `{f['impronta_casi']}`" for f in dati["fonti"]]
+    righe += ["- Protocollo e soglie: `docs/misure/ab_documenti_duri/README.md`, sezione «Fase 7c».", ""]
+    righe += _righe_correzione_7c(dati["correzione_7c"]) + [""]
+    md = cartella_uscita / "correzione_7c.md"
+    md.write_text("\n".join(righe), encoding="utf-8")
+    return md
 
 
 # ---------- Report ----------
@@ -407,6 +614,37 @@ def _ram(gib: Any) -> str:
         return "?"
 
 
+def _nota_esclusi(confronti: list[dict[str, Any]]) -> list[str]:
+    esclusi = sorted({x for c in confronti for x in c.get("casi_esclusi") or ()})
+    if not esclusi:
+        return []
+    return ["", f"Esclusi dai confronti appaiati, perché il braccio è caduto anche al secondo tentativo: "
+                f"{'; '.join(esclusi)}."]
+
+
+def _righe_correzione_7c(lista: list[dict[str, Any]]) -> list[str]:
+    righe = ["| Modello | Falsi positivi: dopo/prima (solo dopo/solo prima) | p | Oltre il taglio: dopo/prima | "
+             "Entro il taglio: dopo/prima | Errori: dopo/prima (solo dopo/solo prima) | p | Δ recall | "
+             "Assenze smentite (annotate) | La correzione funziona? |",
+             "|---|---|---:|---|---|---|---:|---:|---|---|"]
+    for c in lista:
+        e, fp, o, i = c["errori"], c["falsi_positivi"], c["fp_oltre_soglia"], c["fp_entro_soglia"]
+        esito = "—" if "funziona" not in c else ("sì" if c["funziona"] else "no")
+        righe.append(
+            f"| `{c['modello']}` | {fp['a']}/{fp['b']} su {fp['frasi']} ({fp['solo_a']}/{fp['solo_b']}) | "
+            f"{_p(fp['p'])} | {o['dopo']}/{o['prima']} su {o['frasi']} | "
+            f"{i['dopo']}/{i['prima']} su {i['frasi']} | "
+            f"{e['a']}/{e['b']} su {e['frasi']} ({e['solo_a']}/{e['solo_b']}) | {_p(e['p'])} | "
+            f"{_f(c.get('delta_recall_punti'))} | {c['assenze_smentite_dopo']} ({c['assenze_annotate_dopo']}) | "
+            f"{esito} |")
+    righe += ["", f"Regola scritta prima: la correzione funziona se i falsi positivi calano con p < {SOGLIA_P} "
+                  f"e gli errori trovati non calano di più di {SOGLIA_CALO_RECALL_CORREZIONE:.0f} punti. «Oltre "
+                  f"il taglio»: frasi la cui riga sta oltre i primi {G.SOGLIA_CARATTERI_TABELLA} caratteri della "
+                  "tabella. «Assenze smentite»: quante volte il controllo sulle assenze è scattato con Verice "
+                  "dopo; fra parentesi quelle lasciate nel testo con un'annotazione dopo il primo rifiuto."]
+    return righe + _nota_esclusi(lista)
+
+
 def genera_report(d: dict[str, Any]) -> str:
     righe = [
         f"# A/B «Revisiona bozza», casi difficili — serie {d['serie']}",
@@ -421,7 +659,7 @@ def genera_report(d: dict[str, Any]) -> str:
         "`docs/misure/ab_documenti_duri/README.md`.",
         "",
     ]
-    if d["serie"] != "prova":
+    if not d["serie"].startswith("prova"):
         righe += ["> Serie di sviluppo: serve a tarare e a fare diagnosi. I numeri non sono l'esito della prova.", ""]
     righe += ["## Risultati", "",
               "| Modello | Braccio | Errori trovati | Falsi positivi | Segnalazioni deboli | Assenti giusti | Ambigue | "
@@ -461,7 +699,7 @@ def genera_report(d: dict[str, Any]) -> str:
     for chiave, fasce in d["per_fascia"].items():
         m, b = chiave.split(" | ")
         celle = [f"{c['errori_trovati']}/{c['errori_totali']}, {c['falsi_positivi']}/{c['corrette_totali']}"
-                 for c in fasce.values()]
+                 if c["errori_totali"] or c["corrette_totali"] else "—" for c in fasce.values()]
         righe.append(f"| `{m}` | {b} | " + " | ".join(celle) + " |")
     righe += ["", "## Confronti appaiati (stesse frasi, test dei segni esatto)", "",
               "| Tipo | Candidato | Paragone | Errori: cand./parag. (solo cand./solo parag.) | p | "
@@ -477,6 +715,10 @@ def genera_report(d: dict[str, Any]) -> str:
     righe += ["", f"Regola scritta prima: Verice migliora il modello se il recall sale di almeno "
                   f"{SOGLIA_RECALL_PUNTI:.0f} punti con p < {SOGLIA_P} e i falsi positivi non salgono di più di "
                   f"{SOGLIA_FP_PUNTI:.0f} punti."]
+    righe += _nota_esclusi(d["confronti"])
+    if d.get("correzione_7c"):
+        righe += ["", "## Fase 7c: Verice dopo contro Verice prima (casi lunghi, stesse frasi)", ""]
+        righe += _righe_correzione_7c(d["correzione_7c"])
     t = d.get("taratura") or {}
     if t:
         righe += ["", "## Taratura", "",
@@ -496,20 +738,33 @@ def genera_report(d: dict[str, Any]) -> str:
               "- Il braccio nudo riceve tutti i documenti come testo semplice, tabelle e fogli riga per riga, in una "
               "finestra fino a 32768 token, con un formato di risposta esplicito («Errore:», «Dato assente:»). Il "
               "braccio Verice usa la pipeline reale di «Revisiona bozza» con il solo recupero BM25.",
+              "- **verice_prima** (solo casi lunghi): lo stesso braccio senza le due correzioni della Fase 7c "
+              "(estratto delle tabelle per righe, controllo sulle assenze dichiarate).",
               ""]
     return "\n".join(righe)
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="A/B «Revisiona bozza» sui casi difficili (Fase 7b).")
+    p = argparse.ArgumentParser(description="A/B «Revisiona bozza» sui casi difficili (Fasi 7b e 7c).")
     p.add_argument("--serie", choices=sorted(G.SEMI), help="Serie da eseguire.")
-    p.add_argument("--modelli", nargs="+", default=list(MODELLI_PREDEFINITI))
+    p.add_argument("--modelli", nargs="+", default=None,
+                   help="Default: i tre modelli; per prova2_lunghi il 9B e il 35B.")
     p.add_argument("--riferimento", default=RIFERIMENTO_PREDEFINITO, help="Modello grande di paragone.")
     p.add_argument("--url", default=ABD.URL_OLLAMA_PREDEFINITO)
     p.add_argument("--uscita", type=Path, default=None, help="Cartella dei risultati (default: docs/misure/…/<serie>).")
     p.add_argument("--work-dir", type=Path, default=ABD.CARTELLA_TMP_PREDEFINITA.parent / "ab_documenti_duri_tmp")
-    p.add_argument("--congela", action="store_true", help="Scrive le impronte delle serie in impronte.json.")
+    p.add_argument("--bracci", nargs="+", choices=BRACCI, default=None,
+                   help="Bracci da eseguire (default: nudo e verice; per prova2 anche verice_prima).")
+    p.add_argument("--fasce", nargs="+", choices=sorted(G.FASCE), default=None,
+                   help="Solo i casi di queste fasce (sviluppo e diagnosi).")
+    p.add_argument("--congela", action="store_true",
+                   help="Aggiunge a impronte.json le serie non ancora congelate, senza riscrivere le altre.")
     p.add_argument("--impronte", action="store_true", help="Stampa le impronte delle serie, senza scrivere.")
+    p.add_argument("--correzione-7c", nargs="+", choices=sorted(G.SEMI), default=None, metavar="SERIE",
+                   help="Regola della 7c sui casi lunghi di queste serie insieme (es. prova2 prova2_lunghi), dalle "
+                        "esecuzioni già salvate; scrive correzione_7c.json e .md in --uscita.")
+    p.add_argument("--cartelle", nargs="+", type=Path, default=None,
+                   help="Con --correzione-7c: le cartelle delle serie, nello stesso ordine (default: docs/misure/…).")
     a = p.parse_args(argv)
     if a.impronte:
         for serie in G.SEMI:
@@ -518,10 +773,15 @@ def main(argv: list[str] | None = None) -> int:
     if a.congela:
         print(json.dumps(congela(), ensure_ascii=False, indent=2))
         return 0
+    if a.correzione_7c:
+        dati = correzione_7c_unita(a.correzione_7c, a.cartelle)
+        print(f"Salvati: {scrivi_correzione_7c(dati, a.uscita or CARTELLA_MISURE / 'correzione_7c')}")
+        return 0
     if not a.serie:
-        p.error("serve --serie, --congela o --impronte")
-    esegui_serie(a.serie, a.modelli, url=a.url, cartella_uscita=a.uscita or CARTELLA_MISURE / a.serie,
-                 cartella_tmp=a.work_dir, riferimento=a.riferimento)
+        p.error("serve --serie, --congela, --impronte o --correzione-7c")
+    modelli = a.modelli or list(MODELLI_PREDEFINITI_SERIE.get(a.serie, MODELLI_PREDEFINITI))
+    esegui_serie(a.serie, modelli, url=a.url, cartella_uscita=a.uscita or CARTELLA_MISURE / a.serie,
+                 cartella_tmp=a.work_dir, riferimento=a.riferimento, bracci=a.bracci, fasce=a.fasce)
     return 0
 
 

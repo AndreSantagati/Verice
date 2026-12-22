@@ -179,6 +179,7 @@ def test_finestra_del_nudo_basta_per_i_casi_lunghi():
 def _finti(monkeypatch, chiamate: list):
     monkeypatch.setattr(G, "SEMI", {"sviluppo": (1, 2), "prova": (101, 102)})
     monkeypatch.setattr(BD, "impronte_pesi", lambda url, modelli: {m: "sha256:finto" for m in modelli})
+    monkeypatch.setattr(BD, "precarica", lambda motore, modello: chiamate.append(("precarica", modello)) or 1.0)
     monkeypatch.setattr(BD.ABD, "scarica_modello", lambda *a, **k: None)
     monkeypatch.setattr(BD.ABD, "_hardware_pubblico", lambda: {"os": "test"})
     monkeypatch.setattr(BD.ABD, "_commit_corrente", lambda: "abc1234")
@@ -204,9 +205,11 @@ def test_ripresa_dal_jsonl_e_report(monkeypatch, tmp_path):
     kw = dict(url="http://127.0.0.1:9", cartella_uscita=tmp_path / "out", cartella_tmp=tmp_path / "tmp",
               riferimento="grande", file_impronte=tmp_path / "impronte.json")
     BD.esegui_serie("sviluppo", ["piccolo", "grande"], **kw)
+    assert [c for c in chiamate if c[0] == "precarica"] == [("precarica", "piccolo"), ("precarica", "grande")]
+    chiamate[:] = [c for c in chiamate if c[0] != "precarica"]
     assert len(chiamate) == 2 * 2 * 2
     BD.esegui_serie("sviluppo", ["piccolo", "grande"], **kw)
-    assert len(chiamate) == 8  # niente da rifare
+    assert len(chiamate) == 8  # niente da rifare, nemmeno il caricamento dei modelli
     righe = (tmp_path / "out" / "esecuzioni.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(righe) == 8 and all(json.loads(r)["impronta_pesi"] == "sha256:finto" for r in righe)
     report = (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
@@ -227,7 +230,7 @@ def test_la_prova_parte_solo_se_congelata_e_identica(monkeypatch, tmp_path):
     BD.congela(imp)
     assert json.loads(imp.read_text(encoding="utf-8"))["prova"] == G.impronta(G.genera_serie("prova"))
     BD.esegui_serie("prova", ["piccolo"], **kw)
-    assert len(chiamate) == 2 * 2
+    assert len([c for c in chiamate if c[0] != "precarica"]) == 2 * 2
     monkeypatch.setattr(G, "SEMI", {"sviluppo": (1, 2), "prova": (103, 104)})
     with pytest.raises(SystemExit, match="non coincidono"):
         BD.esegui_serie("prova", ["piccolo"], **kw | {"cartella_uscita": tmp_path / "altro"})
@@ -290,3 +293,294 @@ def test_voci_contraddittorie_e_titoli_con_il_blocco_che_segue(caso):
     # I titoli di sezione di Verice non si attaccano al giudizio, che resta diviso in frasi.
     giudizio = f"### 1. Soglie operative dei controlli — presente\n\nLa sezione è chiara. {nome} è errato."
     assert esiti(giudizio)[c.id] == "falso_positivo"
+
+
+# ---------- Fase 7c: estratto per righe, braccio «verice_prima», prova2 ----------
+
+def _prompt_sezioni(cd: G.CasoDuro, tmp_path: Path) -> dict[str, str]:
+    """La parte «Blocchi strutturati» del prompt vero di ogni sezione di «Revisiona bozza», senza modelli."""
+    import re
+    import threading
+
+    from verice.vestiti.grc import rapporto as RP
+
+    cartella = BD.ABD.materializza_casi([cd.caso], tmp_path)[cd.caso.id]
+    pagine, docs, bozza = {}, {}, ""
+    for nome in cd.caso.file_bytes:
+        md = RP.in_markdown(cartella / nome, threading.Event(), includi_struttura=True)[0].replace("\r\n", "\n")
+        if nome == cd.caso.bozza_file:
+            bozza = md
+        else:
+            docs[nome] = md
+            pagine |= RP.in_pagine(nome, md)
+    prompt: dict[str, str] = {}
+
+    def chiama(sistema, utente, schema=None):
+        titolo = re.search(r"Revisione della sezione \d+: «(.+?)»", utente).group(1)
+        prompt[titolo] = utente.split("Blocchi strutturati del prodotto", 1)[-1]
+        return {"testo": json.dumps({"rilievi": [], "giudizio": "Coerente."}), "token_in": 10, "token_out": 5}
+
+    BD.ABD.RFA.RevisoreBozza(chiama, pagine, cd.caso.bozza_file, bozza, cd.caso.metodologia, cd.caso.sistema,
+                             cd.caso.ambito, documenti_testo=docs, max_chiamate_verifica=0).esegui()
+    return prompt
+
+
+def riga_del_catalogo(id_controllo: str, testo: str) -> bool:
+    """La riga del controllo nel catalogo in vigore (6 colonne), non quella del foglio degli stati (3 colonne)."""
+    return any(r.startswith(f"| {id_controllo} |") and r.count("|") >= 7 for r in testo.splitlines())
+
+
+def test_caso_lungo_ogni_sezione_vede_le_righe_delle_sue_frasi(tmp_path, monkeypatch):
+    cd = G.genera_caso(4, "lunga")
+    frasi = [v for v in cd.verita if v.id_controllo]
+    oltre = [v for v in frasi if v.caratteri_prima > G.SOGLIA_CARATTERI_TABELLA]
+    assert oltre  # il caso ha frasi la cui riga sta oltre il taglio
+    dopo = _prompt_sezioni(cd, tmp_path / "dopo")
+    assert [v.id_controllo for v in frasi if not riga_del_catalogo(v.id_controllo, dopo[v.sezione])] == []
+    monkeypatch.setattr(BD.DM, "ESTRATTO_TABELLE_PER_RIGHE", False)
+    prima = _prompt_sezioni(cd, tmp_path / "prima")
+    assert [v for v in oltre if not riga_del_catalogo(v.id_controllo, prima[v.sezione])]  # prima mancavano
+
+
+def test_verice_prima_solo_sui_casi_lunghi_e_interruttori_ripristinati(monkeypatch, tmp_path):
+    chiamate: list = []
+    _finti(monkeypatch, chiamate)
+    visti: list = []
+
+    def verice(motore, modello, caso, cartella, *, valutatore):
+        visti.append((caso.id, BD.DM.ESTRATTO_TABELLE_PER_RIGHE, BD.ABD.RFA.RevisoreBozza.CONTROLLO_ASSENZE))
+        if not BD.DM.ESTRATTO_TABELLE_PER_RIGHE:
+            raise RuntimeError("Ollama caduto")
+        return {"tempo_s": 0.2, "stato_regia": "verificato", "assenze_smentite": 3, "metriche": valutatore("", caso)}
+
+    monkeypatch.setattr(BD.ABD, "esegui_braccio_verice", verice)
+    kw = dict(url="http://127.0.0.1:9", cartella_uscita=tmp_path / "out", cartella_tmp=tmp_path / "tmp",
+              riferimento="grande", file_impronte=tmp_path / "i.json")
+    casi = G.genera_serie("sviluppo")
+    BD.esegui_serie("sviluppo", ["piccolo"], bracci=["verice", "verice_prima"], **kw)
+    lunghi = [cd.caso.id for cd in casi if cd.fascia == "lunga"]
+    # Il braccio «prima» cade due volte per caso: un secondo tentativo, poi il record caduto.
+    assert [v for v in visti if not v[1]] == [(c, False, False) for c in lunghi for _ in range(BD.TENTATIVI)]
+    assert all(v[1] and v[2] for v in visti if v[1])
+    # Ripristinati anche se il braccio «prima» è caduto con un'eccezione.
+    assert BD.DM.ESTRATTO_TABELLE_PER_RIGHE is True and BD.ABD.RFA.RevisoreBozza.CONTROLLO_ASSENZE is True
+    righe = [json.loads(r) for r in (tmp_path / "out" / "esecuzioni.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {(r["caso"], r["braccio"]) for r in righe} == (
+        {(cd.caso.id, "verice") for cd in casi} | {(c, "verice_prima") for c in lunghi})
+    assert all(r["errore"] and r["tentativi"] == 2 for r in righe if r["braccio"] == "verice_prima")
+    assert all(r["assenze_smentite"] == 3 for r in righe if r["braccio"] == "verice")
+    # --fasce restringe i casi; la prova della 7b senza --bracci resta nudo + verice.
+    assert BD.BRACCI_PREDEFINITI.get("prova", BD.BRACCI_BASE) == ("nudo", "verice")
+    assert BD.BRACCI_PREDEFINITI["prova2"] == ("nudo", "verice", "verice_prima")
+
+
+def test_fasce_restringe_i_casi(monkeypatch, tmp_path):
+    chiamate: list = []
+    _finti(monkeypatch, chiamate)
+    BD.esegui_serie("sviluppo", ["piccolo"], url="http://127.0.0.1:9", cartella_uscita=tmp_path / "out",
+                    cartella_tmp=tmp_path / "tmp", riferimento="grande", file_impronte=tmp_path / "i.json",
+                    bracci=["verice"], fasce=["lunga"])
+    lunghi = {cd.caso.id for cd in G.genera_serie("sviluppo") if cd.fascia == "lunga"}
+    assert {c[2] for c in chiamate if c[0] != "precarica"} == lunghi
+
+
+def test_congela_aggiunge_senza_riscrivere_e_si_ferma_sulle_impronte_diverse(monkeypatch, tmp_path):
+    monkeypatch.setattr(G, "SEMI", {"sviluppo": (1, 2), "prova": (101, 102)})
+    monkeypatch.setattr(BD.ABD, "_commit_corrente", lambda: "abc1234")
+    imp = tmp_path / "impronte.json"
+    primo = BD.congela(imp)
+    assert set(primo) >= {"versione_generatore", "data_utc", "commit", "sviluppo", "prova"}
+    monkeypatch.setattr(G, "SEMI", {"sviluppo": (1, 2), "prova": (101, 102), "prova2": (201, 202)})
+    monkeypatch.setattr(BD.ABD, "_commit_corrente", lambda: "def5678")
+    secondo = BD.congela(imp)
+    letto = json.loads(imp.read_text(encoding="utf-8"))
+    assert letto == secondo
+    assert {k: letto[k] for k in primo} == primo  # niente riscritto, data e commit compresi
+    assert letto["prova2"] == G.impronta(G.genera_serie("prova2"))
+    assert letto["aggiunte"]["prova2"]["commit"] == "def5678"
+    assert BD.controlla_impronte("prova2", G.genera_serie("prova2"), imp) == letto["prova2"]
+    # Un'impronta già scritta che non coincide: si ferma e non scrive niente.
+    letto["prova"] = "0" * 64
+    imp.write_text(json.dumps(letto), encoding="utf-8")
+    prima = imp.read_text(encoding="utf-8")
+    with pytest.raises(SystemExit, match="impronte diverse"):
+        BD.congela(imp)
+    assert imp.read_text(encoding="utf-8") == prima
+
+
+def test_prova2_parte_solo_se_congelata(monkeypatch, tmp_path):
+    monkeypatch.setattr(G, "SEMI", {"sviluppo": (1, 2), "prova": (101, 102), "prova2": (201, 202)})
+    imp = tmp_path / "impronte.json"
+    imp.write_text(json.dumps({"versione_generatore": G.VERSIONE_GENERATORE, "prova": "x"}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="«prova2» non è congelata"):
+        BD.controlla_impronte("prova2", G.genera_serie("prova2"), imp)
+
+
+def test_confronto_verice_dopo_contro_prima_e_report():
+    errori = [{"id": f"F{i:02d}", "tipo": "E1", "attesa": "errore", "esito": "trovato"} for i in range(5)]
+    corrette_prima = [{"id": f"F{10 + i}", "tipo": "C1", "attesa": "corretta",
+                       "esito": "falso_positivo" if i < 8 else "ok"} for i in range(12)]
+    corrette_dopo = [dict(c, esito="ok") for c in corrette_prima]
+    oltre = {("d1", f"F{10 + i}") for i in range(6)}
+    dopo = _rec("m", "verice", "d1", errori + corrette_dopo) | {"fascia": "lunga", "assenze_smentite": 4,
+                                                               "assenze_annotate": 1}
+    prima = _rec("m", "verice_prima", "d1", errori + corrette_prima) | {"fascia": "lunga"}
+    nudo = _rec("m", "nudo", "d1", errori + corrette_prima) | {"fascia": "lunga"}
+    c = BD.confronta_correzione([dopo, prima], "m", oltre)
+    assert (c["falsi_positivi"]["a"], c["falsi_positivi"]["b"]) == (0, 8) and c["falsi_positivi"]["p"] < 0.05
+    assert c["fp_oltre_soglia"] == {"frasi": 6, "dopo": 0, "prima": 6}
+    assert c["fp_entro_soglia"] == {"frasi": 6, "dopo": 0, "prima": 2}
+    assert c["assenze_smentite_dopo"] == 4 and c["assenze_annotate_dopo"] == 1 and c["funziona"]
+    # Meno falsi positivi ma 2 errori su 5 persi: -40 punti, oltre i 5 ammessi.
+    dopo_peggio = dict(dopo, metriche={"esiti": [dict(e, esito="mancato") if i < 2 else e
+                                                 for i, e in enumerate(errori)] + corrette_dopo})
+    assert not BD.confronta_correzione([dopo_peggio, prima], "m", oltre)["funziona"]
+    analisi = BD.analizza([dopo, prima, nudo], ["m"], "grande", oltre_soglia=oltre)
+    assert [x["modello"] for x in analisi["correzione_7c"]] == ["m"]
+    assert "m | verice_prima" in analisi["aggregato"]
+    dati = {"serie": "prova2", "data_utc": "x", "commit": "abc", "versione_generatore": 1, "impronta_casi": "i",
+            "hardware": {}, "impronte_pesi": {"m": "sha256:1"}, "casi": [], **analisi}
+    report = BD.genera_report(dati)
+    assert "## Fase 7c: Verice dopo contro Verice prima" in report and "Serie di sviluppo" not in report
+    assert "| `m` | 0/8 su 12 (0/8) |" in report and "| sì |" in report
+    # Senza nudo (sviluppo della 7c) niente confronto principale con esito «no» inventato.
+    assert BD.analizza([dopo, prima], ["m"], "grande")["confronti"] == []
+
+
+# ---------- Esecuzioni cadute, secondo tentativo, ripresa (prima di prova2) ----------
+
+def test_un_braccio_caduto_esce_dai_confronti_e_dalle_metriche():
+    errori = [{"id": f"F{i:02d}", "tipo": "E1", "attesa": "errore", "esito": "trovato"} for i in range(3)]
+    mancati = [dict(e, esito="mancato") for e in errori]
+    esec = [_rec("m", "verice", "d1", errori), _rec("m", "nudo", "d1", mancati),
+            _rec("m", "verice", "d2", errori),
+            # Il nudo di d2 è caduto: il benchmark gli dà un'uscita vuota, che non è una risposta del modello.
+            _rec("m", "nudo", "d2", mancati) | {"errore": "RuntimeError: ReadTimeout"}]
+    c = BD.confronta(esec, ("m", "verice"), ("m", "nudo"))
+    assert c["errori"]["frasi"] == 3 and c["errori"]["solo_a"] == 3
+    assert c["casi_esclusi"] == ["d2: m nudo"]
+    analisi = BD.analizza(esec, ["m"], "grande")
+    nudo = analisi["aggregato"]["m | nudo"]
+    assert nudo["errori_totali"] == 3 and nudo["errori_esecuzione"] == 1 and nudo["esecuzioni"] == 2
+    dati = {"serie": "prova2", "data_utc": "x", "commit": "abc", "versione_generatore": 1, "impronta_casi": "i",
+            "hardware": {}, "impronte_pesi": {"m": "sha256:1"}, "casi": [], **analisi}
+    report = BD.genera_report(dati)
+    assert "Esclusi dai confronti appaiati" in report and "d2: m nudo" in report
+    assert "1 esecuzione caduta" in report
+
+
+def test_ultimi_record_preferisce_la_cella_rifatta():
+    caduto = {"modello": "m", "caso": "d1", "braccio": "verice", "errore": "x", "n": 1}
+    rifatto = dict(caduto, errore="", n=2)
+    altro = {"modello": "m", "caso": "d2", "braccio": "verice", "errore": "", "n": 3}
+    assert [r["n"] for r in BD.ultimi_record([caduto, rifatto, altro])] == [2, 3]
+    # Un caduto scritto dopo non cancella una cella riuscita.
+    assert [r["n"] for r in BD.ultimi_record([rifatto, caduto])] == [2]
+    assert [r["n"] for r in BD.ultimi_record([caduto])] == [1]
+
+
+def test_secondo_tentativo_e_ripresa_della_cella_caduta(monkeypatch, tmp_path):
+    chiamate: list = []
+    _finti(monkeypatch, chiamate)
+    cadute = {"conta": 0, "sempre": set()}
+    casi = G.genera_serie("sviluppo")
+
+    def verice(motore, modello, caso, cartella, *, valutatore):
+        chiamate.append(("verice", modello, caso.id))
+        if caso.id in cadute["sempre"] or (caso.id == casi[0].caso.id and cadute["conta"] == 0):
+            cadute["conta"] += 1
+            raise RuntimeError("server del modello: ReadTimeout")
+        return {"tempo_s": 0.2, "stato_regia": "verificato", "metriche": valutatore("", caso)}
+
+    monkeypatch.setattr(BD.ABD, "esegui_braccio_verice", verice)
+    cadute["sempre"] = {casi[1].caso.id}
+    kw = dict(url="http://127.0.0.1:9", cartella_uscita=tmp_path / "out", cartella_tmp=tmp_path / "tmp",
+              riferimento="grande", file_impronte=tmp_path / "i.json", bracci=["verice"])
+    dati = BD.esegui_serie("sviluppo", ["piccolo"], **kw)
+    jsonl = tmp_path / "out" / "esecuzioni.jsonl"
+    righe = {r["caso"]: r for r in map(json.loads, jsonl.read_text(encoding="utf-8").splitlines())}
+    primo, secondo = righe[casi[0].caso.id], righe[casi[1].caso.id]
+    assert primo["errore"] == "" and primo["tentativi"] == 2 and "ReadTimeout" in primo["errore_primo_tentativo"]
+    assert secondo["errore"] and secondo["tentativi"] == 2
+    assert dati["aggregato"]["piccolo | verice"]["errori_esecuzione"] == 1
+    # Rilanciando, solo la cella caduta si rifà (con il caricamento del modello) e l'analisi usa quella rifatta.
+    cadute["sempre"] = set()
+    chiamate.clear()
+    dati = BD.esegui_serie("sviluppo", ["piccolo"], **kw)
+    assert chiamate == [("precarica", "piccolo"), ("verice", "piccolo", casi[1].caso.id)]
+    assert len(jsonl.read_text(encoding="utf-8").splitlines()) == 3  # il caduto resta nel file
+    a = dati["aggregato"]["piccolo | verice"]
+    assert a["errori_esecuzione"] == 0 and a["esecuzioni"] == 2
+
+
+def test_precarica_usa_la_finestra_di_verice_e_non_ferma_la_serie(monkeypatch):
+    visti: list = []
+
+    def chat(motore, modello, messaggi, **kw):
+        visti.append(kw)
+        return "ok", {}
+
+    monkeypatch.setattr(BD.ABD, "chat_completa", chat)
+    assert BD.precarica(object(), "m") is not None
+    assert visti[0]["finestra"] == visti[0]["tetto_finestra"] == BD.ABD.FINESTRA_BENCH
+    assert visti[0]["max_token"] == 1 and visti[0]["timeout"] == BD.TIMEOUT_PRECARICA_S
+
+    def cade(*a, **k):
+        raise RuntimeError("Ollama spento")
+
+    monkeypatch.setattr(BD.ABD, "chat_completa", cade)
+    assert BD.precarica(object(), "m") is None
+
+
+def test_prova2_lunghi_bracci_modelli_e_congelamento(monkeypatch, tmp_path):
+    assert G.fasce("prova2_lunghi") == ["lunga"] * len(G.SEMI["prova2_lunghi"])
+    assert BD.BRACCI_PREDEFINITI["prova2_lunghi"] == ("verice", "verice_prima")
+    visti: dict = {}
+    monkeypatch.setattr(BD, "esegui_serie", lambda serie, modelli, **kw: visti.update(serie=serie, modelli=modelli))
+    BD.main(["--serie", "prova2_lunghi"])
+    assert visti == {"serie": "prova2_lunghi", "modelli": ["qwen3.5:9b", "qwen4:35b-a3b-q4_K_M"]}
+    BD.main(["--serie", "prova2"])
+    assert visti["modelli"] == list(BD.MODELLI_PREDEFINITI)
+    monkeypatch.setattr(G, "SEMI", {"prova2_lunghi": (213,)})
+    imp = tmp_path / "impronte.json"
+    imp.write_text(json.dumps({"versione_generatore": G.VERSIONE_GENERATORE}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="«prova2_lunghi» non è congelata"):
+        BD.controlla_impronte("prova2_lunghi", G.genera_serie("prova2_lunghi"), imp)
+
+
+def test_correzione_7c_unisce_i_casi_lunghi_di_due_serie(monkeypatch, tmp_path):
+    monkeypatch.setattr(G, "SEMI", {"sviluppo": (1, 2), "prova": (101, 102), "prova2": (201, 202),
+                                    "prova2_lunghi": (213,)})
+    monkeypatch.setattr(BD.ABD, "_commit_corrente", lambda: "abc1234")
+    imp = tmp_path / "impronte.json"
+    cartelle = [tmp_path / "prova2", tmp_path / "prova2_lunghi"]
+    with pytest.raises(SystemExit, match="non è congelata"):
+        BD.correzione_7c_unita(["prova2", "prova2_lunghi"], cartelle, imp)
+    BD.congela(imp)
+    corrette = 0
+    for serie, cartella in zip(("prova2", "prova2_lunghi"), cartelle):
+        casi = G.genera_serie(serie)
+        impronta = G.impronta(casi)
+        righe = []
+        for cd in casi:
+            if cd.fascia != "lunga":
+                continue
+            corrette += sum(v.attesa == "corretta" for v in cd.verita)
+            base = {"modello": "m", "caso": cd.caso.id, "fascia": "lunga", "impronta_casi": impronta,
+                    "errore": "", "metriche": {"esiti": []}}
+            righe += [dict(base, braccio="verice_prima", errore="ReadTimeout", testo=""),  # rifatto dopo
+                      dict(base, braccio="verice", testo=_uscita_perfetta(cd)),
+                      dict(base, braccio="verice_prima", testo=_uscita_perfetta(cd, tutto_errore=True)),
+                      dict(base, braccio="nudo", testo="")]
+        cartella.mkdir()
+        (cartella / "esecuzioni.jsonl").write_text("".join(json.dumps(r) + "\n" for r in righe), encoding="utf-8")
+    dati = BD.correzione_7c_unita(["prova2", "prova2_lunghi"], cartelle, imp)
+    assert [f["casi_lunghi"] for f in dati["fonti"]] == [1, 1]
+    (c,) = dati["correzione_7c"]
+    assert c["modello"] == "m" and c["casi_esclusi"] == []
+    assert c["falsi_positivi"]["frasi"] == corrette and c["falsi_positivi"]["solo_b"] == corrette
+    assert c["errori"]["a"] == c["errori"]["b"] and c["funziona"]
+    md = BD.scrivi_correzione_7c(dati, tmp_path / "uscita")
+    testo = md.read_text(encoding="utf-8")
+    assert "prova2_lunghi" in testo and "| `m` |" in testo and "| sì |" in testo
+    assert json.loads((tmp_path / "uscita" / "correzione_7c.json").read_text(encoding="utf-8"))["fonti"]

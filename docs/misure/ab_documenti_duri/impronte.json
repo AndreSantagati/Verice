@@ -3,5 +3,17 @@
   "data_utc": "2026-12-21T13:12:09+00:00",
   "commit": "f37fc05",
   "sviluppo": "519c8e46a73e15491b08c16f881031592bb512709c88ad5f352a931268c1d802",
-  "prova": "ed86b8831a46844de001cefbf387f432547d9f56b94344b0cb55e8a2f37c4f78"
+  "prova": "ed86b8831a46844de001cefbf387f432547d9f56b94344b0cb55e8a2f37c4f78",
+  "prova2": "e22e76d8aa964b07ffbe40c3a7cce45ea0dd987f6eb84d211ddbe4a1a8cbe161",
+  "prova2_lunghi": "9824cf10876e07277b7893044cdf1a928cc0a5e9eb404c82cdc637641dcb2724",
+  "aggiunte": {
+    "prova2": {
+      "data_utc": "2026-12-21T18:31:47+00:00",
+      "commit": "7ab18b5"
+    },
+    "prova2_lunghi": {
+      "data_utc": "2026-12-21T18:31:47+00:00",
+      "commit": "7ab18b5"
+    }
+  }
 }

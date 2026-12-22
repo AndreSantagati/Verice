@@ -288,3 +288,84 @@ def test_il_postcontrollo_passa_i_testi_noti():
     assert DM.postcontrollo_output(frase, [_T1, _B1])["verifica_strutturata"]["valori_tabella_non_riscontrati"]
     assert not DM.postcontrollo_output(frase, [_T1, _B1], testi_noti=(_BOZZA,))[
         "verifica_strutturata"]["valori_tabella_non_riscontrati"]
+
+
+# ---------- Fase 7c: tabella più grande del budget → estratto per righe pertinenti ----------
+
+_RIGA_116 = "| CT-116 | Rotazione dei certificati dei servizi esposti su Internet | 180 giorni | Annuale | Team PKI |"
+
+
+def _catalogo_grande(righe: int = 120) -> str:
+    dati = [_RIGA_116 if i == 116 else
+            f"| CT-{i:03d} | Verifica periodica del presidio numero {i} della rete aziendale interna | {i} giorni | "
+            f"Mensile | Team {i % 7} |" for i in range(1, righe + 1)]
+    return ("[Tabella T1 · Sez. 2 Catalogo dei controlli]\n| ID | Controllo | Soglia | Frequenza | Responsabile |\n"
+            "| --- | --- | --- | --- | --- |\n" + "\n".join(dati))
+
+
+def _indice_catalogo(righe: int = 120) -> dict:
+    md = ("## Sez. 2 Catalogo dei controlli\n\nIl catalogo dei controlli in vigore è nella tabella seguente.\n\n"
+          + _catalogo_grande(righe) + "\n\n## Sez. 3 Ruoli\n\nIl responsabile della sicurezza coordina le verifiche.\n")
+    return RFA._costruisci_indice_documenti({"policy.docx": md})
+
+
+def test_estratto_tabella_tiene_la_riga_pertinente_oltre_il_taglio():
+    tab = _catalogo_grande()
+    assert tab.index("| CT-116 |") > 12_500  # la riga sta dove il troncamento in testa non arrivava
+    est = DM.estratto_tabella(tab, "rotazione dei certificati dei servizi esposti su Internet", 6000)
+    t = est["testo"]
+    assert _RIGA_116 in t
+    assert t.startswith("[Tabella T1 · Sez. 2 Catalogo dei controlli]\n| ID | Controllo |")
+    assert "| --- | --- |" in t
+    assert "[Estratto di T1:" in t and "su 120" in t and "esistono nel documento" in t
+    assert "(prima riga: CT-001; ultima riga: CT-120)" in t
+    assert len(t) <= 6000
+    righe_dati = [r for r in t.splitlines()[3:] if r.startswith("| CT-")]
+    assert est["righe_mostrate"] == len(righe_dati) < 120 and est["righe_totali"] == 120
+    # Ordine originale delle righe, non di punteggio.
+    assert righe_dati == sorted(righe_dati)
+    # La sigla della domanda porta dentro la sua riga anche senza parole in comune.
+    assert "| CT-117 |" in DM.estratto_tabella(tab, "che cosa dice CT-117?", 1500)["testo"]
+    # Nessuna riga pertinente: le prime righe, con lo stesso avviso.
+    est0 = DM.estratto_tabella(tab, "zzz", 1200)
+    assert "| CT-001 |" in est0["testo"] and "[Estratto di T1:" in est0["testo"]
+    assert DM.estratto_tabella("testo senza tabella", "x", 5000) is None
+
+
+def test_recupero_mirato_usa_l_estratto_con_copertura_onesta():
+    ind = _indice_catalogo()
+    rec = DM.recupera_mirato(ind, "rotazione dei certificati dei servizi esposti su Internet nel catalogo",
+                             budget_caratteri=12_000)
+    assert rec["caratteri"] <= 12_000
+    t1 = next(b for b in rec["blocchi"] if b["id_provenienza"] == "T1")
+    assert _RIGA_116 in t1["testo"]
+    assert t1["troncato"] is True and t1["estratto_per_righe"] is True
+    assert t1["righe_totali"] == 120
+    assert t1["righe_lette"] == sum(r.startswith("| CT-") for r in t1["testo"].splitlines()) < 120
+    assert len(t1["testo"]) <= 12_000 * DM.QUOTA_ESTRATTO_TABELLA
+    assert any("estratto per pertinenza" in a and "su 120" in a for a in rec["avvisi_copertura"])
+    assert "[… troncato per budget]" not in rec["testo"]
+
+
+def test_una_tabella_che_entra_resta_intera():
+    rec = DM.recupera_mirato(_indice_catalogo(10), "verifica periodica del presidio", budget_caratteri=12_000)
+    t1 = next(b for b in rec["blocchi"] if b["id_provenienza"] == "T1")
+    assert t1["troncato"] is False and t1["righe_lette"] == t1["righe_totali"] == 10
+    assert "Estratto di" not in t1["testo"] and "| CT-010 |" in t1["testo"]
+
+
+def test_la_prosa_troppo_lunga_resta_troncata_in_testa():
+    ind = {"nodi": [{"id": "n1", "file": "a.md", "sezione": "Sez. 1", "testo": "parola chiave " * 800,
+                     "tipo_blocco": "testo", "chiavi_rif": []}], "grafo": {}}
+    rec = DM.recupera_mirato(ind, "parola chiave", budget_caratteri=2000)
+    assert "[… troncato per budget]" in rec["testo"]
+    assert rec["blocchi"][0]["troncato"] is True and "estratto_per_righe" not in rec["blocchi"][0]
+
+
+def test_con_l_interruttore_spento_la_tabella_si_tronca_in_testa(monkeypatch):
+    monkeypatch.setattr(DM, "ESTRATTO_TABELLE_PER_RIGHE", False)
+    rec = DM.recupera_mirato(_indice_catalogo(), "CT-116 rotazione dei certificati", budget_caratteri=12_000)
+    t1 = next(b for b in rec["blocchi"] if b["id_provenienza"] == "T1")
+    assert "[… troncato per budget]" in rec["testo"]
+    assert "| CT-001 |" in t1["testo"] and _RIGA_116 not in t1["testo"]
+    assert "estratto_per_righe" not in t1

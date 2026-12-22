@@ -27,7 +27,12 @@ if str(_QUI) not in sys.path:
 import benchmark_ab_documenti as ABD  # noqa: E402
 
 VERSIONE_GENERATORE = 1
-SEMI = {"sviluppo": tuple(range(1, 7)), "prova": tuple(range(101, 113))}
+# prova2 (Fase 7c): semi nuovi per misurare un cambio a Verice fatto dopo la prova, come vuole il protocollo.
+# prova2_lunghi: 18 casi lunghi in più, solo per il confronto Verice dopo/prima della 7c (potenza del test).
+SEMI = {"sviluppo": tuple(range(1, 7)), "prova": tuple(range(101, 113)), "prova2": tuple(range(201, 213)),
+        "prova2_lunghi": tuple(range(213, 231))}
+# Serie di una sola fascia; le altre sono metà medie e metà lunghe, nell'ordine dei semi.
+FASCIA_UNICA = {"prova2_lunghi": "lunga"}
 # Righe della tabella in vigore e paragrafi di contorno per fascia. La lunga resta sotto la finestra da 32K
 # del nudo (stimato: circa 75 mila caratteri in tutto, 2,8 caratteri per token).
 FASCE = {"media": {"righe": 30, "paragrafi": 28}, "lunga": {"righe": 120, "paragrafi": 80}}
@@ -486,10 +491,17 @@ def genera_caso(seme: int, fascia: str) -> CasoDuro:
     return CasoDuro(caso=caso, seme=seme, fascia=fascia, verita=sorted(voci, key=lambda v: v.id))
 
 
-def genera_serie(serie: str) -> list[CasoDuro]:
+def fasce(serie: str) -> list[str]:
+    """La fascia di ogni seme della serie, nell'ordine dei semi."""
     semi = SEMI[serie]
+    if serie in FASCIA_UNICA:
+        return [FASCIA_UNICA[serie]] * len(semi)
     meta = len(semi) // 2
-    return [genera_caso(s, "media" if i < meta else "lunga") for i, s in enumerate(semi)]
+    return ["media" if i < meta else "lunga" for i in range(len(semi))]
+
+
+def genera_serie(serie: str) -> list[CasoDuro]:
+    return [genera_caso(s, f) for s, f in zip(SEMI[serie], fasce(serie))]
 
 
 def impronta(casi: list[CasoDuro]) -> str:

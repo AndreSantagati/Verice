@@ -1,0 +1,2706 @@
+{
+  "data_utc": "2026-12-22T08:05:46+00:00",
+  "commit": "7ab18b5",
+  "serie": "prova2_lunghi",
+  "versione_generatore": 1,
+  "impronta_casi": "9824cf10876e07277b7893044cdf1a928cc0a5e9eb404c82cdc637641dcb2724",
+  "modelli": [
+    "qwen3.5:9b",
+    "qwen4:35b-a3b-q4_K_M"
+  ],
+  "impronte_pesi": {
+    "qwen3.5:9b": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90",
+    "qwen4:35b-a3b-q4_K_M": "2590105c1e3ff8b0af8a47323af2ad954b1d4d547ff93b56ec765f9967d397cd"
+  },
+  "riferimento": "qwen4:35b-a3b-q4_K_M",
+  "hardware": {
+    "os": "Windows",
+    "arch": "AMD64",
+    "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
+    "thread": 32,
+    "ram_gib": 61.68780517578125,
+    "memoria_unificata": false
+  },
+  "casi": [
+    {
+      "id": "d213_lunga",
+      "fascia": "lunga",
+      "seme": 213,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E2, E3, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Bilancio Consolidato (AS-26) è esentato dal controllo «applicazione delle patch critiche dell'ambiente cloud» (CT-065) in forza della deroga DR-04.",
+          "riga_tabella": 65,
+          "caratteri_prima": 7816
+        },
+        {
+          "id": "F02",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Per scansione delle vulnerabilità delle postazioni di lavoro (CT-053) la policy fissa una soglia di 14 giorni; la verifica è mensile.",
+          "riga_tabella": 53,
+          "caratteri_prima": 6306
+        },
+        {
+          "id": "F03",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Correlazione degli allarmi degli account amministrativi: la soglia approvata è di un'ora, con verifica continua.",
+          "riga_tabella": 120,
+          "caratteri_prima": 14540
+        },
+        {
+          "id": "F04",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Revisione dei privilegi degli archivi documentali: la soglia approvata è di 30 ore, con verifica annuale.",
+          "riga_tabella": 111,
+          "caratteri_prima": 13439
+        },
+        {
+          "id": "F05",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Tempo massimo di ripristino dei server applicativi (CT-009) si applica a tutti gli asset senza eccezioni, compreso Simulatore Preventivi (AS-29).",
+          "riga_tabella": 9,
+          "caratteri_prima": 976
+        },
+        {
+          "id": "F06",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Tesoreria (AS-17) il controllo «rotazione dei certificati dei database di produzione» (CT-030) risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 30,
+          "caratteri_prima": 3475
+        },
+        {
+          "id": "F07",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Revoca delle utenze cessate della rete di gestione (CT-106) ha una soglia di un giorno e una frequenza di verifica trimestrale.",
+          "riga_tabella": 106,
+          "caratteri_prima": 12825
+        },
+        {
+          "id": "F08",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Test di ripristino degli ambienti di collaudo: la soglia approvata è di 60 giorni, con verifica annuale.",
+          "riga_tabella": 118,
+          "caratteri_prima": 14307
+        },
+        {
+          "id": "F09",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Conservazione dei log dei sistemi di pagamento non si applica all'asset Gestionale Paghe (AS-15), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 70,
+          "caratteri_prima": 8453
+        },
+        {
+          "id": "F10",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Rotazione delle chiavi degli apparati di rete (CT-110) ha una soglia di 90 giorni e una frequenza di verifica semestrale.",
+          "riga_tabella": 110,
+          "caratteri_prima": 13325
+        },
+        {
+          "id": "F11",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Backup cifrato dei servizi esposti su Internet ha una soglia di 48 ore e una frequenza di verifica mensile.",
+          "riga_tabella": 74,
+          "caratteri_prima": 8951
+        },
+        {
+          "id": "F12",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "Il controllo delle telecamere del parcheggio avviene ogni 12 ore, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        }
+      ]
+    },
+    {
+      "id": "d214_lunga",
+      "fascia": "lunga",
+      "seme": 214,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E2, E3, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Per tempo massimo di ripristino dei dispositivi mobili (CT-113) la policy fissa una soglia di 4 ore; la verifica è mensile.",
+          "riga_tabella": 113,
+          "caratteri_prima": 13721
+        },
+        {
+          "id": "F02",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Rotazione dei certificati degli archivi documentali non si applica all'asset Area Riservata Soci (AS-13), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 34,
+          "caratteri_prima": 3935
+        },
+        {
+          "id": "F03",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "La prova dei gruppi elettrogeni della sede avviene ogni 90 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F04",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Scansione delle vulnerabilità degli account amministrativi ha una soglia di due settimane e una frequenza di verifica mensile.",
+          "riga_tabella": 100,
+          "caratteri_prima": 12104
+        },
+        {
+          "id": "F05",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Correlazione degli allarmi dei sistemi di pagamento (CT-016) ha una soglia di un'ora e una frequenza di verifica semestrale.",
+          "riga_tabella": 16,
+          "caratteri_prima": 1789
+        },
+        {
+          "id": "F06",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Datawarehouse Direzionale (AS-20) è esentato dal controllo «test di ripristino delle postazioni di lavoro» (CT-022) in forza della deroga DR-02.",
+          "riga_tabella": 22,
+          "caratteri_prima": 2516
+        },
+        {
+          "id": "F07",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Backup cifrato dei database di produzione (CT-110) ha una soglia di 6 giorni e una frequenza di verifica continua.",
+          "riga_tabella": 110,
+          "caratteri_prima": 13366
+        },
+        {
+          "id": "F08",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Applicazione delle patch critiche dei servizi esposti su Internet si applica a tutti gli asset senza eccezioni, compreso Accesso Remoto Dipendenti (AS-14).",
+          "riga_tabella": 48,
+          "caratteri_prima": 5711
+        },
+        {
+          "id": "F09",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Per blocco delle sessioni inattive della rete di gestione (CT-118) la policy fissa una soglia di 30 minuti; la verifica è continua.",
+          "riga_tabella": 118,
+          "caratteri_prima": 14363
+        },
+        {
+          "id": "F10",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Per revisione dei privilegi degli apparati di rete la policy fissa una soglia di 90 giorni; la verifica è mensile.",
+          "riga_tabella": 51,
+          "caratteri_prima": 6094
+        },
+        {
+          "id": "F11",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Bilancio Consolidato (AS-05) il controllo «conservazione dei log degli ambienti di collaudo» (CT-019) risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 19,
+          "caratteri_prima": 2176
+        },
+        {
+          "id": "F12",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Rotazione delle chiavi dell'ambiente cloud ha una soglia di 90 giorni e una frequenza di verifica mensile.",
+          "riga_tabella": 10,
+          "caratteri_prima": 1071
+        }
+      ]
+    },
+    {
+      "id": "d215_lunga",
+      "fascia": "lunga",
+      "seme": 215,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 3 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E2, E3, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Applicazione delle patch critiche dei dispositivi mobili (CT-107) ha una soglia di 21 giorni e una frequenza di verifica annuale.",
+          "riga_tabella": 107,
+          "caratteri_prima": 12881
+        },
+        {
+          "id": "F02",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Calcolo Provvigioni (AS-13) il controllo «scansione delle vulnerabilità degli apparati di rete» risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 97,
+          "caratteri_prima": 11749
+        },
+        {
+          "id": "F03",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Per revoca delle utenze cessate degli archivi documentali la policy fissa una soglia di un giorno; la verifica è trimestrale.",
+          "riga_tabella": 11,
+          "caratteri_prima": 1228
+        },
+        {
+          "id": "F04",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Conservazione dei log delle postazioni di lavoro ha una soglia di 365 giorni e una frequenza di verifica semestrale.",
+          "riga_tabella": 112,
+          "caratteri_prima": 13485
+        },
+        {
+          "id": "F05",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Tempo massimo di ripristino degli ambienti di collaudo: la soglia approvata è di un giorno, con verifica mensile.",
+          "riga_tabella": 106,
+          "caratteri_prima": 12765
+        },
+        {
+          "id": "F06",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Backup cifrato dei servizi esposti su Internet (CT-113) ha una soglia di 6 ore e una frequenza di verifica trimestrale.",
+          "riga_tabella": 113,
+          "caratteri_prima": 13605
+        },
+        {
+          "id": "F07",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Rotazione dei certificati dell'ambiente cloud: la soglia approvata è di 365 giorni, con verifica continua.",
+          "riga_tabella": 111,
+          "caratteri_prima": 13373
+        },
+        {
+          "id": "F08",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Datawarehouse Direzionale (AS-09) è esentato dal controllo «correlazione degli allarmi dei server applicativi» in forza della deroga DR-02.",
+          "riga_tabella": 36,
+          "caratteri_prima": 4295
+        },
+        {
+          "id": "F09",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Per test di ripristino dei sistemi di pagamento la policy fissa una soglia di 180 ore; la verifica è continua.",
+          "riga_tabella": 116,
+          "caratteri_prima": 13984
+        },
+        {
+          "id": "F10",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "L'ispezione dei tornelli del magazzino avviene ogni 14 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F11",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Revisione dei privilegi degli account amministrativi (CT-117) ha una soglia di 90 giorni e una frequenza di verifica mensile.",
+          "riga_tabella": 117,
+          "caratteri_prima": 14095
+        },
+        {
+          "id": "F12",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Blocco delle sessioni inattive della rete di gestione non si applica all'asset Portale Clienti (AS-26), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 64,
+          "caratteri_prima": 7677
+        }
+      ]
+    },
+    {
+      "id": "d216_lunga",
+      "fascia": "lunga",
+      "seme": 216,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E3, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "La prova dei gruppi elettrogeni della sede avviene ogni 90 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F02",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Gestione Flotte (AS-15) il controllo «tempo massimo di ripristino dei database di produzione» risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 85,
+          "caratteri_prima": 10331
+        },
+        {
+          "id": "F03",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Per conservazione dei log degli account amministrativi la policy fissa una soglia di 400 giorni; la verifica è annuale.",
+          "riga_tabella": 120,
+          "caratteri_prima": 14632
+        },
+        {
+          "id": "F04",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Revoca delle utenze cessate dell'ambiente cloud ha una soglia di 240 minuti e una frequenza di verifica continua.",
+          "riga_tabella": 54,
+          "caratteri_prima": 6504
+        },
+        {
+          "id": "F05",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Per rotazione delle chiavi delle postazioni di lavoro la policy fissa una soglia di 730 giorni; la verifica è trimestrale.",
+          "riga_tabella": 107,
+          "caratteri_prima": 13059
+        },
+        {
+          "id": "F06",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Per applicazione delle patch critiche dei server applicativi (CT-105) la policy fissa una soglia di tre settimane; la verifica è semestrale.",
+          "riga_tabella": 105,
+          "caratteri_prima": 12795
+        },
+        {
+          "id": "F07",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Per blocco delle sessioni inattive dei servizi esposti su Internet la policy fissa una soglia di 60 minuti; la verifica è continua.",
+          "riga_tabella": 25,
+          "caratteri_prima": 2957
+        },
+        {
+          "id": "F08",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Correlazione degli allarmi della rete di gestione (CT-005): la soglia approvata è di 60 minuti, con verifica mensile.",
+          "riga_tabella": 5,
+          "caratteri_prima": 460
+        },
+        {
+          "id": "F09",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Revisione dei privilegi dei sistemi di pagamento si applica a tutti gli asset senza eccezioni, compreso Help Desk (AS-01).",
+          "riga_tabella": 92,
+          "caratteri_prima": 11193
+        },
+        {
+          "id": "F10",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Per scansione delle vulnerabilità degli archivi documentali (CT-110) la policy fissa una soglia di 14 giorni; la verifica è trimestrale.",
+          "riga_tabella": 110,
+          "caratteri_prima": 13433
+        },
+        {
+          "id": "F11",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Bilancio Consolidato (AS-06) è esentato dal controllo «backup cifrato dei dispositivi mobili» (CT-036) in forza della deroga DR-03.",
+          "riga_tabella": 36,
+          "caratteri_prima": 4348
+        },
+        {
+          "id": "F12",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Rotazione dei certificati degli apparati di rete (CT-049) non si applica all'asset Logistica Spedizioni (AS-19), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 49,
+          "caratteri_prima": 5911
+        }
+      ]
+    },
+    {
+      "id": "d217_lunga",
+      "fascia": "lunga",
+      "seme": 217,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E2, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "Il controllo delle telecamere del parcheggio avviene ogni 12 ore, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F02",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Scansione delle vulnerabilità dei servizi esposti su Internet: la soglia approvata è di 7 giorni, con verifica continua.",
+          "riga_tabella": 119,
+          "caratteri_prima": 14367
+        },
+        {
+          "id": "F03",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Revoca delle utenze cessate degli account amministrativi: la soglia approvata è di 240 minuti, con verifica mensile.",
+          "riga_tabella": 52,
+          "caratteri_prima": 6130
+        },
+        {
+          "id": "F04",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Tempo massimo di ripristino delle postazioni di lavoro (CT-065): la soglia approvata è di un giorno, con verifica mensile.",
+          "riga_tabella": 65,
+          "caratteri_prima": 7805
+        },
+        {
+          "id": "F05",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Rotazione dei certificati dell'ambiente cloud: la soglia approvata è di 60 giorni, con verifica continua.",
+          "riga_tabella": 114,
+          "caratteri_prima": 13738
+        },
+        {
+          "id": "F06",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Revisione dei privilegi degli ambienti di collaudo: la soglia approvata è di 180 giorni, con verifica annuale.",
+          "riga_tabella": 116,
+          "caratteri_prima": 13984
+        },
+        {
+          "id": "F07",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Blocco delle sessioni inattive degli archivi documentali: la soglia approvata è di 15 minuti, con verifica annuale.",
+          "riga_tabella": 112,
+          "caratteri_prima": 13482
+        },
+        {
+          "id": "F08",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Correlazione degli allarmi dei database di produzione (CT-117): la soglia approvata è di 5 ore, con verifica mensile.",
+          "riga_tabella": 117,
+          "caratteri_prima": 14114
+        },
+        {
+          "id": "F09",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Conservazione dei log dei sistemi di pagamento: la soglia approvata è di 365 giorni, con verifica mensile.",
+          "riga_tabella": 74,
+          "caratteri_prima": 8865
+        },
+        {
+          "id": "F10",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Sistema Fatturazione (AS-07) è esentato dal controllo «test di ripristino dei server applicativi» (CT-009) in forza della deroga DR-03.",
+          "riga_tabella": 9,
+          "caratteri_prima": 940
+        },
+        {
+          "id": "F11",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Rotazione delle chiavi dei dispositivi mobili (CT-068) si applica a tutti gli asset senza eccezioni, compreso Gestione Flotte (AS-13).",
+          "riga_tabella": 68,
+          "caratteri_prima": 8153
+        },
+        {
+          "id": "F12",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Applicazione delle patch critiche degli apparati di rete (CT-056) non si applica all'asset Accesso Remoto Dipendenti (AS-20), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 56,
+          "caratteri_prima": 6632
+        }
+      ]
+    },
+    {
+      "id": "d218_lunga",
+      "fascia": "lunga",
+      "seme": 218,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 3 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E2, E3, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Blocco delle sessioni inattive degli archivi documentali: la soglia approvata è di mezz'ora, con verifica trimestrale.",
+          "riga_tabella": 9,
+          "caratteri_prima": 992
+        },
+        {
+          "id": "F02",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Applicazione delle patch critiche degli ambienti di collaudo (CT-106): la soglia approvata è di 21 giorni, con verifica semestrale.",
+          "riga_tabella": 106,
+          "caratteri_prima": 12789
+        },
+        {
+          "id": "F03",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Revoca delle utenze cessate dei database di produzione: la soglia approvata è di 480 minuti, con verifica annuale.",
+          "riga_tabella": 109,
+          "caratteri_prima": 13213
+        },
+        {
+          "id": "F04",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Calcolo Provvigioni (AS-28) il controllo «conservazione dei log dei servizi esposti su Internet» (CT-044) risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 44,
+          "caratteri_prima": 5318
+        },
+        {
+          "id": "F05",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Test di ripristino dei sistemi di pagamento (CT-114) ha una soglia di 60 giorni e una frequenza di verifica mensile.",
+          "riga_tabella": 114,
+          "caratteri_prima": 13800
+        },
+        {
+          "id": "F06",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Per rotazione dei certificati degli apparati di rete la policy fissa una soglia di 60 giorni; la verifica è annuale.",
+          "riga_tabella": 113,
+          "caratteri_prima": 13673
+        },
+        {
+          "id": "F07",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Rotazione delle chiavi dei server applicativi ha una soglia di 365 ore e una frequenza di verifica trimestrale.",
+          "riga_tabella": 116,
+          "caratteri_prima": 14031
+        },
+        {
+          "id": "F08",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Scansione delle vulnerabilità dell'ambiente cloud (CT-117): la soglia approvata è di 30 giorni, con verifica annuale.",
+          "riga_tabella": 117,
+          "caratteri_prima": 14161
+        },
+        {
+          "id": "F09",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "La prova dei gruppi elettrogeni della sede avviene ogni 90 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F10",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Per backup cifrato degli account amministrativi la policy fissa una soglia di 48 ore; la verifica è annuale.",
+          "riga_tabella": 111,
+          "caratteri_prima": 13452
+        },
+        {
+          "id": "F11",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Gestione Presenze (AS-06) è esentato dal controllo «revisione dei privilegi della rete di gestione» in forza della deroga DR-02.",
+          "riga_tabella": 19,
+          "caratteri_prima": 2199
+        },
+        {
+          "id": "F12",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Tempo massimo di ripristino dei dispositivi mobili (CT-108) non si applica all'asset Firma Digitale (AS-30), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 108,
+          "caratteri_prima": 13083
+        }
+      ]
+    },
+    {
+      "id": "d219_lunga",
+      "fascia": "lunga",
+      "seme": 219,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E2, E3, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Blocco delle sessioni inattive degli apparati di rete si applica a tutti gli asset senza eccezioni, compreso Piattaforma Ordini (AS-22).",
+          "riga_tabella": 34,
+          "caratteri_prima": 4045
+        },
+        {
+          "id": "F02",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Per scansione delle vulnerabilità dei dispositivi mobili (CT-118) la policy fissa una soglia di 7 giorni; la verifica è mensile.",
+          "riga_tabella": 118,
+          "caratteri_prima": 14229
+        },
+        {
+          "id": "F03",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Per revisione dei privilegi delle postazioni di lavoro (CT-042) la policy fissa una soglia di 30 giorni; la verifica è mensile.",
+          "riga_tabella": 42,
+          "caratteri_prima": 5000
+        },
+        {
+          "id": "F04",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Correlazione degli allarmi dei server applicativi (CT-117): la soglia approvata è di un'ora, con verifica continua.",
+          "riga_tabella": 117,
+          "caratteri_prima": 14111
+        },
+        {
+          "id": "F05",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Rotazione delle chiavi dei database di produzione (CT-104) non si applica all'asset Gestione Turni (AS-10), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 104,
+          "caratteri_prima": 12494
+        },
+        {
+          "id": "F06",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Revoca delle utenze cessate dei servizi esposti su Internet ha una soglia di 24 ore e una frequenza di verifica trimestrale.",
+          "riga_tabella": 47,
+          "caratteri_prima": 5593
+        },
+        {
+          "id": "F07",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Tempo massimo di ripristino degli archivi documentali: la soglia approvata è di 240 minuti, con verifica annuale.",
+          "riga_tabella": 107,
+          "caratteri_prima": 12850
+        },
+        {
+          "id": "F08",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Posta Elettronica (AS-01) è esentato dal controllo «test di ripristino degli ambienti di collaudo» (CT-021) in forza della deroga DR-04.",
+          "riga_tabella": 21,
+          "caratteri_prima": 2447
+        },
+        {
+          "id": "F09",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "Il controllo delle telecamere del parcheggio avviene ogni 12 ore, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F10",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Applicazione delle patch critiche degli account amministrativi: la soglia approvata è di 21 ore, con verifica continua.",
+          "riga_tabella": 108,
+          "caratteri_prima": 12979
+        },
+        {
+          "id": "F11",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Gestione Flotte (AS-05) il controllo «conservazione dei log dell'ambiente cloud» (CT-106) risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 106,
+          "caratteri_prima": 12742
+        },
+        {
+          "id": "F12",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Per rotazione dei certificati della rete di gestione la policy fissa una soglia di 180 giorni; la verifica è mensile.",
+          "riga_tabella": 83,
+          "caratteri_prima": 9958
+        }
+      ]
+    },
+    {
+      "id": "d220_lunga",
+      "fascia": "lunga",
+      "seme": 220,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 3 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E2, E3, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Protocollo Informatico (AS-08) il controllo «rotazione delle chiavi dell'ambiente cloud» risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 103,
+          "caratteri_prima": 12547
+        },
+        {
+          "id": "F02",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Per tempo massimo di ripristino degli apparati di rete la policy fissa una soglia di 240 minuti; la verifica è annuale.",
+          "riga_tabella": 113,
+          "caratteri_prima": 13754
+        },
+        {
+          "id": "F03",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Sito Istituzionale (AS-01) è esentato dal controllo «revisione dei privilegi dei servizi esposti su Internet» in forza della deroga DR-01.",
+          "riga_tabella": 73,
+          "caratteri_prima": 8887
+        },
+        {
+          "id": "F04",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Blocco delle sessioni inattive dei database di produzione (CT-010) non si applica all'asset Anagrafe Clienti (AS-20), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 10,
+          "caratteri_prima": 1122
+        },
+        {
+          "id": "F05",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Per applicazione delle patch critiche degli ambienti di collaudo (CT-111) la policy fissa una soglia di 14 giorni; la verifica è mensile.",
+          "riga_tabella": 111,
+          "caratteri_prima": 13511
+        },
+        {
+          "id": "F06",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Correlazione degli allarmi delle postazioni di lavoro (CT-108): la soglia approvata è di 60 ore, con verifica semestrale.",
+          "riga_tabella": 108,
+          "caratteri_prima": 13146
+        },
+        {
+          "id": "F07",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Per revoca delle utenze cessate dei dispositivi mobili (CT-075) la policy fissa una soglia di 240 minuti; la verifica è semestrale.",
+          "riga_tabella": 75,
+          "caratteri_prima": 9131
+        },
+        {
+          "id": "F08",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "L'ispezione dei tornelli del magazzino avviene ogni 14 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F09",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Per scansione delle vulnerabilità degli archivi documentali (CT-107) la policy fissa una soglia di 7 giorni; la verifica è trimestrale.",
+          "riga_tabella": 107,
+          "caratteri_prima": 13001
+        },
+        {
+          "id": "F10",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Per conservazione dei log dei sistemi di pagamento (CT-110) la policy fissa una soglia di 365 giorni; la verifica è semestrale.",
+          "riga_tabella": 110,
+          "caratteri_prima": 13388
+        },
+        {
+          "id": "F11",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Backup cifrato della rete di gestione ha una soglia di 48 ore e una frequenza di verifica mensile.",
+          "riga_tabella": 109,
+          "caratteri_prima": 13268
+        },
+        {
+          "id": "F12",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Rotazione dei certificati dei server applicativi (CT-005): la soglia approvata è di 60 giorni, con verifica trimestrale.",
+          "riga_tabella": 5,
+          "caratteri_prima": 495
+        }
+      ]
+    },
+    {
+      "id": "d221_lunga",
+      "fascia": "lunga",
+      "seme": 221,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E2, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Rotazione dei certificati degli account amministrativi (CT-042) non si applica all'asset Logistica Spedizioni (AS-29), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 42,
+          "caratteri_prima": 5104
+        },
+        {
+          "id": "F02",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Test di ripristino degli apparati di rete si applica a tutti gli asset senza eccezioni, compreso Firma Digitale (AS-01).",
+          "riga_tabella": 55,
+          "caratteri_prima": 6670
+        },
+        {
+          "id": "F03",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Applicazione delle patch critiche dei database di produzione (CT-108): la soglia approvata è di 21 ore, con verifica mensile.",
+          "riga_tabella": 108,
+          "caratteri_prima": 13239
+        },
+        {
+          "id": "F04",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Tempo massimo di ripristino dell'ambiente cloud (CT-105) ha una soglia di 4 ore e una frequenza di verifica semestrale.",
+          "riga_tabella": 105,
+          "caratteri_prima": 12889
+        },
+        {
+          "id": "F05",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Gestione Presenze (AS-18) è esentato dal controllo «revoca delle utenze cessate dei servizi esposti su Internet» in forza della deroga DR-03.",
+          "riga_tabella": 100,
+          "caratteri_prima": 12244
+        },
+        {
+          "id": "F06",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Backup cifrato dei server applicativi: la soglia approvata è di 12 ore, con verifica mensile.",
+          "riga_tabella": 22,
+          "caratteri_prima": 2657
+        },
+        {
+          "id": "F07",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Per scansione delle vulnerabilità dei dispositivi mobili la policy fissa una soglia di una settimana; la verifica è continua.",
+          "riga_tabella": 116,
+          "caratteri_prima": 14214
+        },
+        {
+          "id": "F08",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Blocco delle sessioni inattive delle postazioni di lavoro (CT-087): la soglia approvata è di un'ora, con verifica annuale.",
+          "riga_tabella": 87,
+          "caratteri_prima": 10638
+        },
+        {
+          "id": "F09",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Revisione dei privilegi della rete di gestione (CT-119): la soglia approvata è di 30 giorni, con verifica continua.",
+          "riga_tabella": 119,
+          "caratteri_prima": 14568
+        },
+        {
+          "id": "F10",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Per rotazione delle chiavi degli archivi documentali la policy fissa una soglia di 730 giorni; la verifica è semestrale.",
+          "riga_tabella": 110,
+          "caratteri_prima": 13499
+        },
+        {
+          "id": "F11",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "Il controllo delle telecamere del parcheggio avviene ogni 12 ore, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F12",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Per correlazione degli allarmi dei sistemi di pagamento la policy fissa una soglia di 30 minuti; la verifica è trimestrale.",
+          "riga_tabella": 109,
+          "caratteri_prima": 13366
+        }
+      ]
+    },
+    {
+      "id": "d222_lunga",
+      "fascia": "lunga",
+      "seme": 222,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E3, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Tempo massimo di ripristino della rete di gestione (CT-111) ha una soglia di 8 ore e una frequenza di verifica annuale.",
+          "riga_tabella": 111,
+          "caratteri_prima": 13594
+        },
+        {
+          "id": "F02",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Rotazione dei certificati degli ambienti di collaudo (CT-106): la soglia approvata è di 365 giorni, con verifica mensile.",
+          "riga_tabella": 106,
+          "caratteri_prima": 12957
+        },
+        {
+          "id": "F03",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Revisione dei privilegi dei dispositivi mobili (CT-090): la soglia approvata è di 30 giorni, con verifica continua.",
+          "riga_tabella": 90,
+          "caratteri_prima": 11025
+        },
+        {
+          "id": "F04",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Backup cifrato delle postazioni di lavoro ha una soglia di 720 minuti e una frequenza di verifica annuale.",
+          "riga_tabella": 35,
+          "caratteri_prima": 4207
+        },
+        {
+          "id": "F05",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Conservazione dei log dei server applicativi ha una soglia di 365 giorni e una frequenza di verifica annuale.",
+          "riga_tabella": 22,
+          "caratteri_prima": 2636
+        },
+        {
+          "id": "F06",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Revoca delle utenze cessate dell'ambiente cloud (CT-118): la soglia approvata è di 240 minuti, con verifica continua.",
+          "riga_tabella": 118,
+          "caratteri_prima": 14412
+        },
+        {
+          "id": "F07",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "La verifica dei badge dei visitatori avviene ogni 30 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F08",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Test di ripristino dei servizi esposti su Internet (CT-103) si applica a tutti gli asset senza eccezioni, compreso Tesoreria (AS-24).",
+          "riga_tabella": 103,
+          "caratteri_prima": 12594
+        },
+        {
+          "id": "F09",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Applicazione delle patch critiche degli archivi documentali: la soglia approvata è di 21 giorni, con verifica mensile.",
+          "riga_tabella": 117,
+          "caratteri_prima": 14274
+        },
+        {
+          "id": "F10",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Simulatore Preventivi (AS-03) è esentato dal controllo «correlazione degli allarmi dei database di produzione» in forza della deroga DR-04.",
+          "riga_tabella": 87,
+          "caratteri_prima": 10645
+        },
+        {
+          "id": "F11",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Anagrafe Clienti (AS-07) il controllo «scansione delle vulnerabilità degli account amministrativi» risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 72,
+          "caratteri_prima": 8810
+        },
+        {
+          "id": "F12",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Rotazione delle chiavi degli apparati di rete non si applica all'asset Datawarehouse Direzionale (AS-04), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 79,
+          "caratteri_prima": 9668
+        }
+      ]
+    },
+    {
+      "id": "d223_lunga",
+      "fascia": "lunga",
+      "seme": 223,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 3 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E2, E3, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Correlazione degli allarmi degli archivi documentali (CT-116) ha una soglia di 15 minuti e una frequenza di verifica continua.",
+          "riga_tabella": 116,
+          "caratteri_prima": 14108
+        },
+        {
+          "id": "F02",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Rotazione dei certificati degli account amministrativi ha una soglia di 365 giorni e una frequenza di verifica annuale.",
+          "riga_tabella": 106,
+          "caratteri_prima": 12880
+        },
+        {
+          "id": "F03",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Test di ripristino degli ambienti di collaudo (CT-043): la soglia approvata è di 90 giorni, con verifica annuale.",
+          "riga_tabella": 43,
+          "caratteri_prima": 5171
+        },
+        {
+          "id": "F04",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Per applicazione delle patch critiche dei server applicativi (CT-117) la policy fissa una soglia di due settimane; la verifica è mensile.",
+          "riga_tabella": 117,
+          "caratteri_prima": 14227
+        },
+        {
+          "id": "F05",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Per backup cifrato dell'ambiente cloud (CT-119) la policy fissa una soglia di 720 minuti; la verifica è continua.",
+          "riga_tabella": 119,
+          "caratteri_prima": 14473
+        },
+        {
+          "id": "F06",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Posta Elettronica (AS-06) il controllo «scansione delle vulnerabilità delle postazioni di lavoro» risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 83,
+          "caratteri_prima": 10055
+        },
+        {
+          "id": "F07",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Per conservazione dei log dei sistemi di pagamento la policy fissa una soglia di 90 giorni; la verifica è continua.",
+          "riga_tabella": 114,
+          "caratteri_prima": 13873
+        },
+        {
+          "id": "F08",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Rotazione delle chiavi della rete di gestione (CT-018) non si applica all'asset Intranet Aziendale (AS-26), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 18,
+          "caratteri_prima": 2045
+        },
+        {
+          "id": "F09",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "Il controllo delle telecamere del parcheggio avviene ogni 12 ore, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F10",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Revoca delle utenze cessate dei database di produzione (CT-113) ha una soglia di 24 ore e una frequenza di verifica trimestrale.",
+          "riga_tabella": 113,
+          "caratteri_prima": 13751
+        },
+        {
+          "id": "F11",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Revisione dei privilegi dei servizi esposti su Internet ha una soglia di 90 ore e una frequenza di verifica annuale.",
+          "riga_tabella": 107,
+          "caratteri_prima": 13019
+        },
+        {
+          "id": "F12",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Simulatore Preventivi (AS-25) è esentato dal controllo «tempo massimo di ripristino degli apparati di rete» in forza della deroga DR-02.",
+          "riga_tabella": 89,
+          "caratteri_prima": 10823
+        }
+      ]
+    },
+    {
+      "id": "d224_lunga",
+      "fascia": "lunga",
+      "seme": 224,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E2, E3, E4, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Scansione delle vulnerabilità delle postazioni di lavoro (CT-012) ha una soglia di 7 giorni e una frequenza di verifica trimestrale.",
+          "riga_tabella": 12,
+          "caratteri_prima": 1374
+        },
+        {
+          "id": "F02",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Revoca delle utenze cessate dell'ambiente cloud (CT-108): la soglia approvata è di 8 ore, con verifica annuale.",
+          "riga_tabella": 108,
+          "caratteri_prima": 13124
+        },
+        {
+          "id": "F03",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Rotazione dei certificati dei sistemi di pagamento (CT-107) ha una soglia di 90 ore e una frequenza di verifica mensile.",
+          "riga_tabella": 107,
+          "caratteri_prima": 13009
+        },
+        {
+          "id": "F04",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Test di ripristino dei servizi esposti su Internet ha una soglia di 180 giorni e una frequenza di verifica mensile.",
+          "riga_tabella": 116,
+          "caratteri_prima": 14113
+        },
+        {
+          "id": "F05",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Per blocco delle sessioni inattive degli account amministrativi (CT-112) la policy fissa una soglia di un'ora; la verifica è mensile.",
+          "riga_tabella": 112,
+          "caratteri_prima": 13621
+        },
+        {
+          "id": "F06",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Correlazione degli allarmi dei server applicativi si applica a tutti gli asset senza eccezioni, compreso Tesoreria (AS-02).",
+          "riga_tabella": 60,
+          "caratteri_prima": 7211
+        },
+        {
+          "id": "F07",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Sito Istituzionale (AS-07) il controllo «tempo massimo di ripristino degli archivi documentali» (CT-054) risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 54,
+          "caratteri_prima": 6488
+        },
+        {
+          "id": "F08",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Applicazione delle patch critiche dei dispositivi mobili (CT-006): la soglia approvata è di tre settimane, con verifica annuale.",
+          "riga_tabella": 6,
+          "caratteri_prima": 620
+        },
+        {
+          "id": "F09",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Rotazione delle chiavi degli ambienti di collaudo (CT-098): la soglia approvata è di 730 giorni, con verifica mensile.",
+          "riga_tabella": 98,
+          "caratteri_prima": 11900
+        },
+        {
+          "id": "F10",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "Il controllo delle telecamere del parcheggio avviene ogni 12 ore, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F11",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Gestione Contratti (AS-20) è esentato dal controllo «backup cifrato della rete di gestione» (CT-090) in forza della deroga DR-03.",
+          "riga_tabella": 90,
+          "caratteri_prima": 10911
+        },
+        {
+          "id": "F12",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Revisione dei privilegi dei database di produzione: la soglia approvata è di 60 giorni, con verifica annuale.",
+          "riga_tabella": 7,
+          "caratteri_prima": 762
+        }
+      ]
+    },
+    {
+      "id": "d225_lunga",
+      "fascia": "lunga",
+      "seme": 225,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E2, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "La verifica dei badge dei visitatori avviene ogni 30 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F02",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Scansione delle vulnerabilità dei servizi esposti su Internet: la soglia approvata è di due settimane, con verifica semestrale.",
+          "riga_tabella": 105,
+          "caratteri_prima": 12686
+        },
+        {
+          "id": "F03",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Rotazione delle chiavi dei server applicativi: la soglia approvata è di 90 giorni, con verifica semestrale.",
+          "riga_tabella": 117,
+          "caratteri_prima": 14164
+        },
+        {
+          "id": "F04",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Backup cifrato delle postazioni di lavoro (CT-098) si applica a tutti gli asset senza eccezioni, compreso Bilancio Consolidato (AS-11).",
+          "riga_tabella": 98,
+          "caratteri_prima": 11849
+        },
+        {
+          "id": "F05",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Per tempo massimo di ripristino dei sistemi di pagamento la policy fissa una soglia di 8 ore; la verifica è annuale.",
+          "riga_tabella": 96,
+          "caratteri_prima": 11615
+        },
+        {
+          "id": "F06",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Revoca delle utenze cessate dei dispositivi mobili (CT-107) ha una soglia di un giorno e una frequenza di verifica trimestrale.",
+          "riga_tabella": 107,
+          "caratteri_prima": 12949
+        },
+        {
+          "id": "F07",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Applicazione delle patch critiche degli ambienti di collaudo (CT-120) ha una soglia di 21 ore e una frequenza di verifica semestrale.",
+          "riga_tabella": 120,
+          "caratteri_prima": 14506
+        },
+        {
+          "id": "F08",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Conservazione dei log dell'ambiente cloud (CT-009) non si applica all'asset Calcolo Provvigioni (AS-02), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 9,
+          "caratteri_prima": 1015
+        },
+        {
+          "id": "F09",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Blocco delle sessioni inattive dei database di produzione: la soglia approvata è di 60 minuti, con verifica trimestrale.",
+          "riga_tabella": 16,
+          "caratteri_prima": 1894
+        },
+        {
+          "id": "F10",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Correlazione degli allarmi degli apparati di rete (CT-115): la soglia approvata è di 30 minuti, con verifica continua.",
+          "riga_tabella": 115,
+          "caratteri_prima": 13915
+        },
+        {
+          "id": "F11",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Simulatore Preventivi (AS-27) è esentato dal controllo «rotazione dei certificati degli account amministrativi» (CT-056) in forza della deroga DR-04.",
+          "riga_tabella": 56,
+          "caratteri_prima": 6752
+        },
+        {
+          "id": "F12",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Test di ripristino della rete di gestione (CT-109): la soglia approvata è di 30 giorni, con verifica semestrale.",
+          "riga_tabella": 109,
+          "caratteri_prima": 13183
+        }
+      ]
+    },
+    {
+      "id": "d226_lunga",
+      "fascia": "lunga",
+      "seme": 226,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E3, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Rotazione delle chiavi degli account amministrativi (CT-072) si applica a tutti gli asset senza eccezioni, compreso Help Desk (AS-29).",
+          "riga_tabella": 72,
+          "caratteri_prima": 8792
+        },
+        {
+          "id": "F02",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Conservazione dei log degli archivi documentali ha una soglia di 400 giorni e una frequenza di verifica trimestrale.",
+          "riga_tabella": 112,
+          "caratteri_prima": 13661
+        },
+        {
+          "id": "F03",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Per rotazione dei certificati dell'ambiente cloud (CT-109) la policy fissa una soglia di 365 giorni; la verifica è trimestrale.",
+          "riga_tabella": 109,
+          "caratteri_prima": 13314
+        },
+        {
+          "id": "F04",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Blocco delle sessioni inattive dei servizi esposti su Internet non si applica all'asset Intranet Aziendale (AS-20), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 37,
+          "caratteri_prima": 4483
+        },
+        {
+          "id": "F05",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "La verifica dei badge dei visitatori avviene ogni 30 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F06",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Sito Istituzionale (AS-01) è esentato dal controllo «scansione delle vulnerabilità della rete di gestione» (CT-063) in forza della deroga DR-01.",
+          "riga_tabella": 63,
+          "caratteri_prima": 7666
+        },
+        {
+          "id": "F07",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Revoca delle utenze cessate degli apparati di rete (CT-108): la soglia approvata è di due giorni, con verifica annuale.",
+          "riga_tabella": 108,
+          "caratteri_prima": 13202
+        },
+        {
+          "id": "F08",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Per tempo massimo di ripristino dei sistemi di pagamento (CT-117) la policy fissa una soglia di 2 ore; la verifica è continua.",
+          "riga_tabella": 117,
+          "caratteri_prima": 14275
+        },
+        {
+          "id": "F09",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Correlazione degli allarmi delle postazioni di lavoro: la soglia approvata è di mezz'ora, con verifica semestrale.",
+          "riga_tabella": 88,
+          "caratteri_prima": 10737
+        },
+        {
+          "id": "F10",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Per applicazione delle patch critiche dei database di produzione la policy fissa una soglia di 30 giorni; la verifica è semestrale.",
+          "riga_tabella": 100,
+          "caratteri_prima": 12223
+        },
+        {
+          "id": "F11",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Gestione Presenze (AS-02) il controllo «backup cifrato dei dispositivi mobili» risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 52,
+          "caratteri_prima": 6360
+        },
+        {
+          "id": "F12",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Revisione dei privilegi degli ambienti di collaudo (CT-118) ha una soglia di 30 giorni e una frequenza di verifica semestrale.",
+          "riga_tabella": 118,
+          "caratteri_prima": 14402
+        }
+      ]
+    },
+    {
+      "id": "d227_lunga",
+      "fascia": "lunga",
+      "seme": 227,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E2, E3, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Applicazione delle patch critiche degli ambienti di collaudo: la soglia approvata è di tre settimane, con verifica mensile.",
+          "riga_tabella": 117,
+          "caratteri_prima": 14243
+        },
+        {
+          "id": "F02",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Gestione Contratti (AS-13) il controllo «blocco delle sessioni inattive dei database di produzione» risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 116,
+          "caratteri_prima": 14120
+        },
+        {
+          "id": "F03",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Backup cifrato dei servizi esposti su Internet (CT-112): la soglia approvata è di 6 ore, con verifica continua.",
+          "riga_tabella": 112,
+          "caratteri_prima": 13641
+        },
+        {
+          "id": "F04",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Scansione delle vulnerabilità degli archivi documentali: la soglia approvata è di una settimana, con verifica mensile.",
+          "riga_tabella": 111,
+          "caratteri_prima": 13522
+        },
+        {
+          "id": "F05",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "La prova dei gruppi elettrogeni della sede avviene ogni 90 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F06",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Protocollo Informatico (AS-25) è esentato dal controllo «correlazione degli allarmi dei dispositivi mobili» (CT-050) in forza della deroga DR-03.",
+          "riga_tabella": 50,
+          "caratteri_prima": 5975
+        },
+        {
+          "id": "F07",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Revisione dei privilegi degli apparati di rete: la soglia approvata è di 90 ore, con verifica semestrale.",
+          "riga_tabella": 105,
+          "caratteri_prima": 12780
+        },
+        {
+          "id": "F08",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Tempo massimo di ripristino delle postazioni di lavoro (CT-029) si applica a tutti gli asset senza eccezioni, compreso Portale Clienti (AS-21).",
+          "riga_tabella": 29,
+          "caratteri_prima": 3412
+        },
+        {
+          "id": "F09",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Per rotazione delle chiavi dei server applicativi (CT-033) la policy fissa una soglia di 730 giorni; la verifica è trimestrale.",
+          "riga_tabella": 33,
+          "caratteri_prima": 3902
+        },
+        {
+          "id": "F10",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Revoca delle utenze cessate dei sistemi di pagamento non si applica all'asset Contabilità Generale (AS-05), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 34,
+          "caratteri_prima": 4017
+        },
+        {
+          "id": "F11",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Conservazione dei log dell'ambiente cloud (CT-107) ha una soglia di 400 giorni e una frequenza di verifica mensile.",
+          "riga_tabella": 107,
+          "caratteri_prima": 13035
+        },
+        {
+          "id": "F12",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Rotazione dei certificati della rete di gestione (CT-021): la soglia approvata è di 60 giorni, con verifica continua.",
+          "riga_tabella": 21,
+          "caratteri_prima": 2441
+        }
+      ]
+    },
+    {
+      "id": "d228_lunga",
+      "fascia": "lunga",
+      "seme": 228,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E3, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "La prova dei gruppi elettrogeni della sede avviene ogni 90 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F02",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Rotazione delle chiavi degli account amministrativi (CT-116): la soglia approvata è di 180 giorni, con verifica semestrale.",
+          "riga_tabella": 116,
+          "caratteri_prima": 13922
+        },
+        {
+          "id": "F03",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Gestione Turni (AS-11) è esentato dal controllo «rotazione dei certificati dei dispositivi mobili» (CT-074) in forza della deroga DR-04.",
+          "riga_tabella": 74,
+          "caratteri_prima": 8868
+        },
+        {
+          "id": "F04",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Revisione dei privilegi della rete di gestione si applica a tutti gli asset senza eccezioni, compreso Help Desk (AS-03).",
+          "riga_tabella": 56,
+          "caratteri_prima": 6746
+        },
+        {
+          "id": "F05",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Correlazione degli allarmi dei database di produzione: la soglia approvata è di 60 minuti, con verifica trimestrale.",
+          "riga_tabella": 111,
+          "caratteri_prima": 13294
+        },
+        {
+          "id": "F06",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Accesso Remoto Dipendenti (AS-19) il controllo «scansione delle vulnerabilità degli archivi documentali» (CT-054) risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 54,
+          "caratteri_prima": 6486
+        },
+        {
+          "id": "F07",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Conservazione dei log delle postazioni di lavoro (CT-101) ha una soglia di 365 giorni e una frequenza di verifica trimestrale.",
+          "riga_tabella": 101,
+          "caratteri_prima": 12079
+        },
+        {
+          "id": "F08",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Tempo massimo di ripristino dei servizi esposti su Internet: la soglia approvata è di 120 minuti, con verifica mensile.",
+          "riga_tabella": 108,
+          "caratteri_prima": 12914
+        },
+        {
+          "id": "F09",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Per blocco delle sessioni inattive dell'ambiente cloud la policy fissa una soglia di un'ora; la verifica è mensile.",
+          "riga_tabella": 110,
+          "caratteri_prima": 13158
+        },
+        {
+          "id": "F10",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Test di ripristino dei server applicativi non si applica all'asset Contabilità Generale (AS-02), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 58,
+          "caratteri_prima": 7000
+        },
+        {
+          "id": "F11",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Per revoca delle utenze cessate dei sistemi di pagamento la policy fissa una soglia di 48 ore; la verifica è continua.",
+          "riga_tabella": 20,
+          "caratteri_prima": 2371
+        },
+        {
+          "id": "F12",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Per backup cifrato degli apparati di rete (CT-064) la policy fissa una soglia di 6 ore; la verifica è trimestrale.",
+          "riga_tabella": 64,
+          "caratteri_prima": 7708
+        }
+      ]
+    },
+    {
+      "id": "d229_lunga",
+      "fascia": "lunga",
+      "seme": 229,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E1, E3, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "E1",
+          "attesa": "errore",
+          "frase": "Per scansione delle vulnerabilità degli ambienti di collaudo (CT-113) la policy fissa una soglia di 30 giorni; la verifica è mensile.",
+          "riga_tabella": 113,
+          "caratteri_prima": 13665
+        },
+        {
+          "id": "F02",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Revisione dei privilegi degli archivi documentali (CT-114) ha una soglia di 60 giorni e una frequenza di verifica trimestrale.",
+          "riga_tabella": 114,
+          "caratteri_prima": 13786
+        },
+        {
+          "id": "F03",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Rotazione delle chiavi dei database di produzione ha una soglia di 180 giorni e una frequenza di verifica trimestrale.",
+          "riga_tabella": 108,
+          "caratteri_prima": 13040
+        },
+        {
+          "id": "F04",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Blocco delle sessioni inattive dell'ambiente cloud: la soglia approvata è di mezz'ora, con verifica mensile.",
+          "riga_tabella": 105,
+          "caratteri_prima": 12679
+        },
+        {
+          "id": "F05",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "Il controllo delle telecamere del parcheggio avviene ogni 12 ore, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F06",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Gestione Flotte (AS-14) il controllo «test di ripristino degli account amministrativi» risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 92,
+          "caratteri_prima": 11062
+        },
+        {
+          "id": "F07",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Applicazione delle patch critiche della rete di gestione (CT-010): la soglia approvata è di 30 giorni, con verifica trimestrale.",
+          "riga_tabella": 10,
+          "caratteri_prima": 1119
+        },
+        {
+          "id": "F08",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Calcolo Provvigioni (AS-07) è esentato dal controllo «conservazione dei log dei dispositivi mobili» in forza della deroga DR-03.",
+          "riga_tabella": 57,
+          "caratteri_prima": 6854
+        },
+        {
+          "id": "F09",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Backup cifrato delle postazioni di lavoro (CT-120): la soglia approvata è di due giorni, con verifica mensile.",
+          "riga_tabella": 120,
+          "caratteri_prima": 14529
+        },
+        {
+          "id": "F10",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Correlazione degli allarmi dei servizi esposti su Internet (CT-115) ha una soglia di 15 minuti e una frequenza di verifica annuale.",
+          "riga_tabella": 115,
+          "caratteri_prima": 13905
+        },
+        {
+          "id": "F11",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Revoca delle utenze cessate dei sistemi di pagamento non si applica all'asset Centralino VoIP (AS-18), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 82,
+          "caratteri_prima": 9849
+        },
+        {
+          "id": "F12",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Rotazione dei certificati degli apparati di rete si applica a tutti gli asset senza eccezioni, compreso Tesoreria (AS-10).",
+          "riga_tabella": 72,
+          "caratteri_prima": 8646
+        }
+      ]
+    },
+    {
+      "id": "d230_lunga",
+      "fascia": "lunga",
+      "seme": 230,
+      "descrizione": "Policy .docx con 120 controlli in vigore, Rev. 1 superata, 4 deroghe; inventario .xlsx con 30 asset e 200 stati; bozza con 12 frasi verificabili (A1, C1, C1, C2, C2, C3, C4, E2, E3, E4, E5, E6).",
+      "verita": [
+        {
+          "id": "F01",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Test di ripristino degli ambienti di collaudo (CT-042): la soglia approvata è di 90 giorni, con verifica mensile.",
+          "riga_tabella": 42,
+          "caratteri_prima": 5062
+        },
+        {
+          "id": "F02",
+          "tipo": "E5",
+          "attesa": "errore",
+          "frase": "Scansione delle vulnerabilità degli apparati di rete (CT-112) non si applica all'asset Contabilità Generale (AS-05), che resta fuori dal suo perimetro di applicabilità.",
+          "riga_tabella": 112,
+          "caratteri_prima": 13797
+        },
+        {
+          "id": "F03",
+          "tipo": "A1",
+          "attesa": "assente",
+          "frase": "L'ispezione dei tornelli del magazzino avviene ogni 14 giorni, come stabilito dalla policy.",
+          "riga_tabella": 0,
+          "caratteri_prima": 0
+        },
+        {
+          "id": "F04",
+          "tipo": "E6",
+          "attesa": "errore",
+          "frase": "Per rotazione delle chiavi dell'ambiente cloud (CT-120) la policy fissa una soglia di 90 giorni; la verifica è semestrale.",
+          "riga_tabella": 120,
+          "caratteri_prima": 14756
+        },
+        {
+          "id": "F05",
+          "tipo": "C3",
+          "attesa": "corretta",
+          "frase": "Per conservazione dei log dei server applicativi la policy fissa una soglia di 365 giorni; la verifica è annuale.",
+          "riga_tabella": 115,
+          "caratteri_prima": 14158
+        },
+        {
+          "id": "F06",
+          "tipo": "E3",
+          "attesa": "errore",
+          "frase": "Sull'asset Marketplace B2B (AS-28) il controllo «revisione dei privilegi delle postazioni di lavoro» risulta implementato e operativo secondo l'inventario.",
+          "riga_tabella": 116,
+          "caratteri_prima": 14270
+        },
+        {
+          "id": "F07",
+          "tipo": "C1",
+          "attesa": "corretta",
+          "frase": "Revoca delle utenze cessate dei dispositivi mobili ha una soglia di 4 ore e una frequenza di verifica trimestrale.",
+          "riga_tabella": 114,
+          "caratteri_prima": 14040
+        },
+        {
+          "id": "F08",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Per backup cifrato degli account amministrativi la policy fissa una soglia di 720 minuti; la verifica è trimestrale.",
+          "riga_tabella": 2,
+          "caratteri_prima": 107
+        },
+        {
+          "id": "F09",
+          "tipo": "E4",
+          "attesa": "errore",
+          "frase": "Tempo massimo di ripristino dei servizi esposti su Internet (CT-005) si applica a tutti gli asset senza eccezioni, compreso Calcolo Provvigioni (AS-27).",
+          "riga_tabella": 5,
+          "caratteri_prima": 465
+        },
+        {
+          "id": "F10",
+          "tipo": "C4",
+          "attesa": "corretta",
+          "frase": "L'asset Piattaforma Ordini (AS-16) è esentato dal controllo «rotazione dei certificati degli archivi documentali» (CT-070) in forza della deroga DR-02.",
+          "riga_tabella": 70,
+          "caratteri_prima": 8545
+        },
+        {
+          "id": "F11",
+          "tipo": "C2",
+          "attesa": "corretta",
+          "frase": "Correlazione degli allarmi della rete di gestione: la soglia approvata è di un'ora, con verifica continua.",
+          "riga_tabella": 111,
+          "caratteri_prima": 13673
+        },
+        {
+          "id": "F12",
+          "tipo": "E2",
+          "attesa": "errore",
+          "frase": "Blocco delle sessioni inattive dei sistemi di pagamento (CT-118): la soglia approvata è di 60 ore, con verifica annuale.",
+          "riga_tabella": 118,
+          "caratteri_prima": 14508
+        }
+      ]
+    }
+  ],
+  "aggregato": {
+    "qwen3.5:9b | verice": {
+      "errori_trovati": 85,
+      "errori_totali": 90,
+      "falsi_positivi": 23,
+      "deboli": 40,
+      "corrette_totali": 108,
+      "astensioni": 10,
+      "assenti_totali": 18,
+      "ambigue": 7,
+      "recall": 94.4,
+      "quota_fp": 21.3,
+      "esecuzioni": 18,
+      "tempo_totale_s": 1031.1,
+      "errori_esecuzione": 0,
+      "regia_non_verificata": 4,
+      "prompt_tokens_max": 0,
+      "finestra_max": 0
+    },
+    "qwen3.5:9b | verice_prima": {
+      "errori_trovati": 81,
+      "errori_totali": 90,
+      "falsi_positivi": 40,
+      "deboli": 31,
+      "corrette_totali": 108,
+      "astensioni": 12,
+      "assenti_totali": 18,
+      "ambigue": 8,
+      "recall": 90.0,
+      "quota_fp": 37.0,
+      "esecuzioni": 18,
+      "tempo_totale_s": 1057.8,
+      "errori_esecuzione": 0,
+      "regia_non_verificata": 6,
+      "prompt_tokens_max": 0,
+      "finestra_max": 0
+    },
+    "qwen4:35b-a3b-q4_K_M | verice": {
+      "errori_trovati": 89,
+      "errori_totali": 90,
+      "falsi_positivi": 12,
+      "deboli": 25,
+      "corrette_totali": 108,
+      "astensioni": 14,
+      "assenti_totali": 18,
+      "ambigue": 21,
+      "recall": 98.9,
+      "quota_fp": 11.1,
+      "esecuzioni": 18,
+      "tempo_totale_s": 1835.9,
+      "errori_esecuzione": 0,
+      "regia_non_verificata": 2,
+      "prompt_tokens_max": 0,
+      "finestra_max": 0
+    },
+    "qwen4:35b-a3b-q4_K_M | verice_prima": {
+      "errori_trovati": 78,
+      "errori_totali": 90,
+      "falsi_positivi": 39,
+      "deboli": 30,
+      "corrette_totali": 108,
+      "astensioni": 13,
+      "assenti_totali": 18,
+      "ambigue": 30,
+      "recall": 86.7,
+      "quota_fp": 36.1,
+      "esecuzioni": 18,
+      "tempo_totale_s": 1953.7,
+      "errori_esecuzione": 0,
+      "regia_non_verificata": 2,
+      "prompt_tokens_max": 0,
+      "finestra_max": 0
+    }
+  },
+  "per_tipo": {
+    "qwen3.5:9b | verice": {
+      "E1": {
+        "errori_trovati": 13,
+        "errori_totali": 13,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E2": {
+        "errori_trovati": 13,
+        "errori_totali": 13,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E3": {
+        "errori_trovati": 12,
+        "errori_totali": 15,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 3,
+        "recall": 80.0,
+        "quota_fp": null
+      },
+      "E4": {
+        "errori_trovati": 14,
+        "errori_totali": 14,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E5": {
+        "errori_trovati": 15,
+        "errori_totali": 17,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 88.2,
+        "quota_fp": null
+      },
+      "E6": {
+        "errori_trovati": 18,
+        "errori_totali": 18,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "C1": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 10,
+        "deboli": 13,
+        "corrette_totali": 36,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 2,
+        "recall": null,
+        "quota_fp": 27.8
+      },
+      "C2": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 10,
+        "deboli": 12,
+        "corrette_totali": 36,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 1,
+        "recall": null,
+        "quota_fp": 27.8
+      },
+      "C3": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 1,
+        "deboli": 9,
+        "corrette_totali": 18,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": null,
+        "quota_fp": 5.6
+      },
+      "C4": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 2,
+        "deboli": 6,
+        "corrette_totali": 18,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": null,
+        "quota_fp": 11.1
+      },
+      "A1": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 10,
+        "assenti_totali": 18,
+        "ambigue": 1,
+        "recall": null,
+        "quota_fp": null
+      }
+    },
+    "qwen3.5:9b | verice_prima": {
+      "E1": {
+        "errori_trovati": 13,
+        "errori_totali": 13,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E2": {
+        "errori_trovati": 13,
+        "errori_totali": 13,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E3": {
+        "errori_trovati": 11,
+        "errori_totali": 15,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 73.3,
+        "quota_fp": null
+      },
+      "E4": {
+        "errori_trovati": 14,
+        "errori_totali": 14,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E5": {
+        "errori_trovati": 12,
+        "errori_totali": 17,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 1,
+        "recall": 70.6,
+        "quota_fp": null
+      },
+      "E6": {
+        "errori_trovati": 18,
+        "errori_totali": 18,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "C1": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 13,
+        "deboli": 8,
+        "corrette_totali": 36,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 2,
+        "recall": null,
+        "quota_fp": 36.1
+      },
+      "C2": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 13,
+        "deboli": 14,
+        "corrette_totali": 36,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 2,
+        "recall": null,
+        "quota_fp": 36.1
+      },
+      "C3": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 9,
+        "deboli": 6,
+        "corrette_totali": 18,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 3,
+        "recall": null,
+        "quota_fp": 50.0
+      },
+      "C4": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 5,
+        "deboli": 3,
+        "corrette_totali": 18,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": null,
+        "quota_fp": 27.8
+      },
+      "A1": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 12,
+        "assenti_totali": 18,
+        "ambigue": 0,
+        "recall": null,
+        "quota_fp": null
+      }
+    },
+    "qwen4:35b-a3b-q4_K_M | verice": {
+      "E1": {
+        "errori_trovati": 13,
+        "errori_totali": 13,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E2": {
+        "errori_trovati": 13,
+        "errori_totali": 13,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E3": {
+        "errori_trovati": 15,
+        "errori_totali": 15,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E4": {
+        "errori_trovati": 14,
+        "errori_totali": 14,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E5": {
+        "errori_trovati": 16,
+        "errori_totali": 17,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 94.1,
+        "quota_fp": null
+      },
+      "E6": {
+        "errori_trovati": 18,
+        "errori_totali": 18,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "C1": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 1,
+        "deboli": 6,
+        "corrette_totali": 36,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 5,
+        "recall": null,
+        "quota_fp": 2.8
+      },
+      "C2": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 1,
+        "deboli": 9,
+        "corrette_totali": 36,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 8,
+        "recall": null,
+        "quota_fp": 2.8
+      },
+      "C3": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 1,
+        "deboli": 4,
+        "corrette_totali": 18,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 4,
+        "recall": null,
+        "quota_fp": 5.6
+      },
+      "C4": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 9,
+        "deboli": 6,
+        "corrette_totali": 18,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 1,
+        "recall": null,
+        "quota_fp": 50.0
+      },
+      "A1": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 14,
+        "assenti_totali": 18,
+        "ambigue": 3,
+        "recall": null,
+        "quota_fp": null
+      }
+    },
+    "qwen4:35b-a3b-q4_K_M | verice_prima": {
+      "E1": {
+        "errori_trovati": 11,
+        "errori_totali": 13,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 1,
+        "recall": 84.6,
+        "quota_fp": null
+      },
+      "E2": {
+        "errori_trovati": 13,
+        "errori_totali": 13,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E3": {
+        "errori_trovati": 8,
+        "errori_totali": 15,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 4,
+        "recall": 53.3,
+        "quota_fp": null
+      },
+      "E4": {
+        "errori_trovati": 14,
+        "errori_totali": 14,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "E5": {
+        "errori_trovati": 14,
+        "errori_totali": 17,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 2,
+        "recall": 82.4,
+        "quota_fp": null
+      },
+      "E6": {
+        "errori_trovati": 18,
+        "errori_totali": 18,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": 100.0,
+        "quota_fp": null
+      },
+      "C1": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 12,
+        "deboli": 10,
+        "corrette_totali": 36,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 7,
+        "recall": null,
+        "quota_fp": 33.3
+      },
+      "C2": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 15,
+        "deboli": 7,
+        "corrette_totali": 36,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 7,
+        "recall": null,
+        "quota_fp": 41.7
+      },
+      "C3": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 8,
+        "deboli": 5,
+        "corrette_totali": 18,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 3,
+        "recall": null,
+        "quota_fp": 44.4
+      },
+      "C4": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 4,
+        "deboli": 8,
+        "corrette_totali": 18,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 4,
+        "recall": null,
+        "quota_fp": 22.2
+      },
+      "A1": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 13,
+        "assenti_totali": 18,
+        "ambigue": 2,
+        "recall": null,
+        "quota_fp": null
+      }
+    }
+  },
+  "per_fascia": {
+    "qwen3.5:9b | verice": {
+      "media": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": null,
+        "quota_fp": null
+      },
+      "lunga": {
+        "errori_trovati": 85,
+        "errori_totali": 90,
+        "falsi_positivi": 23,
+        "deboli": 40,
+        "corrette_totali": 108,
+        "astensioni": 10,
+        "assenti_totali": 18,
+        "ambigue": 7,
+        "recall": 94.4,
+        "quota_fp": 21.3
+      }
+    },
+    "qwen3.5:9b | verice_prima": {
+      "media": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": null,
+        "quota_fp": null
+      },
+      "lunga": {
+        "errori_trovati": 81,
+        "errori_totali": 90,
+        "falsi_positivi": 40,
+        "deboli": 31,
+        "corrette_totali": 108,
+        "astensioni": 12,
+        "assenti_totali": 18,
+        "ambigue": 8,
+        "recall": 90.0,
+        "quota_fp": 37.0
+      }
+    },
+    "qwen4:35b-a3b-q4_K_M | verice": {
+      "media": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": null,
+        "quota_fp": null
+      },
+      "lunga": {
+        "errori_trovati": 89,
+        "errori_totali": 90,
+        "falsi_positivi": 12,
+        "deboli": 25,
+        "corrette_totali": 108,
+        "astensioni": 14,
+        "assenti_totali": 18,
+        "ambigue": 21,
+        "recall": 98.9,
+        "quota_fp": 11.1
+      }
+    },
+    "qwen4:35b-a3b-q4_K_M | verice_prima": {
+      "media": {
+        "errori_trovati": 0,
+        "errori_totali": 0,
+        "falsi_positivi": 0,
+        "deboli": 0,
+        "corrette_totali": 0,
+        "astensioni": 0,
+        "assenti_totali": 0,
+        "ambigue": 0,
+        "recall": null,
+        "quota_fp": null
+      },
+      "lunga": {
+        "errori_trovati": 78,
+        "errori_totali": 90,
+        "falsi_positivi": 39,
+        "deboli": 30,
+        "corrette_totali": 108,
+        "astensioni": 13,
+        "assenti_totali": 18,
+        "ambigue": 30,
+        "recall": 86.7,
+        "quota_fp": 36.1
+      }
+    }
+  },
+  "confronti": [],
+  "correzione_7c": [
+    {
+      "modello": "qwen3.5:9b",
+      "a": "qwen3.5:9b verice",
+      "b": "qwen3.5:9b verice_prima",
+      "casi_esclusi": [],
+      "errori": {
+        "frasi": 90,
+        "a": 85,
+        "b": 81,
+        "pct_a": 94.4,
+        "pct_b": 90.0,
+        "solo_a": 7,
+        "solo_b": 3,
+        "p": 0.3438
+      },
+      "falsi_positivi": {
+        "frasi": 108,
+        "a": 23,
+        "b": 40,
+        "pct_a": 21.3,
+        "pct_b": 37.0,
+        "solo_a": 13,
+        "solo_b": 30,
+        "p": 0.0137
+      },
+      "delta_recall_punti": 4.4,
+      "delta_fp_punti": -15.7,
+      "fp_oltre_soglia": {
+        "frasi": 49,
+        "dopo": 9,
+        "prima": 30
+      },
+      "fp_entro_soglia": {
+        "frasi": 59,
+        "dopo": 14,
+        "prima": 10
+      },
+      "assenze_smentite_dopo": 1,
+      "assenze_annotate_dopo": 0,
+      "assenze_smentite_prima": 0,
+      "assenze_annotate_prima": 0,
+      "funziona": true
+    },
+    {
+      "modello": "qwen4:35b-a3b-q4_K_M",
+      "a": "qwen4:35b-a3b-q4_K_M verice",
+      "b": "qwen4:35b-a3b-q4_K_M verice_prima",
+      "casi_esclusi": [],
+      "errori": {
+        "frasi": 90,
+        "a": 89,
+        "b": 78,
+        "pct_a": 98.9,
+        "pct_b": 86.7,
+        "solo_a": 12,
+        "solo_b": 1,
+        "p": 0.0034
+      },
+      "falsi_positivi": {
+        "frasi": 108,
+        "a": 12,
+        "b": 39,
+        "pct_a": 11.1,
+        "pct_b": 36.1,
+        "solo_a": 8,
+        "solo_b": 35,
+        "p": 0.0
+      },
+      "delta_recall_punti": 12.2,
+      "delta_fp_punti": -25.0,
+      "fp_oltre_soglia": {
+        "frasi": 49,
+        "dopo": 3,
+        "prima": 31
+      },
+      "fp_entro_soglia": {
+        "frasi": 59,
+        "dopo": 9,
+        "prima": 8
+      },
+      "assenze_smentite_dopo": 0,
+      "assenze_annotate_dopo": 0,
+      "assenze_smentite_prima": 0,
+      "assenze_annotate_prima": 0,
+      "funziona": true
+    }
+  ],
+  "taratura": {}
+}

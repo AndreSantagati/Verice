@@ -5,7 +5,9 @@ Due strade, stessi lettori (`vuln_scanner/motore_scan.py`, uno per strumento):
 - **report già pronti**, incollati o trovati nella cartella: `da_bandit_json`, `da_semgrep_json`,
   `da_trivy_json`, `da_nmap`, `da_http`, e `da_finding` per i problemi già letti dallo scanner;
 - **esecuzione locale** di bandit, semgrep e trivy (`esegui_motore`), solo se l'utente la chiede con
-  la riga `MOTORI:` (`leggi_direttiva`). nmap non si esegue mai: aprirebbe connessioni.
+  la riga `MOTORI:` (`leggi_direttiva`). nmap non si esegue mai QUI: aprirebbe connessioni, e questo
+  comando sicuro le vieta. L'unico punto che lancia nmap verso un bersaglio è `scansione_rete.py`
+  (vestito `recon_attivo`), separato e con il suo guardrail.
 
 `esegui_comando_sicuro` è l'unico punto che lancia un processo. Le difese:
 - argv è una lista, mai una shell; eseguibile, sottocomando, opzioni e valori da un elenco chiuso;

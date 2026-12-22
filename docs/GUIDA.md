@@ -42,8 +42,8 @@ locale; tutto il resto sono vestiti (plugin).
 - `static/`: `index.html`, `verice.css`, `verice.js`, `verice_markdown.js`,
   `verice_grafo_sicurezza.js` (console «Grafo & Ricevute») e `verice_audit_llm.js` (registro
   chiamate IA in Avanzata). Nessuna risorsa esterna.
-- `vestiti/`: `ai_pentester`, `pentester`, `vuln_scanner`, `codice` (Programmatore, sandbox
-  Docker in `codice/sandbox.py`), `grc` (Rapporto di rischio).
+- `vestiti/`: `ai_pentester`, `pentester`, `recon_attivo` (nmap autonomo, autorizzato: unico che
+  si collega), `vuln_scanner`, `codice` (Programmatore, sandbox Docker), `grc` (Rapporto di rischio).
 - `vestiti/_sicurezza/`: grafo SQLite del Vulnerability Scanner (`grafo_fatti.py`, ricevute
   SHA-256 mascherate), `adattatori_motori.py` (regole native, bandit, semgrep, trivy, nmap),
   `correlatore.py` (catene multi-hop osservate/ipotesi) e `sintesi_vincolata.py` (JSON Schema

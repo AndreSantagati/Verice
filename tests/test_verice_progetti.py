@@ -342,7 +342,7 @@ def test_manifest_interni_dichiarano_chi_riceve_il_progetto():
     flag = {d.name: V.leggi_manifest(d).get("contesto_progetto")
             for d in V.CARTELLA_INTERNI.iterdir() if (d / "manifest.json").is_file()}
     assert flag == {"codice": True, "grc": True, "pentester": True,
-                    "ai_pentester": False, "vuln_scanner": False}
+                    "ai_pentester": False, "vuln_scanner": False, "recon_attivo": False}
     assert server.CHAT["contesto_progetto"] is True
 
 
@@ -626,7 +626,7 @@ def test_contesto_progetto_dev_essere_booleano():
 
 def test_tutti_i_vestiti_interni_hanno_una_guida_senza_gergo(tmp_path):
     voci = _app(tmp_path).get("/api/vestiti").json()["vestiti"]
-    assert {v["id"] for v in voci} == {"chat", "codice", "grc", "pentester", "ai_pentester", "vuln_scanner"}
+    assert {v["id"] for v in voci} == {"chat", "codice", "grc", "pentester", "ai_pentester", "vuln_scanner", "recon_attivo"}
     for v in voci:
         g = v["guida"]
         assert g and g["cosa_fa"] and g.get("esempi"), v["id"]

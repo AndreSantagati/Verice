@@ -100,7 +100,7 @@ def test_compiti_del_manifest_sono_quelli_di_hardware():
 def test_i_vestiti_interni_si_caricano_tutti(tmp_path):
     r = V.carica(ambiente_app=lambda vid: V.AmbienteApp(tmp_path, Archivio(tmp_path)))
     assert r.scartati == []
-    assert list(r.vestiti) == ["codice", "grc", "ai_pentester", "vuln_scanner", "pentester"]          # «ordine» dei manifest
+    assert list(r.vestiti) == ["codice", "grc", "ai_pentester", "vuln_scanner", "pentester", "recon_attivo"]   # «ordine» dei manifest
     assert r.alias() == {"rapporto": "grc"}
     assert {v.origine for v in r.vestiti.values()} == {"interno"}
 
@@ -235,12 +235,12 @@ def test_modello_per_compito_e_i_suoi_ripieghi():
 def test_api_vestiti_elenca_chat_e_vestiti_interni_con_stato_e_modello(tmp_path):
     d = _app(tmp_path).get("/api/vestiti").json()
     per = {v["id"]: v for v in d["vestiti"]}
-    assert list(per) == ["chat", "codice", "grc", "ai_pentester", "vuln_scanner", "pentester"]
+    assert list(per) == ["chat", "codice", "grc", "ai_pentester", "vuln_scanner", "pentester", "recon_attivo"]
     assert d["gruppi"] == [
         {"categoria": "Generale", "vestiti": ["chat"]},
         {"categoria": "Sviluppo", "vestiti": ["codice"]},
         {"categoria": "Compliance", "vestiti": ["grc"]},
-        {"categoria": "Cybersecurity", "vestiti": ["ai_pentester", "vuln_scanner", "pentester"]},
+        {"categoria": "Cybersecurity", "vestiti": ["ai_pentester", "vuln_scanner", "pentester", "recon_attivo"]},
     ]
     assert per["codice"]["stato"] == "limitato" and "Docker" in per["codice"]["motivo"]     # Docker spento
     assert per["grc"]["tipo_input"] == "lavoro" and per["grc"]["modulo"]["campi"][0]["id"] == "sistema"

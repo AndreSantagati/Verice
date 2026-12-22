@@ -1,0 +1,43 @@
+{
+  "id": "recon_attivo",
+  "categoria": "Cybersecurity",
+  "nome": "Recon Attivo",
+  "descrizione": "Esegue da sé una ricognizione di rete su un bersaglio autorizzato (nmap) e spiega come i problemi trovati potrebbero essere sfruttati e verificati",
+  "versione": "0.1.0",
+  "fascia_minima": "T1",
+  "richiede_docker": false,
+  "tipo_input": "chat",
+  "compito_hardware": "sicurezza_report",
+  "num_ctx": 16384,
+  "ordine": 53,
+  "nota": "SOLO su sistemi tuoi o con autorizzazione scritta. A differenza del Penetration Tester, questo vestito SI COLLEGA: lancia nmap verso il bersaglio. Avvia con «AMBITO: <IP/rete/host>» e «AUTORIZZATO: sì». Verice sceglie da sé le scansioni (solo ricognizione) e per ogni problema spiega come potrebbe essere sfruttato, verificato e corretto. Nessun exploit viene eseguito.",
+  "segnaposto": "AMBITO: 192.0.2.0/24\nAUTORIZZATO: sì",
+  "opzioni_messaggio": [
+    {
+      "id": "profondita",
+      "nome": "Profondità",
+      "predefinito": "standard",
+      "valori": [
+        {"id": "rapida", "nome": "Rapida", "aiuto": "Veloce: porte più comuni, timing alto, nessuno script NSE."},
+        {"id": "standard", "nome": "Standard", "aiuto": "Equilibrata: porte comuni e script «default/safe» sui servizi sensibili."},
+        {"id": "approfondita", "nome": "Approfondita", "aiuto": "Più porte e script «default/safe»: più lenta, utile su pochi host."}
+      ]
+    }
+  ],
+  "contesto_progetto": false,
+  "guida": {
+    "cosa_fa": "Esegue da sé una ricognizione di rete su un bersaglio autorizzato con nmap, decide le scansioni da fare e, per ogni problema, spiega come potrebbe essere sfruttato, come verificarlo e come correggerlo. Non esegue exploit.",
+    "quando_usarlo": "Solo su sistemi tuoi o con un'autorizzazione scritta, per una ricognizione rapida della tua rete o di un host. nmap dev'essere installato.",
+    "opzioni": [
+      {"nome": "Profondità", "spiegazione": "Rapida, Standard o Approfondita: quanto a fondo e quanto lentamente scansionare."}
+    ],
+    "comandi": [
+      {"prefisso": "AMBITO:", "spiegazione": "L'IP, la rete (CIDR) o l'host autorizzato, in prima riga."},
+      {"prefisso": "AUTORIZZATO:", "spiegazione": "Conferma esplicita di avere il permesso: «AUTORIZZATO: sì». Senza, non parte nulla."}
+    ],
+    "esempi": [
+      {"etichetta": "Un host", "testo": "AMBITO: 192.0.2.10\nAUTORIZZATO: sì"},
+      {"etichetta": "Una sottorete", "testo": "AMBITO: 192.0.2.0/24\nAUTORIZZATO: sì"}
+    ]
+  }
+}

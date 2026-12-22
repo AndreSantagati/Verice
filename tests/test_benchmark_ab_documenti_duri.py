@@ -584,3 +584,180 @@ def test_correzione_7c_unisce_i_casi_lunghi_di_due_serie(monkeypatch, tmp_path):
     testo = md.read_text(encoding="utf-8")
     assert "prova2_lunghi" in testo and "| `m` |" in testo and "| sì |" in testo
     assert json.loads((tmp_path / "uscita" / "correzione_7c.json").read_text(encoding="utf-8"))["fonti"]
+
+
+# ---------- Fase 7d: braccio «verice_7c», risposte condivise, regola ----------
+
+def _coppia_finta(monkeypatch, chiamate, cadi=lambda: False):
+    """Un braccio Verice finto che fa due chiamate vere al modello (finto): una uguale nei due bracci, una solo 7c."""
+    _finti(monkeypatch, chiamate)
+    server: list = []
+
+    def chiamante(motore, modello, annulla, **kw):
+        def chiama(sistema, utente, schema=None):
+            server.append(utente)
+            return {"testo": f"risposta {len(server)}", "secondi": 10.0}
+        return chiama
+
+    monkeypatch.setattr(BD.ABD.RP, "chiamante", chiamante)
+
+    def verice(motore, modello, caso, cartella, *, valutatore):
+        acceso = BD.VA.GIUDICE_TABELLARE
+        assert acceso == BD.ABD.RFA.RevisoreBozza.ARBITRATO
+        chiamate.append(("verice" if acceso else "verice_7c", modello, caso.id))
+        if acceso and cadi():
+            raise RuntimeError("caduto")
+        chiama = BD.ABD.RP.chiamante(motore, modello, None)
+        r = [chiama("s", f"sezione {caso.id}")] + ([] if acceso else [chiama("s", f"frase {caso.id}")])
+        return {"tempo_s": 0.1, "stato_regia": "verificato", "chiamate": len(r), "verificate_giudice": int(acceso),
+                "affermazioni_verificabili": 1, "metriche": valutatore(r[0]["testo"], caso)}
+
+    monkeypatch.setattr(BD.ABD, "esegui_braccio_verice", verice)
+    return server
+
+
+def test_coppia_7d_stesse_risposte_e_ripresa_insieme(monkeypatch, tmp_path):
+    chiamate: list = []
+    guasto = {"attivo": True}
+    server = _coppia_finta(monkeypatch, chiamate, lambda: guasto["attivo"])
+    originale = BD.ABD.RP.chiamante
+    kw = dict(url="http://127.0.0.1:9", cartella_uscita=tmp_path / "out", cartella_tmp=tmp_path / "tmp",
+              riferimento="piccolo", file_impronte=tmp_path / "i.json", bracci=list(BD.COPPIA_7D))
+    BD.esegui_serie("sviluppo", ["piccolo"], **kw)  # «verice» cade in ogni caso
+    assert BD.VA.GIUDICE_TABELLARE is True and BD.ABD.RFA.RevisoreBozza.ARBITRATO is True
+    assert BD.ABD.RP.chiamante is originale
+    guasto["attivo"], chiamate[:], server[:] = False, [], []
+    dati = BD.esegui_serie("sviluppo", ["piccolo"], **kw)
+    fatti = [c[0] for c in chiamate if c[0] != "precarica"]
+    assert fatti == ["verice_7c", "verice"] * 2  # manca solo «verice», ma si rifà la coppia
+    assert len(server) == 4  # due per caso: la chiamata comune non si ripete
+    ultimi = BD.ultimi_record(BD.leggi_jsonl(tmp_path / "out" / "esecuzioni.jsonl"))
+    per = {(r["caso"], r["braccio"]): r for r in ultimi}
+    for caso in {r["caso"] for r in ultimi}:
+        a, b = per[caso, "verice"], per[caso, "verice_7c"]
+        assert a["testo"] == b["testo"] and not a["errore"]
+        assert (a["chiamate_riusate"], b["chiamate_riusate"]) == (1, 0)
+        assert a["tempo_s"] == pytest.approx(10.1) and a["tempo_orologio_s"] == 0.1
+    (f,) = dati["fase_7d"]
+    assert (f["chiamate_dopo"], f["chiamate_prima"], f["giudice"], f["verificabili"]) == (2, 4, 2, 2)
+    chiamate[:] = []
+    BD.esegui_serie("sviluppo", ["piccolo"], **kw)
+    assert chiamate == []
+
+
+def test_una_chiamata_caduta_non_si_conserva(monkeypatch):
+    esiti = [RuntimeError("giù"), {"testo": "ok", "secondi": 2.0}]
+
+    def chiamante(*a, **k):
+        def chiama(s, u, schema=None):
+            x = esiti.pop(0)
+            if isinstance(x, Exception):
+                raise x
+            return x
+        return chiama
+
+    monkeypatch.setattr(BD.ABD.RP, "chiamante", chiamante)
+    memoria, conto = {}, {}
+    with BD.risposte_condivise(memoria, conto):
+        chiama = BD.ABD.RP.chiamante(None, "m", None)
+        with pytest.raises(RuntimeError):
+            chiama("s", "u")
+        r = chiama("s", "u")
+        r["testo"] = "cambiato da chi la usa"
+        assert chiama("s", "u")["testo"] == "ok" and conto == {"riusate": 1, "riusati_s": 2.0}
+
+
+def test_la_sezione_dei_ritirati_non_si_valuta():
+    cd = G.genera_caso(1, "media")
+    v = next(x for x in cd.verita if x.tipo == "C1")
+    rilievo = f"- **Errore.** {v.controllo} ({v.id_controllo}): il valore è errato."
+    coda = f"\n## {BD.ABD.RFA.TITOLO_RITIRATI}\n\n{rilievo}\n\n## Copertura e avvisi\n\n- avviso\n"
+
+    def esito(testo):
+        return {e["id"]: e["esito"] for e in G.valuta_affermazioni(BD.testo_valutabile(testo), cd.verita)["esiti"]}[v.id]
+
+    assert esito(rilievo + "\n") == "falso_positivo"
+    assert esito("## Revisione\n\nNessun rilievo.\n" + coda) == "ok"
+    assert esito(rilievo + "\n" + coda) == "falso_positivo"
+    assert BD.testo_valutabile("x" + coda) == "x\n## Copertura e avvisi\n\n- avviso\n"
+    assert BD.testo_valutabile("rapporto di prima\n## Altro\n") == "rapporto di prima\n## Altro\n"
+
+
+def test_regola_7d_le_quattro_condizioni():
+    cd = G.genera_caso(1, "media")
+    sbagliata = next(v for v in cd.verita if v.attesa == "errore")
+    giusta = next(v for v in cd.verita if v.tipo == "C1")
+
+    def rec(braccio, corrette, errori, ritirati=()):
+        esiti = [{"id": f"C{i}", "tipo": "C1", "attesa": "corretta", "esito": e} for i, e in enumerate(corrette)]
+        esiti += [{"id": f"E{i}", "tipo": "E1", "attesa": "errore", "esito": e} for i, e in enumerate(errori)]
+        return {"modello": "m", "caso": cd.caso.id, "braccio": braccio, "errore": "", "metriche": {"esiti": esiti},
+                "arbitrato": {"ritirati": [{"frasi": [v.frase], "problema": "x", "sezione": "s"} for v in ritirati],
+                              "declassati": []}}
+
+    prima = rec("verice_7c", ["falso_positivo"] * 8 + ["ok"] * 4, ["trovato"] * 10)
+
+    def regola(dopo):
+        return BD.confronta_7d([prima, dopo], "m", {cd.caso.id: cd.verita})
+
+    buono = regola(rec("verice", ["ok"] * 12, ["trovato"] * 10, [giusta] * 8))
+    assert buono["funziona"] and buono["falsi_positivi"]["p"] < 0.05 and buono["ritirati"] == 8
+    solo_etichetta = regola(rec("verice", ["segnalazione_debole"] * 8 + ["ok"] * 4, ["trovato"] * 10))
+    assert solo_etichetta["condizioni"] == {"falsi_positivi": True, "errori": True, "segnalazioni": False, "arbitrato": True}
+    assert not regola(rec("verice", ["ok"] * 12, ["trovato"] * 9 + ["mancato"]))["condizioni"]["errori"]
+    assert regola(rec("verice", ["ok"] * 12, ["trovato"] * 10, [sbagliata]))["funziona"]
+    due = regola(rec("verice", ["ok"] * 12, ["trovato"] * 10, [sbagliata] * 2))
+    assert not due["condizioni"]["arbitrato"] and not due["funziona"]
+    assert "no (arbitrato)" in "\n".join(BD._righe_fase_7d([{"modello": "m"} | due]))
+
+
+def test_prova3_e_impronte_delle_serie_gia_congelate():
+    assert BD.BRACCI_PREDEFINITI["prova3"] == ("nudo", "verice_7c", "verice")
+    assert len(G.SEMI["prova3"]) == 24 and G.fasce("prova3").count("lunga") == 12
+    assert BD.BRACCI_PREDEFINITI["prova3_extra"] == BD.COPPIA_7D
+    assert BD.MODELLI_PREDEFINITI_SERIE["prova3_extra"] == BD.MODELLI_REGOLA_7D
+    assert len(G.SEMI["prova3_extra"]) == 24 and G.fasce("prova3_extra").count("lunga") == 12
+    tutti = [s for v in G.SEMI.values() for s in v]
+    assert len(tutti) == len(set(tutti))  # nessun seme in due serie
+
+
+def test_fase_7d_su_due_serie_insieme_ed_esito_solo_se_complete(monkeypatch, tmp_path):
+    monkeypatch.setattr(G, "SEMI", {"prova3": (301, 302), "prova3_extra": (325, 326)})
+    monkeypatch.setattr(BD.ABD, "_commit_corrente", lambda: "abc1234")
+    imp = tmp_path / "i.json"
+    BD.congela(imp)
+    piccolo, medio, grande = (*BD.MODELLI_REGOLA_7D, BD.RIFERIMENTO_PREDEFINITO)
+    cartelle = [tmp_path / "prova3", tmp_path / "prova3_extra"]
+
+    def scrivi(salta=()):
+        for serie, cartella in zip(G.SEMI, cartelle):
+            casi = G.genera_serie(serie)
+            righe = []
+            for cd in casi:
+                giuste = [v for v in cd.verita if v.attesa == "corretta"]
+                falsi = "\n".join(f"- **Errore.** {v.controllo}: il valore è errato." for v in giuste)
+                for m in (piccolo, medio, grande) if serie == "prova3" else (piccolo, medio):
+                    for b in BD.COPPIA_7D:
+                        if (m, cd.caso.id, b) not in salta:
+                            righe.append({"modello": m, "caso": cd.caso.id, "braccio": b, "errore": "",
+                                          "impronta_casi": G.impronta(casi), "testo": falsi if b == "verice_7c" else ""})
+            cartella.mkdir(exist_ok=True)
+            (cartella / "esecuzioni.jsonl").write_text("\n".join(map(json.dumps, righe)) + "\n", encoding="utf-8")
+
+    def esegui():
+        dati = BD.fase_7d_unita(["prova3", "prova3_extra"], cartelle, imp)
+        return {r["modello"]: r for r in dati["fase_7d"]}, BD.scrivi_fase_7d(dati, tmp_path / "u").read_text(encoding="utf-8")
+
+    scrivi()
+    per, md = esegui()
+    assert {m: (r["casi"], r["casi_attesi"], r["falsi_positivi"]["frasi"]) for m, r in per.items()} == {
+        piccolo: (4, 4, 24), medio: (4, 4, 24), grande: (2, 2, 12)}
+    assert all(r["funziona"] for r in per.values()) and "insieme): riuscita" in md
+    scrivi(salta={(medio, G.genera_serie("prova3_extra")[1].caso.id, "verice")})
+    per, md = esegui()
+    assert "funziona" not in per[medio] and per[medio]["casi"] == 3 and per[piccolo]["funziona"]
+    assert "incompleto, nessun esito" in md and "Esito della 7d" not in md
+    # Il report di una serie sola non dà mai l'esito.
+    assert "Esito della 7d" not in "\n".join(BD._righe_fase_7d(list(per.values())))
+    with pytest.raises(SystemExit, match="una volta sola"):
+        BD.fase_7d_unita(["prova3", "prova3"], cartelle, imp)

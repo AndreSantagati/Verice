@@ -30,7 +30,8 @@ VERSIONE_GENERATORE = 1
 # prova2 (Fase 7c): semi nuovi per misurare un cambio a Verice fatto dopo la prova, come vuole il protocollo.
 # prova2_lunghi: 18 casi lunghi in più, solo per il confronto Verice dopo/prima della 7c (potenza del test).
 SEMI = {"sviluppo": tuple(range(1, 7)), "prova": tuple(range(101, 113)), "prova2": tuple(range(201, 213)),
-        "prova2_lunghi": tuple(range(213, 231))}
+        "prova2_lunghi": tuple(range(213, 231)), "prova3": tuple(range(301, 325)),
+        "prova3_extra": tuple(range(325, 349))}
 # Serie di una sola fascia; le altre sono metà medie e metà lunghe, nell'ordine dei semi.
 FASCIA_UNICA = {"prova2_lunghi": "lunga"}
 # Righe della tabella in vigore e paragrafi di contorno per fascia. La lunga resta sotto la finestra da 32K

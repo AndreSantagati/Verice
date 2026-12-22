@@ -32,6 +32,7 @@ from ... import documenti_mirati as DM
 from ... import indice_progetto as IP
 from . import definizioni as D
 from . import riferimento as RF
+from . import giudice_tabellare as GT
 from . import verifica_affermazioni as VA
 
 VERSIONE = "fasi-2"
@@ -828,6 +829,7 @@ _RIFERIMENTI = re.compile(
     r"\[fonte:|\(S\d+\)|\bfont[ei]\b|\[\d+\]|\bpag(?:ina|ine|\.)\s*\d|\brif(?:erimento|\.)\s|\bsez(?:ione|\.)\s*\d|"
     r"§\s*\d|«[^»]{15,}»|\"[^\"]{15,}\"|“[^”]{15,}”", re.I)
 TIPI_RILIEVO = ("lacuna", "errore", "miglioramento")
+TITOLO_RITIRATI = "Rilievi ritirati dal programma"
 NOMI_CONTROLLO = {"sezione_mancante": "Sezione mancante", "valutazione_incoerente": "Valutazione incoerente con la matrice",
                   "valore_non_ammesso": "Valore fuori scala", "riferimenti_assenti": "Riferimenti ai documenti assenti",
                   "valutazioni_non_trovate": "Valutazioni non controllabili",
@@ -1272,13 +1274,16 @@ def assenze_smentite(testo: str, indice: dict) -> list[dict]:
 
 
 class RevisoreBozza(_Base):
-    VERSIONE = "revisione-3"
+    VERSIONE = "revisione-4"
     # Fase 7c: smentisce le assenze dichiarate che i documenti contraddicono. L'interruttore serve al braccio
     # «Verice prima» del benchmark. Al primo rifiuto di una sezione il modello riceve la riga vera e corregge; se
     # ripete l'errore, il rilievo resta con un'annotazione del programma invece di far fallire la sezione (dopo
     # MAX_CORREZIONI risposte non valide `_passo` la perderebbe intera, con i rilievi giusti).
     CONTROLLO_ASSENZE = True
     MAX_RIFIUTI_ASSENZE = 1
+    # Fase 7d: un rilievo «errore» su frasi che il giudice tabellare ha confermato in codice esce dalla sezione (resta
+    # elencato in fondo con la riga che lo smentisce) o, se segnala un'omissione vera, scende di grado.
+    ARBITRATO = True
 
     def __init__(self, chiama, pagine, bozza_nome, bozza_testo, definizione, sistema, ambito, riferimento=None,
                  budget=None, *, max_chiamate_verifica: int | None = None,
@@ -1295,6 +1300,7 @@ class RevisoreBozza(_Base):
                                                                     "sezione alla volta")
         self._assenze_smentite = 0
         self._assenze_annotate = 0
+        self._declassati = 0
 
     def telemetria_ia(self) -> dict:
         return super().telemetria_ia() | {
@@ -1341,6 +1347,38 @@ class RevisoreBozza(_Base):
             return testo
         note = " ".join(f"[ASSENZA NON CONFERMATA: {s['voce']} compare in {s['dove']}]" for s in smentite)
         return f"{testo} {note}"
+
+    def _arbitra(self, sezioni: list[dict], grezzi: dict[int, tuple[str, str]], testi: dict[str, str],
+                 res_ver: dict) -> list[dict]:
+        """Confronta i rilievi «errore» con i verdetti in codice. Toglie dalle sezioni quelli smentiti e li
+        restituisce; cambia tipo a quelli che segnalano un'omissione. `grezzi`: problema e correzione prima di
+        `cita`, perché le citazioni inserite dal programma nominano altri controlli."""
+        reg = res_ver.get("registro")
+        if not self.ARBITRATO or reg is None:
+            return []
+        ritirati: list[dict] = []
+        frasi = list(res_ver["affermazioni"]) + list(res_ver.get("frasi_descrittive") or ())
+        for s in sezioni:
+            testo = " ".join((testi.get(s["titolo"]) or "").split())
+            proprie = [a for a in frasi if " ".join(a["testo"].split()) in testo
+                       or (s["titolo_nella_bozza"] and a["sezione"] == s["titolo_nella_bozza"])]
+            restano = []
+            for r in s["rilievi"]:
+                esito = GT.arbitra_rilievo(*grezzi[id(r)], proprie, reg) if r["tipo"] == "errore" else None
+                if esito is None:
+                    restano.append(r)
+                    continue
+                prove = [{"affermazione": a["id"], "testo": a["testo"], "id_fonte": a["id_fonte"],
+                          "file_fonte": a["file_fonte"], "riga_fonte": a["riga_fonte"],
+                          "motivazione": a["motivazione"]} for a in esito["affermazioni"]]
+                if esito["azione"] == "declassa":
+                    r["tipo_modello"], r["tipo"], r["prove"] = r["tipo"], esito["tipo"], prove
+                    self._declassati += 1
+                    restano.append(r)
+                else:
+                    ritirati.append(r | {"sezione": s["titolo"], "prove": prove})
+            s["rilievi"] = restano
+        return ritirati
 
     @staticmethod
     def _verifica_vuota() -> dict:
@@ -1558,8 +1596,10 @@ class RevisoreBozza(_Base):
                 motivi.append(f"sezione «{titolo}» " + ("saltata: " + budget if s["esito"] == "saltata"
                                                        else "non rivista dal modello: " + s.get("errore", "")))
             sezioni.append(s)
+        grezzi: dict[int, tuple[str, str]] = {}
         for s in sezioni:
             for r in s["rilievi"]:
+                grezzi[id(r)] = (r["problema"], r["correzione"])
                 frasi_r = r.pop("frasi")
                 if frasi_r:
                     r["fonti"] = [{"file": self.per_id[i].file, "frase": self.per_id[i].testo} for i in frasi_r]
@@ -1579,6 +1619,8 @@ class RevisoreBozza(_Base):
                 r["problema"], r["correzione"] = self.cita(r["problema"]), self.cita(r["correzione"])
             s["giudizio"] = self.cita(s["giudizio"])
         res_ver = self._verifica_affermazioni_bozza() if not budget else self._verifica_vuota()
+        ritirati = self._arbitra(sezioni, grezzi, {t: (x or {}).get("testo", "") for t, x in
+                                                   esame["corrispondenze"].items()}, res_ver)
         ver_cop = res_ver["copertura"]
         aff_fallite = int(ver_cop.get("affermazioni_fallite") or 0)
         non_ver_budget = int(ver_cop.get("non_verificate_budget") or 0)
@@ -1611,6 +1653,9 @@ class RevisoreBozza(_Base):
             "conflitti_rilevati": len(res_ver["conflitti"]),
             "conflitti_confermati": int(ver_cop.get("contraddette") or 0),
             "conflitti_da_verificare": int(ver_cop.get("da_verificare") or 0),
+            "verificate_giudice": int(ver_cop.get("verificate_giudice") or 0),
+            "rilievi_ritirati": len(ritirati),
+            "rilievi_declassati": self._declassati,
         }
         revisione = {
             "formato": 1,
@@ -1622,6 +1667,7 @@ class RevisoreBozza(_Base):
             "motivi_parziale": motivi,
             "controlli": controlli,
             "sezioni": sezioni,
+            "rilievi_ritirati": ritirati,
             "fonti_globali": self.fonti_globali,
             "affermazioni": res_ver["affermazioni"],
             "verifica_affermazioni": ver_cop | {"errori": errori_ver},
@@ -1670,10 +1716,18 @@ class RevisoreBozza(_Base):
                 continue
             if s["giudizio"]:
                 parti += [s["giudizio"], ""]
+            if tolti := sum(r["sezione"] == s["titolo"] for r in rev.get("rilievi_ritirati") or ()):
+                # Il giudizio della sezione è scritto dal modello prima dell'arbitrato e può ancora parlarne.
+                parti += [f"*Nota del programma: {tolti} {'rilievo ritirato' if tolti == 1 else 'rilievi ritirati'} dopo "
+                          "il confronto con i documenti, elencati in fondo. La sintesi qui sopra è precedente.*", ""]
             if not s["rilievi"]:
                 parti.append("Nessun rilievo.")
             for r in s["rilievi"]:
                 parti.append(f"- **{r['tipo'].capitalize()}.** {r['problema']}\n  **Correzione:** {r['correzione']}")
+                if r.get("tipo_modello"):
+                    parti.append("  **Nota del programma:** quello che la frase dice è confermato da "
+                                 + "; ".join(f"[{p['id_fonte']}] {p['file_fonte']}" for p in r["prove"])
+                                 + ". Il rilievo riguarda un'informazione che manca, quindi è di grado inferiore.")
 
         ver = rev.get("verifica_affermazioni") or {}
         conflitti = rev.get("conflitti") or []
@@ -1721,6 +1775,15 @@ class RevisoreBozza(_Base):
                         parti.append(f"  - **Riga/evidenza fonte:** `{_cella(cf['riga_fonte'][:220])}`")
             else:
                 parti.append("Nessuna contraddizione o anomalia rilevata sulle affermazioni verificate.")
+
+        if rev.get("rilievi_ritirati"):
+            parti += ["", f"## {TITOLO_RITIRATI}", "",
+                      "Il modello li aveva segnalati come errori, ma il programma ha trovato nei documenti la riga che "
+                      "conferma la bozza. Controllali se la riga citata non è quella giusta."]
+            for r in rev["rilievi_ritirati"]:
+                parti += ["", f"- **{r['sezione']}.** {r['problema']}"]
+                parti += [f"  - Confermato da [{p['id_fonte']}] {p['file_fonte']}: `{_cella(p['riga_fonte'][:300])}`. "
+                          f"{p['motivazione']}" for p in r["prove"]]
 
         tel = rev.get("telemetria_ia") or {}
         if (tel.get("confidenza") or {}).get("confidenza_bassa"):

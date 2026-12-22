@@ -706,6 +706,13 @@ def analizza(esecuzioni: list[dict[str, Any]], modelli: list[str], riferimento: 
             "correzione_7c": correzione, "fase_7d": fase_7d, "taratura": taratura}
 
 
+def _cartella_pubblica(cartella: Path) -> str:
+    """Il percorso da scrivere nei rapporti, che si pubblicano: relativo al repo, o il solo nome se sta fuori."""
+    piena = cartella.resolve()
+    radice = ABD.RADICE_REPO.resolve()
+    return piena.relative_to(radice).as_posix() if piena.is_relative_to(radice) else piena.name
+
+
 def _leggi_serie(serie: list[str], cartelle: list[Path] | None, file_impronte: Path,
                  bracci: tuple[str, ...]) -> tuple[list[dict[str, Any]], dict[str, G.CasoDuro], list[dict[str, Any]]]:
     """Esecuzioni salvate di più serie insieme: ogni serie dev'essere congelata, i record si prendono dalla sua
@@ -727,7 +734,7 @@ def _leggi_serie(serie: list[str], cartelle: list[Path] | None, file_impronte: P
         for r in record:
             r["metriche"] = G.valuta_affermazioni(testo_valutabile(r.get("testo") or ""), tutti[r["caso"]].verita)
         esecuzioni += record
-        fonti.append({"serie": nome, "impronta_casi": impronta, "cartella": cartella.as_posix(), "casi": len(casi),
+        fonti.append({"serie": nome, "impronta_casi": impronta, "cartella": _cartella_pubblica(cartella), "casi": len(casi),
                       "casi_lunghi": sum(cd.fascia == "lunga" for cd in casi), "esecuzioni": len(record)})
     return esecuzioni, tutti, fonti
 

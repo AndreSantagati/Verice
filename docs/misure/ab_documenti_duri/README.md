@@ -437,14 +437,53 @@ python scripts/benchmark_ab_documenti_duri.py --serie prova3_extra
 python scripts/benchmark_ab_documenti_duri.py --fase-7d prova3 prova3_extra
 ```
 
+### Esito (misurato il 22/12/2026)
+
+prova3 e prova3_extra, 10:06-13:05 UTC, RTX 5080, una esecuzione per cella, codice del commit `0285775`. 312 esecuzioni
+su 312, nessuna caduta o ripetuta, nessun caso mancante, nessuna deviazione dal protocollo. Dettagli in
+`fase_7d/fase_7d.md`, `prova3/report.md` e `prova3_extra/report.md`.
+
+| Modello | Falsi positivi: dopo/prima | p | Con le segnalazioni deboli: dopo/prima | p | Errori trovati: dopo/prima | Ritirati, declassati (su frasi sbagliate) | Funziona? |
+|---|---|---:|---|---:|---|---|---|
+| `qwen3.5:4b` (48 casi) | 29/117 su 288 | < 0,0001 | 121/199 | < 0,0001 | 240/222 su 240 | 96, 15 (0) | **sì** |
+| `qwen3.5:9b` (48 casi) | 14/51 su 288 | < 0,0001 | 130/168 | < 0,0001 | 240/226 su 240 | 37, 17 (0) | **sì** |
+| `qwen4:35b-a3b-q4_K_M` (24 casi) | 1/13 su 144 | 0,0005 | 35/52 | < 0,0001 | 120/114 su 120 | 6, 12 (0) | **sì** |
+
+**La 7d riesce:** le quattro condizioni valgono per il 4B e per il 9B, e anche per il 35B. Nessuna frase peggiora in
+nessun modello.
+
+Secondari:
+
+- **Contro il nudo (regola della 7b, 24 casi di prova3): Verice migliora entrambi i modelli.** 4B: errori 120/83 su 120,
+  falsi positivi 14/64 su 144. 9B: errori 120/99, falsi positivi 8/56. Tutti con p < 0,0001.
+- **Decise in codice:** 528 affermazioni su 576 (4B e 9B) e 264 su 288 (35B), cioè tutte quelle tabellari; restano al
+  modello solo le frasi su dati assenti (A1). Nessun verdetto del giudice contraddice la verità del generatore.
+- **Chiamate e tempo dei modelli, dopo/prima:** 4B 288/792 e 1101/1728 s; 9B 288/792 e 1656/2731 s; 35B 129/379 e
+  2292/3236 s.
+
+Controlli e limiti:
+
+- **Il recall del 100% è del codice, non dei modelli**, e vale per questo generatore: il giudice è stato scritto
+  conoscendone le frasi e le tabelle. Su documenti veri la quota decisa in codice sarà più bassa, di quanto non è misurato.
+- **Il rumore resta alto.** Un rilievo, forte o debole, resta su 121 frasi giuste su 288 (42%) con il 4B e su 130 (45%)
+  con il 9B. Le sole segnalazioni deboli non calano: 92/82 nel 4B, 116/117 nel 9B, 34/39 nel 35B.
+- **Falsi positivi rimasti (44):** 13 vengono solo dal giudizio di sezione, 28 solo da rilievi non arbitrati, 3 da entrambi.
+- **Segnalazioni ambigue** (unità che nominano più frasi): il correttore non dà loro un verdetto. Contandole come falsi
+  positivi sulle frasi giuste (analisi aggiunta dopo la misura) il calo resta netto per 4B (67/138) e 9B (38/74), p <
+  0,0001, ma non è dimostrato per il 35B (32/37, p = 0,06).
+- **Rilievi ritirati con un'osservazione legittima:** almeno 7 su 139 dicevano anche che la bozza non cita la fonte o la
+  sigla. Come «errore» erano sbagliati, ma l'osservazione ora si legge solo nell'elenco in fondo.
+- **Dati assenti (A1):** invariati, la 7d non li tocca. Astensioni giuste 18/48 con il 4B, 36/48 con il 9B, 18/24 con il 35B.
+- **Revisioni parziali**, uguali nei due bracci: 7/48, 11/48 e 1/24.
+
 ## Stato
 
 - Protocollo, generatore e correttore scritti il 21/12/2026.
 - Sviluppo eseguito il 21/12/2026: casi nella fascia giusta (35B nudo 73,3%, 4B nudo 60,0%, con il tetto di
   2048 token del nudo poi corretto).
 - Prova congelata (`impronte.json`) ed eseguita il 21/12/2026; nudo rieseguito con il tetto corretto.
-- Fase 7d: codice, test e protocollo scritti il 22/12/2026; sviluppo eseguito il 22/12/2026. prova3 e prova3_extra da
-  congelare dopo il commit di questo codice.
+- Fase 7d: codice, test e protocollo scritti il 22/12/2026; sviluppo eseguito il 22/12/2026. prova3 e prova3_extra
+  congelate dopo il commit `0285775` ed eseguite il 22/12/2026: la 7d riesce per 4B e 9B, e funziona anche per il 35B.
 - Fase 7c: codice e test scritti il 21/12/2026; sviluppo eseguito il 21/12/2026 (nessuna taratura); protocollo
   aggiornato prima del congelamento (prova2_lunghi, esecuzioni cadute). prova2 e prova2_lunghi eseguite il 21 e
   22/12/2026: la correzione funziona per il 9B e il 35B.

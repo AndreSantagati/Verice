@@ -761,3 +761,8 @@ def test_fase_7d_su_due_serie_insieme_ed_esito_solo_se_complete(monkeypatch, tmp
     assert "Esito della 7d" not in "\n".join(BD._righe_fase_7d(list(per.values())))
     with pytest.raises(SystemExit, match="una volta sola"):
         BD.fase_7d_unita(["prova3", "prova3"], cartelle, imp)
+
+
+def test_i_rapporti_non_scrivono_il_percorso_della_cartella_utente(tmp_path):
+    assert BD._cartella_pubblica(BD.CARTELLA_MISURE / "prova3") == "docs/misure/ab_documenti_duri/prova3"
+    assert BD._cartella_pubblica(tmp_path / "prova3") == "prova3"

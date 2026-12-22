@@ -14,6 +14,16 @@
     "prova2_lunghi": {
       "data_utc": "2026-12-21T18:31:47+00:00",
       "commit": "7ab18b5"
+    },
+    "prova3": {
+      "data_utc": "2026-12-22T10:05:05+00:00",
+      "commit": "0285775"
+    },
+    "prova3_extra": {
+      "data_utc": "2026-12-22T10:05:05+00:00",
+      "commit": "0285775"
     }
-  }
+  },
+  "prova3": "8472bfaf836ae348676fae93045099a86dd40d04c96ac00bf233b96942ddc598",
+  "prova3_extra": "049935a9ce7e2afbd77a09fd3b31038a65531a69c7b3a425f2e5f434497f973f"
 }

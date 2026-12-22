@@ -1,0 +1,187 @@
+{
+  "data_utc": "2026-12-22T13:11:01+00:00",
+  "commit": "0285775",
+  "versione_generatore": 1,
+  "fonti": [
+    {
+      "serie": "prova3",
+      "impronta_casi": "8472bfaf836ae348676fae93045099a86dd40d04c96ac00bf233b96942ddc598",
+      "cartella": "docs/misure/ab_documenti_duri/prova3",
+      "casi": 24,
+      "casi_lunghi": 12,
+      "esecuzioni": 144
+    },
+    {
+      "serie": "prova3_extra",
+      "impronta_casi": "049935a9ce7e2afbd77a09fd3b31038a65531a69c7b3a425f2e5f434497f973f",
+      "cartella": "docs/misure/ab_documenti_duri/prova3_extra",
+      "casi": 24,
+      "casi_lunghi": 12,
+      "esecuzioni": 96
+    }
+  ],
+  "fase_7d": [
+    {
+      "modello": "qwen3.5:4b",
+      "a": "qwen3.5:4b verice",
+      "b": "qwen3.5:4b verice_7c",
+      "casi_esclusi": [],
+      "errori": {
+        "frasi": 240,
+        "a": 240,
+        "b": 222,
+        "pct_a": 100.0,
+        "pct_b": 92.5,
+        "solo_a": 18,
+        "solo_b": 0,
+        "p": 0.0
+      },
+      "falsi_positivi": {
+        "frasi": 288,
+        "a": 29,
+        "b": 117,
+        "pct_a": 10.1,
+        "pct_b": 40.6,
+        "solo_a": 0,
+        "solo_b": 88,
+        "p": 0.0
+      },
+      "delta_recall_punti": 7.5,
+      "delta_fp_punti": -30.5,
+      "segnalazioni": {
+        "frasi": 288,
+        "a": 121,
+        "b": 199,
+        "solo_a": 0,
+        "solo_b": 78,
+        "p": 0.0
+      },
+      "ritirati": 96,
+      "declassati": 15,
+      "arbitrati_sbagliati": [],
+      "giudice": 528,
+      "verificabili": 576,
+      "chiamate_dopo": 288,
+      "tempo_dopo_s": 1101.0,
+      "chiamate_prima": 792,
+      "tempo_prima_s": 1727.5,
+      "condizioni": {
+        "falsi_positivi": true,
+        "errori": true,
+        "segnalazioni": true,
+        "arbitrato": true
+      },
+      "funziona": true,
+      "casi_attesi": 48,
+      "casi": 48
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "a": "qwen3.5:9b verice",
+      "b": "qwen3.5:9b verice_7c",
+      "casi_esclusi": [],
+      "errori": {
+        "frasi": 240,
+        "a": 240,
+        "b": 226,
+        "pct_a": 100.0,
+        "pct_b": 94.2,
+        "solo_a": 14,
+        "solo_b": 0,
+        "p": 0.0001
+      },
+      "falsi_positivi": {
+        "frasi": 288,
+        "a": 14,
+        "b": 51,
+        "pct_a": 4.9,
+        "pct_b": 17.7,
+        "solo_a": 0,
+        "solo_b": 37,
+        "p": 0.0
+      },
+      "delta_recall_punti": 5.8,
+      "delta_fp_punti": -12.8,
+      "segnalazioni": {
+        "frasi": 288,
+        "a": 130,
+        "b": 168,
+        "solo_a": 0,
+        "solo_b": 38,
+        "p": 0.0
+      },
+      "ritirati": 37,
+      "declassati": 17,
+      "arbitrati_sbagliati": [],
+      "giudice": 528,
+      "verificabili": 576,
+      "chiamate_dopo": 288,
+      "tempo_dopo_s": 1655.9,
+      "chiamate_prima": 792,
+      "tempo_prima_s": 2730.7,
+      "condizioni": {
+        "falsi_positivi": true,
+        "errori": true,
+        "segnalazioni": true,
+        "arbitrato": true
+      },
+      "funziona": true,
+      "casi_attesi": 48,
+      "casi": 48
+    },
+    {
+      "modello": "qwen4:35b-a3b-q4_K_M",
+      "a": "qwen4:35b-a3b-q4_K_M verice",
+      "b": "qwen4:35b-a3b-q4_K_M verice_7c",
+      "casi_esclusi": [],
+      "errori": {
+        "frasi": 120,
+        "a": 120,
+        "b": 114,
+        "pct_a": 100.0,
+        "pct_b": 95.0,
+        "solo_a": 6,
+        "solo_b": 0,
+        "p": 0.0312
+      },
+      "falsi_positivi": {
+        "frasi": 144,
+        "a": 1,
+        "b": 13,
+        "pct_a": 0.7,
+        "pct_b": 9.0,
+        "solo_a": 0,
+        "solo_b": 12,
+        "p": 0.0005
+      },
+      "delta_recall_punti": 5.0,
+      "delta_fp_punti": -8.3,
+      "segnalazioni": {
+        "frasi": 144,
+        "a": 35,
+        "b": 52,
+        "solo_a": 0,
+        "solo_b": 17,
+        "p": 0.0
+      },
+      "ritirati": 6,
+      "declassati": 12,
+      "arbitrati_sbagliati": [],
+      "giudice": 264,
+      "verificabili": 288,
+      "chiamate_dopo": 129,
+      "tempo_dopo_s": 2292.2,
+      "chiamate_prima": 379,
+      "tempo_prima_s": 3235.7,
+      "condizioni": {
+        "falsi_positivi": true,
+        "errori": true,
+        "segnalazioni": true,
+        "arbitrato": true
+      },
+      "funziona": true,
+      "casi_attesi": 24,
+      "casi": 24
+    }
+  ]
+}

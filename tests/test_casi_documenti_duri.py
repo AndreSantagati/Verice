@@ -4,6 +4,7 @@ Niente rete, niente modelli: si generano i file in memoria e si leggono con la s
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 import threading
@@ -20,7 +21,7 @@ import casi_documenti_duri as G  # noqa: E402
 from verice.vestiti.grc import rapporto as RP  # noqa: E402
 from verice.vestiti.grc import regia_fasi as RFA  # noqa: E402
 
-TUTTI = [(s, "media" if i < len(semi) // 2 else "lunga") for semi in G.SEMI.values() for i, s in enumerate(semi)]
+TUTTI = [(s, f) for serie, semi in G.SEMI.items() for s, f in zip(semi, G.fasce(serie))]
 
 
 @lru_cache(maxsize=None)
@@ -72,11 +73,26 @@ def test_stessi_byte_anche_a_un_altra_ora(monkeypatch):
 
 
 def test_le_serie_hanno_semi_separati_e_meta_casi_lunghi():
-    assert not set(G.SEMI["sviluppo"]) & set(G.SEMI["prova"])
+    serie_semi = list(G.SEMI.values())
+    for i, a in enumerate(serie_semi):
+        for b in serie_semi[i + 1:]:
+            assert not set(a) & set(b)  # prova2 (Fase 7c): semi nuovi, mai quelli già visti
     for serie, semi in G.SEMI.items():
         casi = G.genera_serie(serie)
         assert [c.seme for c in casi] == list(semi)
-        assert sum(c.fascia == "lunga" for c in casi) == len(semi) // 2
+        attesi = len(semi) if G.FASCIA_UNICA.get(serie) == "lunga" else len(semi) // 2
+        assert sum(c.fascia == "lunga" for c in casi) == attesi
+    assert G.fasce("prova2_lunghi") == ["lunga"] * 18
+
+
+def test_le_serie_gia_viste_non_cambiano_impronta():
+    """Aggiungere una serie non tocca i casi delle altre: sviluppo e prova restano quelle congelate, prova2 quella
+    misurata il 21/12/2026 prima del congelamento."""
+    congelate = json.loads((RADICE / "docs" / "misure" / "ab_documenti_duri" / "impronte.json").read_text("utf-8"))
+    for serie in ("sviluppo", "prova"):
+        assert G.impronta(G.genera_serie(serie)) == congelate[serie]
+    attesa_prova2 = congelate.get("prova2", "e22e76d8aa964b07ffbe40c3a7cce45ea0dd987f6eb84d211ddbe4a1a8cbe161")
+    assert G.impronta(G.genera_serie("prova2")) == attesa_prova2
 
 
 @pytest.mark.parametrize("seme,fascia", TUTTI)

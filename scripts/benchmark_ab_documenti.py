@@ -1029,6 +1029,8 @@ def esegui_braccio_verice(
         "conflitti_da_verificare": int(tel.get("conflitti_da_verificare") or 0),
         "figure_rilevate": int(tel.get("figure_rilevate") or 0),
         "da_verificare_visivo": bool(tel.get("da_verificare_visivo", False)),
+        "assenze_smentite": int(tel.get("assenze_smentite") or 0),
+        "assenze_annotate": int(tel.get("assenze_annotate") or 0),
         "metriche": metriche,
         "segnalazioni": dettaglio_segnalazioni(testo_finale, tel, rev),
         "anteprima_output": testo_finale[:600],

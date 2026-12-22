@@ -196,9 +196,153 @@ Contro la regola scritta prima:
 
 Un cambio a Verice per questi punti si misura su semi di prova nuovi.
 
+## Fase 7c: tabella oltre il budget (protocollo scritto il 21/12/2026, prima di misurare)
+
+Correzioni al punto debole n. 1, nel codice di Verice:
+
+1. **Estratto della tabella per righe pertinenti** (`documenti_mirati.estratto_tabella`). Una tabella che non entra
+   nel budget di un recupero non si tronca più in testa: si mostrano titolo, intestazione e le righe più pertinenti
+   alla domanda (sigla della domanda, poi BM25 sulle righe), al massimo metà del budget
+   (`QUOTA_ESTRATTO_TABELLA`), nell'ordine originale. Un avviso dice quante righe sono mostrate su quante, la prima
+   e l'ultima, e che le altre esistono. La copertura lo dichiara: `troncato`, righe lette su righe totali.
+2. **Controllo deterministico sulle assenze dichiarate** (`RevisoreBozza`, funzione `assenze_smentite`). Se un
+   rilievo o il giudizio dice che un ID o un nome fra virgolette non è nei documenti («CT-116 non esiste nel
+   catalogo T1», «il catalogo si ferma a CT-095») e l'indice completo lo contiene, la risposta torna al modello con
+   la riga vera. Se nella stessa sezione il modello lo ripete, il rilievo resta con l'annotazione «[ASSENZA NON
+   CONFERMATA: …]» invece di far fallire la sezione. Non si controllano le frasi su un valore, una deroga, uno
+   stato o una coppia controllo/asset, né quelle che hanno per soggetto la bozza. Limite: un'assenza detta con un
+   nome senza virgolette e senza ID non si intercetta.
+
+Controllo senza modelli (21/12/2026, deterministico, una esecuzione): sui 3 casi lunghi della serie sviluppo (semi
+4-6), nei prompt veri della revisione per sezione, la riga del catalogo di ogni frase da rivedere compariva nel
+prompt della sua sezione per 12 frasi su 33 prima e per 33 su 33 dopo; per le frasi oltre il taglio 0 su 14 prima,
+14 su 14 dopo. Metodo: `_prompt_sezioni` e `riga_del_catalogo` in `tests/test_benchmark_ab_documenti_duri.py`.
+Effetto collaterale visto nello stesso controllo: con due estratti (catalogo e foglio degli stati) l'Appendice B
+delle deroghe esce dai blocchi strutturati di una sezione con una frase E4 (seme 6), dove prima c'era; in altre due
+sezioni con frasi E4 o C4 mancava già prima. Da guardare nello sviluppo.
+
+### Sviluppo (eseguito il 21/12/2026, prima di congelare prova2)
+
+`verice` e `verice_prima` sui 3 casi lunghi di sviluppo (semi 4-6), `qwen3.5:9b` e `qwen4:35b-a3b-q4_K_M`, una
+esecuzione per cella, RTX 5080, 17:44-18:07 UTC. Uscite nella cartella di lavoro, non pubblicate (serie di sviluppo).
+
+| Modello | Falsi positivi su 18 frasi corrette: dopo/prima (solo dopo/solo prima) | p | Oltre il taglio (8 frasi) | Errori trovati su 15: dopo/prima |
+|---|---|---:|---|---|
+| `qwen3.5:9b` | 3/5 (2/4) | 0,69 | 2/4 | 15/14 |
+| `qwen4:35b-a3b-q4_K_M` | 3/5 (2/4) | 0,69 | 2/4 | 15/13 |
+
+- Direzione giusta per entrambi, regola non soddisfatta (p 0,69): con 18 frasi corrette il test non può arrivarci.
+- I falsi positivi nuovi di Verice dopo non vengono da righe mancanti: il modello vede la riga e la giudica troppo
+  severamente (per esempio una colonna di applicabilità letta come errore). Un falso positivo del 35B (d006, F02)
+  viene dal correttore: una riga di riepilogo chiama corretto CT-112 ma contiene «errata» riferita a un altro
+  controllo. Difetto del correttore della 7b, uguale per i due bracci; non corretto per non cambiare la regola.
+- Il controllo sulle assenze è scattato una volta in 6 esecuzioni (9B, d005): rifiutato con la riga vera, il modello
+  ha poi trovato l'errore giusto (asset non implementato), che Verice prima mancava.
+- **Nessuna taratura:** l'Appendice B delle deroghe, uscita dai blocchi di una sezione nel controllo senza modelli,
+  non ha peggiorato le uscite (gli errori E4 sono tutti trovati; l'unico falso positivo nuovo su una deroga
+  corretta cita il testo della deroga). `QUOTA_ESTRATTO_TABELLA` resta 0,5.
+- **Deviazione:** la prima esecuzione del 35B (d004, verice) è caduta in timeout a 300 s alla prima chiamata della
+  serie, a modello non ancora caricato; il benchmark la contava come 0 errori trovati su 5. Rieseguita solo quella
+  cella (136 s, 5 su 5); il record caduto è conservato. Da qui le due correzioni al benchmark qui sotto.
+
+### Misura
+
+- **Serie prova2:** semi 201-212 (6 medi, 6 lunghi), nuovi; generatore e correttore invariati. Si congela con
+  `--congela`, che aggiunge l'impronta a `impronte.json` senza riscrivere quelle di sviluppo e prova.
+- **Bracci di prova2:** nudo e Verice con i tre modelli, come nella 7b; in più **verice_prima** sui 6 casi lunghi:
+  lo stesso Verice con le due correzioni spente, per un confronto appaiato sulle stesse frasi.
+- **Serie prova2_lunghi:** semi 213-230, 18 casi tutti lunghi, solo `verice` e `verice_prima`, solo 9B e 35B. Serve
+  alla potenza del confronto della 7c; non entra nel confronto principale. Si congela insieme a prova2.
+- **La regola della 7c si calcola sui 24 casi lunghi insieme** (6 di prova2 e 18 di prova2_lunghi, 144 frasi
+  corrette per modello) con `--correzione-7c prova2 prova2_lunghi`. Il confronto principale e quello secondario
+  restano su prova2 sola, come nella 7b.
+- **Potenza (stimata):** con i tassi dello sviluppo, circa 0,14 con i soli 6 casi lunghi di prova2 e circa 0,6 con
+  24 (simulazione, 20.000 ripetizioni; i tassi vengono da 18 frasi e sono molto incerti). Un «no» con la direzione
+  giusta vuol dire **effetto non dimostrato**, non «nessun effetto».
+- **Esecuzioni cadute:** un braccio che solleva un'eccezione si riprova una volta (dipende solo dall'eccezione, mai
+  dall'esito). Se cade anche la seconda volta, il caso esce dai confronti appaiati e il report lo elenca; rilanciando
+  lo stesso comando la cella si rifà e l'analisi usa il record rifatto. Prima del primo caso di ogni modello il
+  benchmark lo carica con la finestra del braccio Verice.
+
+### Soglie
+
+**La correzione funziona** se, sui 24 casi lunghi di prova2 e prova2_lunghi, per `qwen3.5:9b` e per `qwen4:35b-a3b-q4_K_M`
+valgono entrambe:
+
+1. i falsi positivi sulle frasi giuste di Verice dopo calano rispetto a Verice prima, test dei segni **p < 0,05**;
+2. gli errori trovati da Verice dopo non calano di più di **5 punti** rispetto a Verice prima.
+
+Il report riporta anche i falsi positivi divisi fra frasi la cui riga sta entro o oltre i primi 12.500 caratteri
+della tabella, e quante volte il controllo sulle assenze è scattato.
+
+**Confronto principale invariato:** Verice contro nudo per il 4B e il 9B, sulla serie prova2, con la regola della 7b
+(errori trovati +10 punti con p < 0,05, falsi positivi al massimo +5 punti).
+
+```
+python scripts/benchmark_ab_documenti_duri.py --serie sviluppo --bracci verice verice_prima --fasce lunga \
+    --modelli qwen3.5:9b qwen4:35b-a3b-q4_K_M --uscita <cartella>
+python scripts/benchmark_ab_documenti_duri.py --congela
+python scripts/benchmark_ab_documenti_duri.py --serie prova2
+python scripts/benchmark_ab_documenti_duri.py --serie prova2_lunghi
+python scripts/benchmark_ab_documenti_duri.py --correzione-7c prova2 prova2_lunghi
+```
+
+### Esito (misurato il 21 e 22/12/2026)
+
+Windows, RTX 5080, temperatura 0, una esecuzione per cella. Regola calcolata sui 24 casi lunghi di prova2 e
+prova2_lunghi (144 frasi giuste, 120 sbagliate per modello). Dettagli in `correzione_7c/correzione_7c.md`.
+
+| Modello | Falsi positivi: dopo/prima (solo dopo/solo prima) | p | Oltre il taglio (68 frasi) | Entro il taglio (76 frasi) | Errori trovati: dopo/prima | La correzione funziona? |
+|---|---|---:|---|---|---|---|
+| `qwen3.5:9b` | 32/58 (17/43) | 0,0011 | 12/41 | 20/17 | 112/108 | **sì** |
+| `qwen4:35b-a3b-q4_K_M` | 15/54 (8/47) | < 0,0001 | 5/44 | 10/10 | 118/103 | **sì** |
+
+**La correzione funziona** per entrambi i modelli della regola. Il calo è tutto sulle frasi la cui riga stava oltre il
+taglio della tabella, cioè sul difetto che si voleva correggere.
+
+Confronto principale (prova2, 12 casi, `prova2/report.md`):
+
+- **`qwen3.5:4b`: Verice migliora il modello.** Errori trovati 52/60 contro 33/60 (+31,7 punti, p = 0,0005); falsi
+  positivi 34/72 contro 38/72.
+- **`qwen3.5:9b`: non dimostrato.** Errori trovati 56/60 contro 50/60 (+10,0 punti, p = 0,18); falsi positivi 15/72
+  contro 23/72.
+- **Taratura fuori fascia:** su prova2 il 35B nudo trova l'86,7% degli errori, sopra il limite dell'85%. Casi e
+  soglie non sono stati toccati.
+
+Limiti:
+
+1. **Sul 9B i rilievi si attenuano più che sparire.** Sulle 144 frasi giuste le segnalazioni deboli salgono da 40 a 63:
+   sommate ai falsi positivi, da 98 a 95. Sul 35B il calo è reale, da 98 a 52.
+2. **Deroghe usate correttamente (C4) con il 35B:** falsi positivi da 6 a 10 su 24, in controtendenza (7 solo dopo, 3 solo
+   prima, p = 0,34: non dimostrato). Nei rilievi letti il testo della deroga c'è; il modello segna come «Errore» che la
+   bozza non cita la scadenza o il controllo compensativo.
+3. **Sul 4B nessun effetto visibile** (19/20 su 36): solo 6 casi, fuori dalla regola.
+4. **Il controllo sulle assenze è scattato una volta con il 9B e mai con il 35B:** l'effetto è quasi tutto
+   dell'estratto per righe, l'utilità del controllo non è dimostrata.
+5. **Falsi positivi rimasti.** Letti a mano dopo la misura i 21 di 9B e 35B con Verice su prova2: in 16 il modello riporta il
+   valore giusto e lo segna lo stesso come «Errore», per un'unità diversa ma equivalente (6) o perché la bozza non cita
+   applicabilità, responsabile o condizioni della deroga (10). È un errore di giudizio, non di recupero.
+
+Deviazioni:
+
+- **Cella rifatta.** Il PC è andato in sospensione il 21/12 alle 22:30, durante d226 `verice_prima` del 35B: 36.608 s,
+  un'affermazione fallita e due non verificate, nessuna eccezione. Il protocollo non prevedeva il caso. La cella è stata
+  rifatta perché interrotta, non per il suo esito: l'originale (2 errori su 5, 4 falsi positivi su 6) penalizzava
+  «Verice prima», cioè favoriva la correzione. Rifatta: 3 su 5 e 4 su 6. Con l'originale l'esito della regola non cambia
+  (35B: falsi positivi 15/54, errori 118/102). Il record è in `prova2_lunghi/esecuzioni_fallite.jsonl`.
+- **Serie ripresa.** Dopo la sospensione il processo si è fermato; le ultime 8 celle (35B, d227-d230) e d226 sono del 22/12,
+  con lo stesso codice e gli stessi pesi.
+- **Commit nei report.** `impronte.json` e i report indicano `7ab18b5`, ma il codice della 7c era ancora fuori dal commit:
+  è quello del commit che aggiunge questi file.
+
+Un cambio a Verice per i punti rimasti si misura su semi nuovi, contando anche le segnalazioni deboli.
+
 ## Stato
 
 - Protocollo, generatore e correttore scritti il 21/12/2026.
 - Sviluppo eseguito il 21/12/2026: casi nella fascia giusta (35B nudo 73,3%, 4B nudo 60,0%, con il tetto di
   2048 token del nudo poi corretto).
 - Prova congelata (`impronte.json`) ed eseguita il 21/12/2026; nudo rieseguito con il tetto corretto.
+- Fase 7c: codice e test scritti il 21/12/2026; sviluppo eseguito il 21/12/2026 (nessuna taratura); protocollo
+  aggiornato prima del congelamento (prova2_lunghi, esecuzioni cadute). prova2 e prova2_lunghi eseguite il 21 e
+  22/12/2026: la correzione funziona per il 9B e il 35B.

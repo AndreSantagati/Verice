@@ -29,6 +29,9 @@ from ...motori import estrai_json
 MAX_CHIAMATE_LLM_PREDEFINITO = 20
 TOP_K_EVIDENZE_PREDEFINITO = 5
 MAX_CARATTERI_CONTESTO = 220
+# Fase 7d: prima di tutto il giudice tabellare (`giudice_tabellare.py`), che decide senza modello quando la riga
+# della fonte è certa. L'interruttore serve al braccio «Verice 7c» del benchmark.
+GIUDICE_TABELLARE = True
 
 ESITI_LLM = ("supportata", "contraddetta", "non_trovata")
 
@@ -87,7 +90,23 @@ _MOLT_TEMPO_SEC = {
     "minuto": 60.0, "minuti": 60.0, "min": 60.0, "minute": 60.0, "minutes": 60.0,
     "ora": 3600.0, "ore": 3600.0, "hour": 3600.0, "hours": 3600.0,
     "giorno": 86400.0, "giorni": 86400.0, "day": 86400.0, "days": 86400.0,
+    "settimana": 604800.0, "settimane": 604800.0, "week": 604800.0, "weeks": 604800.0,
 }
+# Quantità di tempo che `DM._RE_VALORE_NUM_UNITA` non legge: settimane e numeri scritti in lettere.
+_NUMERI_LETTERE = {
+    "un": 1, "uno": 1, "una": 1, "due": 2, "tre": 3, "quattro": 4, "cinque": 5, "sei": 6, "sette": 7, "otto": 8,
+    "nove": 9, "dieci": 10, "dodici": 12, "quindici": 15, "venti": 20, "trenta": 30, "quarantotto": 48,
+    "sessanta": 60, "novanta": 90, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "ten": 10, "twelve": 12, "thirty": 30, "sixty": 60, "ninety": 90,
+}
+_UNITA_TEMPO = "|".join(sorted((*_MOLT_TEMPO_SEC, "mese", "mesi", "month", "months", "anno", "anni", "year", "years"),
+                               key=len, reverse=True))
+_RE_TEMPO_LETTERE = re.compile(
+    rf"(?<!\w)(?:(?P<mezzora>mezz['’]?\s?ora)|(?P<num>\d+)\s*(?P<sett>settiman[ae]|weeks?)|"
+    rf"(?P<parola>{'|'.join(sorted(_NUMERI_LETTERE, key=len, reverse=True))})(?:\s+|['’]\s?)(?P<unita>{_UNITA_TEMPO}))"
+    rf"(?!\w)",
+    re.IGNORECASE,
+)
 _MOLT_TEMPO_MESI = {
     "mese": 1.0, "mesi": 1.0, "month": 1.0, "months": 1.0,
     "anno": 12.0, "anni": 12.0, "year": 12.0, "years": 12.0,
@@ -100,6 +119,18 @@ _VALUTA_CANON = {
 _DIM_BYTE = {
     "bit": 0.125, "bits": 0.125,
     "kb": 1024.0, "mb": 1024.0 ** 2, "gb": 1024.0 ** 3, "tb": 1024.0 ** 4,
+}
+_PERIODICITA = {
+    "continua": r"continu[aoe]|continuativ[ao]|continuous(?:ly)?",
+    "giornaliera": r"giornalier[ao]|quotidian[ao]|daily",
+    "settimanale": r"settimanal[ei]|weekly",
+    "mensile": r"mensil[ei]|monthly",
+    "bimestrale": r"bimestral[ei]",
+    "trimestrale": r"trimestral[ei]|quarterly",
+    "quadrimestrale": r"quadrimestral[ei]",
+    "semestrale": r"semestral[ei]|half yearly|semiannual(?:ly)?",
+    "annuale": r"annual[ei]?|annually|yearly",
+    "biennale": r"biennal[ei]|biennial",
 }
 _LUNGHEZZA_UNITA = frozenset({"carattere", "caratteri", "char", "chars", "character", "characters"})
 
@@ -149,6 +180,20 @@ def _parse_numero_float(raw_num: str) -> float | None:
         return None
 
 
+def periodicita_nel_testo(testo: str) -> set[str]:
+    """Le periodicità nominate («trimestrale», «continua»…), in forma canonica."""
+    t = _normalizza_chiave_testo(testo)
+    return {nome for nome, forme in _PERIODICITA.items() if re.search(rf"\b(?:{forme})\b", t)}
+
+
+def senza_periodicita(testo: str) -> str:
+    """Il testo normalizzato senza le parole di periodicità."""
+    t = _normalizza_chiave_testo(testo)
+    for forme in _PERIODICITA.values():
+        t = re.sub(rf"\b(?:{forme})\b", " ", t)
+    return " ".join(t.split())
+
+
 def estrai_valori_tipizzati(testo: str) -> list[dict]:
     """Estrae valori tipizzati (date ISO/DMY, quantità con unità/percentuali/valute) usando
     i confini numerici stretti di `documenti_mirati`."""
@@ -187,6 +232,18 @@ def estrai_valori_tipizzati(testo: str) -> list[dict]:
             out.append({"tipo": "dimensione", "chiave_cmp": round(val_f * _DIM_BYTE[unita], 4), "raw": raw})
         elif unita in _LUNGHEZZA_UNITA:
             out.append({"tipo": "lunghezza", "chiave_cmp": round(val_f, 4), "raw": raw})
+
+    for m in _RE_TEMPO_LETTERE.finditer(t):
+        raw = m.group(0)
+        if m.group("mezzora"):
+            out.append({"tipo": "tempo_sec", "chiave_cmp": 1800.0, "raw": raw})
+            continue
+        n = float(m.group("num")) if m.group("num") else float(_NUMERI_LETTERE[m.group("parola").lower()])
+        unita = (m.group("sett") or m.group("unita")).lower()
+        if unita in _MOLT_TEMPO_SEC:
+            out.append({"tipo": "tempo_sec", "chiave_cmp": round(n * _MOLT_TEMPO_SEC[unita], 4), "raw": raw})
+        else:
+            out.append({"tipo": "tempo_mesi", "chiave_cmp": round(n * _MOLT_TEMPO_MESI[unita], 4), "raw": raw})
     return out
 
 
@@ -711,6 +768,11 @@ def _confronto_deterministico_python(aff: dict, evidenze: list[dict]) -> dict | 
             "da_verificare_visivo": False,
             "tracce": [],
         }
+    # Una periodicità non verificata non si dà per buona: «90 giorni, verifica mensile» con la soglia giusta e la
+    # frequenza sbagliata non è supportata.
+    periodi = periodicita_nel_testo(aff.get("testo") or "")
+    if periodi and periodi != periodicita_nel_testo(ev.get("testo") or ""):
+        return None
     if eqs_b and len(eqs_b) == len(per_tipo_a):
         va_r, vb_r = eqs_b[0]
         return {
@@ -995,9 +1057,16 @@ def esegui_verifica_affermazioni(
     affermazioni_fallite = 0
     visivo_globale = False
     budget_esaurito_runtime = False
+    verificate_giudice = 0
+    registro = None
+    if GIUDICE_TABELLARE:
+        from . import giudice_tabellare as GT  # qui e non in testa: il giudice usa questo modulo
+        registro = GT.costruisci_registro(unita_b)
 
     for aff in estr_a["affermazioni"]:
-        evidenze = recupera_evidenze_per_affermazione(
+        # Stessa sorgente: la frase troverebbe se stessa fra le fonti, quindi il giudice non si usa.
+        ris_giudice = GT.giudica(aff, registro) if registro is not None and not stessa_sorgente else None
+        evidenze = [] if ris_giudice is not None else recupera_evidenze_per_affermazione(
             aff,
             unita_b,
             funzione_embedding=funzione_embedding,
@@ -1008,9 +1077,10 @@ def esegui_verifica_affermazioni(
         )
 
         # 1. Prova sempre il Livello 1 deterministico in Python (costo 0 LLM)
-        ris_py = _confronto_deterministico_python(aff, evidenze)
+        ris_py = ris_giudice or _confronto_deterministico_python(aff, evidenze)
         if ris_py is not None:
             verificate_python += 1
+            verificate_giudice += ris_giudice is not None
             ris = ris_py
         elif chiama_modello is None:
             non_verificate_senza_modello += 1
@@ -1100,6 +1170,8 @@ def esegui_verifica_affermazioni(
             "motivo_degrado": ris.get("motivo_degrado") or "",
             "da_verificare_visivo": bool(ris.get("da_verificare_visivo")),
         }
+        if ris.get("giudice"):
+            voce["giudice"] = ris["giudice"]
         risultati.append(voce)
 
         if voce["esito"] in ("contraddetta", "da_verificare"):
@@ -1149,6 +1221,7 @@ def esegui_verifica_affermazioni(
         "frasi_descrittive_escluse": estr_a["frasi_descrittive_escluse"],
         "affermazioni_verificabili": estr_a["affermazioni_verificabili"],
         "verificate_python": verificate_python,
+        "verificate_giudice": verificate_giudice,
         "verificate_modello": verificate_modello,
         "non_verificate_budget": non_verificate_budget,
         "non_verificate_senza_modello": non_verificate_senza_modello,
@@ -1168,4 +1241,8 @@ def esegui_verifica_affermazioni(
         "avvisi_copertura": avvisi_copertura,
         "da_verificare_visivo": visivo_globale,
         "tracce": tracce,
+        # Per l'arbitrato di `RevisoreBozza` (Fase 7d): non entrano nel rapporto.
+        "registro": registro,
+        "frasi_descrittive": [{"testo": u["testo"], "sezione": u["sezione"]} for u in estr_a["tutte_unita"]
+                              if not u["verificabile"]],
     }

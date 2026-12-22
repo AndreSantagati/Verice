@@ -624,10 +624,13 @@ def _intestazione_revisione(info: dict, lavoro: "Lavoro") -> str:
     sp, rev = info.get("speso") or {}, info.get("revisione") or {}
     controlli = rev.get("controlli") or []
     rilievi = sum(len(s.get("rilievi") or []) for s in rev.get("sezioni") or [])
+    ritirati = len(rev.get("rilievi_ritirati") or [])
     righe = [f"**Revisione della bozza** «{lavoro.bozza_file}» — {lavoro.metodologia_nome}, sistema «{lavoro.sistema}», "
              f"modello `{lavoro.modello}`. {sp.get('chiamate', '?')} chiamate in "
              f"{round((sp.get('secondi') or 0) / 60, 1)} min.", "",
-             f"{len(controlli)} problemi dai controlli automatici, {rilievi} rilievi del modello sezione per sezione."]
+             f"{len(controlli)} problemi dai controlli automatici, {rilievi} rilievi del modello sezione per sezione"
+             + (f", {ritirati} {'ritirato' if ritirati == 1 else 'ritirati'} dal programma perché i documenti confermano "
+                "la bozza." if ritirati else ".")]
     if info.get("stato") != "verificato":
         righe += ["", "> ⚠ Alcune sezioni non sono state riviste dal modello:"]
         righe += [f"> - {m}" for m in info.get("motivi_parziale") or []]

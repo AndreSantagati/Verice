@@ -9,6 +9,9 @@ Protocollo e soglie: docs/misure/ab_documenti_duri/README.md, scritti prima di m
     python scripts/benchmark_ab_documenti_duri.py --serie prova2          # Fase 7c, con il braccio «verice_prima»
     python scripts/benchmark_ab_documenti_duri.py --serie prova2_lunghi   # Fase 7c, solo verice e verice_prima
     python scripts/benchmark_ab_documenti_duri.py --correzione-7c prova2 prova2_lunghi
+    python scripts/benchmark_ab_documenti_duri.py --serie prova3          # Fase 7d, con il braccio «verice_7c»
+    python scripts/benchmark_ab_documenti_duri.py --serie prova3_extra    # Fase 7d, solo la coppia, 4B e 9B
+    python scripts/benchmark_ab_documenti_duri.py --fase-7d prova3 prova3_extra
 
 Ogni esecuzione (modello, caso, braccio) si aggiunge a `esecuzioni.jsonl` nella cartella di uscita: se il giro
 si interrompe, lo stesso comando riparte da dove era, e rifà le esecuzioni cadute. Le serie «prova*» partono solo
@@ -17,15 +20,18 @@ se le impronte dei casi coincidono con quelle congelate in `impronte.json`.
 from __future__ import annotations
 
 import argparse
+import copy
+import hashlib
 import io
 import json
 import math
+import re
 import shutil
 import sys
 import time
 import xml.etree.ElementTree as ET
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -39,6 +45,7 @@ if str(_QUI) not in sys.path:
 import benchmark_ab_documenti as ABD  # noqa: E402
 import casi_documenti_duri as G  # noqa: E402
 from verice import documenti_mirati as DM  # noqa: E402
+from verice.vestiti.grc import verifica_affermazioni as VA  # noqa: E402
 
 MODELLI_PREDEFINITI = ("qwen3.5:4b", "qwen3.5:9b", "qwen4:35b-a3b-q4_K_M")
 RIFERIMENTO_PREDEFINITO = "qwen4:35b-a3b-q4_K_M"
@@ -49,14 +56,19 @@ FINESTRA_MAX = 32768
 CARATTERI_PER_TOKEN = 3.5
 # verice_prima (Fase 7c): Verice senza l'estratto delle tabelle per righe e senza il controllo sulle assenze, solo
 # sui casi lunghi, per il confronto appaiato «Verice dopo contro Verice prima» sulle stesse frasi.
-BRACCI = ("nudo", "verice", "verice_prima")
+# verice_7c (Fase 7d): Verice senza il giudice tabellare e senza l'arbitrato. Con «verice» forma una coppia: si
+# eseguono e si rifanno insieme, e le chiamate identiche si fanno una volta sola (vedi `risposte_condivise`).
+BRACCI = ("nudo", "verice", "verice_prima", "verice_7c")
+COPPIA_7D = ("verice_7c", "verice")
 BRACCI_SOLO_LUNGA = frozenset({"verice_prima"})
 # Bracci di una serie quando non si sceglie con --bracci: la prova della 7b resta com'era. prova2_lunghi serve solo
 # al confronto Verice dopo/prima della 7c.
-BRACCI_PREDEFINITI = {"prova2": BRACCI, "prova2_lunghi": ("verice", "verice_prima")}
+BRACCI_PREDEFINITI = {"prova2": ("nudo", "verice", "verice_prima"), "prova2_lunghi": ("verice", "verice_prima"),
+                      "prova3": ("nudo", *COPPIA_7D), "prova3_extra": COPPIA_7D}
 BRACCI_BASE = ("nudo", "verice")
 # Modelli di una serie quando non si sceglie con --modelli: la regola della 7c riguarda il 9B e il 35B.
-MODELLI_PREDEFINITI_SERIE = {"prova2_lunghi": ("qwen3.5:9b", "qwen4:35b-a3b-q4_K_M")}
+MODELLI_PREDEFINITI_SERIE = {"prova2_lunghi": ("qwen3.5:9b", "qwen4:35b-a3b-q4_K_M"),
+                             "prova3_extra": ("qwen3.5:4b", "qwen3.5:9b")}
 # Un braccio che solleva un'eccezione (timeout del server, per esempio) si riprova una volta: dipende solo
 # dall'eccezione, mai dall'esito. Se cade anche la seconda volta il caso esce dai confronti appaiati.
 TENTATIVI = 2
@@ -83,6 +95,11 @@ SOGLIA_P = 0.05
 # Fase 7c, scritte nel README prima della misura: la correzione funziona se, sulla fascia lunga, i falsi positivi di
 # Verice dopo calano rispetto a Verice prima con p < SOGLIA_P e gli errori trovati non calano di più di 5 punti.
 SOGLIA_CALO_RECALL_CORREZIONE = 5.0
+# Fase 7d, scritte nel README prima della misura: falsi positivi, e falsi positivi più segnalazioni deboli, in calo con
+# p < SOGLIA_P; errori trovati in calo di SOGLIA_CALO_RECALL_CORREZIONE punti al massimo; rilievi ritirati o declassati
+# su frasi davvero sbagliate non più di così.
+MAX_ARBITRATI_SBAGLIATI = 1
+MODELLI_REGOLA_7D = ("qwen3.5:4b", "qwen3.5:9b")
 TARATURA_RIFERIMENTO_MAX = 85.0
 TARATURA_PICCOLO_MIN = 20.0
 
@@ -237,6 +254,71 @@ def congela(file_impronte: Path = FILE_IMPRONTE) -> dict[str, Any]:
 
 # ---------- Esecuzione ----------
 
+_RE_RITIRATI = re.compile(rf"^## {re.escape(ABD.RFA.TITOLO_RITIRATI)}[ \t]*\n.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+
+
+def testo_valutabile(testo: str) -> str:
+    """Il testo che il correttore legge: senza la sezione dei rilievi ritirati, che elenca ciò che Verice NON segnala
+    più. I rapporti di prima della Fase 7d non hanno quella sezione e restano identici."""
+    return _RE_RITIRATI.sub("", testo or "")
+
+
+@contextmanager
+def verice_senza_7d():
+    """Il braccio «verice_7c»: niente giudice tabellare, niente arbitrato."""
+    prima = (VA.GIUDICE_TABELLARE, ABD.RFA.RevisoreBozza.ARBITRATO)
+    VA.GIUDICE_TABELLARE = False
+    ABD.RFA.RevisoreBozza.ARBITRATO = False
+    try:
+        yield
+    finally:
+        VA.GIUDICE_TABELLARE, ABD.RFA.RevisoreBozza.ARBITRATO = prima
+
+
+@contextmanager
+def risposte_condivise(memoria: dict[str, dict[str, Any]], conto: dict[str, float]):
+    """Le chiamate con lo stesso modello, prompt e schema ricevono la stessa risposta: il confronto fra i due bracci
+    misura solo il codice, non le variazioni del modello. `conto["riusati_s"]` somma i secondi delle chiamate
+    riusate, per dare a ogni braccio il tempo che avrebbe avuto da solo. Una chiamata caduta non si conserva."""
+    originale = ABD.RP.chiamante
+
+    def chiamante(motore, modello, annulla, **kw):
+        vera = originale(motore, modello, annulla, **kw)
+
+        def chiama(sistema, utente, schema=None):
+            chiave = hashlib.sha256(json.dumps([modello, sistema, utente, schema], ensure_ascii=False,
+                                               sort_keys=True).encode()).hexdigest()
+            if chiave in memoria:
+                conto["riusate"] = conto.get("riusate", 0) + 1
+                conto["riusati_s"] = conto.get("riusati_s", 0.0) + float(memoria[chiave].get("secondi") or 0)
+            else:
+                memoria[chiave] = copy.deepcopy(vera(sistema, utente, schema=schema))
+            return copy.deepcopy(memoria[chiave])
+        return chiama
+
+    ABD.RP.chiamante = chiamante
+    try:
+        yield
+    finally:
+        ABD.RP.chiamante = originale
+
+
+@contextmanager
+def pc_sveglio():
+    """Su Windows chiede di non sospendere il PC finché dura la serie (il 21/12/2026 una sospensione ha fermato una
+    misura). Vale solo per questo processo e non cambia le impostazioni di risparmio energetico."""
+    if sys.platform != "win32":
+        yield
+        return
+    import ctypes
+
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    try:
+        yield
+    finally:
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+
+
 @contextmanager
 def verice_senza_correzioni_7c():
     """Il braccio «Verice prima»: niente estratto delle tabelle per righe, niente controllo sulle assenze. Gli
@@ -250,17 +332,21 @@ def verice_senza_correzioni_7c():
         DM.ESTRATTO_TABELLE_PER_RIGHE, ABD.RFA.RevisoreBozza.CONTROLLO_ASSENZE = prima
 
 
-def esegui_una(motore, modello: str, cd: G.CasoDuro, braccio: str, cartella: Path) -> dict[str, Any]:
+def esegui_una(motore, modello: str, cd: G.CasoDuro, braccio: str, cartella: Path,
+               memoria: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """`memoria`: risposte del modello condivise fra i bracci della coppia 7d, per questo caso e questo modello."""
     catturato: dict[str, str] = {}
+    conto: dict[str, float] = {}
 
     def valutatore(testo, _caso, **_kw):
         catturato["testo"] = testo or ""
-        return G.valuta_affermazioni(testo or "", cd.verita)
+        return G.valuta_affermazioni(testo_valutabile(testo), cd.verita)
 
     errori: list[str] = []
     res: dict[str, Any] = {}
     for _ in range(TENTATIVI):
         catturato.clear()
+        conto.clear()
         inizio = time.monotonic()
         try:
             if braccio == "nudo":
@@ -269,6 +355,13 @@ def esegui_una(motore, modello: str, cd: G.CasoDuro, braccio: str, cartella: Pat
                                               prompt_sistema=PROMPT_NUDO, max_token=MAX_TOKEN_NUDO)
             elif braccio == "verice_prima":
                 with verice_senza_correzioni_7c():
+                    res = ABD.esegui_braccio_verice(motore, modello, cd.caso, cartella, valutatore=valutatore)
+            elif memoria is not None:
+                with risposte_condivise(memoria, conto), \
+                        (verice_senza_7d() if braccio == "verice_7c" else nullcontext()):
+                    res = ABD.esegui_braccio_verice(motore, modello, cd.caso, cartella, valutatore=valutatore)
+            elif braccio == "verice_7c":
+                with verice_senza_7d():
                     res = ABD.esegui_braccio_verice(motore, modello, cd.caso, cartella, valutatore=valutatore)
             else:
                 res = ABD.esegui_braccio_verice(motore, modello, cd.caso, cartella, valutatore=valutatore)
@@ -285,7 +378,10 @@ def esegui_una(motore, modello: str, cd: G.CasoDuro, braccio: str, cartella: Pat
         "seme": cd.seme,
         "braccio": braccio,
         "versione_nudo": VERSIONE_NUDO if braccio == "nudo" else None,
-        "tempo_s": res.get("tempo_s"),
+        # Con risposte riusate: il tempo che il braccio avrebbe avuto da solo; quello d'orologio è a parte.
+        "tempo_s": round((res.get("tempo_s") or 0) + conto.get("riusati_s", 0.0), 2),
+        "tempo_orologio_s": res.get("tempo_s"),
+        "chiamate_riusate": int(conto.get("riusate", 0)),
         "eval_tokens": res.get("eval_tokens"),
         "prompt_tokens": res.get("prompt_tokens"),
         "finestra": res.get("finestra"),
@@ -294,6 +390,9 @@ def esegui_una(motore, modello: str, cd: G.CasoDuro, braccio: str, cartella: Pat
         "chiamate": res.get("chiamate"),
         "assenze_smentite": res.get("assenze_smentite"),
         "assenze_annotate": res.get("assenze_annotate"),
+        "verificate_giudice": res.get("verificate_giudice"),
+        "affermazioni_verificabili": res.get("affermazioni_verificabili"),
+        "arbitrato": res.get("arbitrato"),
         "errore": errore,
         "tentativi": len(errori) + (1 if riuscito else 0),
         "errore_primo_tentativo": errori[0] if errori else "",
@@ -350,13 +449,24 @@ def esegui_serie(
             da_fare = [(cd, braccio) for cd in casi if not fasce or cd.fascia in fasce for braccio in bracci
                        if (modello, cd.caso.id, braccio) not in chiavi
                        and not (braccio in BRACCI_SOLO_LUNGA and cd.fascia != "lunga")]
+            if set(COPPIA_7D) <= set(bracci):
+                # La coppia è una sola unità: se ne manca uno si rifanno tutti e due, con le stesse risposte.
+                rifare = {cd.caso.id for cd, b in da_fare if b in COPPIA_7D}
+                da_fare = [(cd, b) for cd in casi if not fasce or cd.fascia in fasce for b in bracci
+                           if (cd.caso.id in rifare if b in COPPIA_7D else (cd, b) in da_fare)]
             if not da_fare:
                 continue
+            memoria: dict[str, dict[str, Any]] = {}
+            caso_memoria = ""
             try:
                 precarica(motore, modello)
                 for cd, braccio in da_fare:
+                    if cd.caso.id != caso_memoria:
+                        memoria, caso_memoria = {}, cd.caso.id
                     print(f"  {cd.caso.id} {braccio}...", end=" ", flush=True)
-                    rec = esegui_una(motore, modello, cd, braccio, cartelle[cd.caso.id])
+                    in_coppia = braccio in COPPIA_7D and set(COPPIA_7D) <= set(bracci)
+                    rec = esegui_una(motore, modello, cd, braccio, cartelle[cd.caso.id],
+                                     memoria if in_coppia else None)
                     rec |= {"impronta_casi": impronta, "impronta_pesi": pesi[modello],
                             "data_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
                     m = rec["metriche"]
@@ -379,7 +489,7 @@ def esegui_serie(
     verita = {cd.caso.id: cd.verita for cd in casi}
     esecuzioni = ultimi_record([r for r in leggi_jsonl(jsonl) if r["modello"] in modelli and valida(r)])
     for r in esecuzioni:
-        r["metriche"] = G.valuta_affermazioni(r.get("testo") or "", verita[r["caso"]])
+        r["metriche"] = G.valuta_affermazioni(testo_valutabile(r.get("testo") or ""), verita[r["caso"]])
     dati = {
         "data_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "commit": ABD._commit_corrente(),
@@ -394,7 +504,7 @@ def esegui_serie(
                   "verita": [{"id": v.id, "tipo": v.tipo, "attesa": v.attesa, "frase": v.frase,
                               "riga_tabella": v.riga_tabella, "caratteri_prima": v.caratteri_prima}
                              for v in cd.verita]} for cd in casi],
-        **analizza(esecuzioni, modelli, riferimento, oltre_soglia=frasi_oltre_soglia(casi)),
+        **analizza(esecuzioni, modelli, riferimento, oltre_soglia=frasi_oltre_soglia(casi), verita=verita),
     }
     (cartella_uscita / "risultati.json").write_text(
         json.dumps(dati, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -500,8 +610,56 @@ def confronta_correzione(esecuzioni: list[dict[str, Any]], modello: str,
     return out
 
 
+def arbitrati_sbagliati(record: dict[str, Any], verita: list[G.Affermazione]) -> list[dict[str, Any]]:
+    """Rilievi ritirati o declassati che riguardavano una frase davvero sbagliata: per la frase a cui il programma li
+    ha legati, o perché il testo del rilievo nomina il controllo di quella frase."""
+    sbagliate = [v for v in verita if v.attesa == "errore"]
+    arb = record.get("arbitrato") or {}
+    return [r | {"azione": azione} for azione in ("ritirati", "declassati") for r in arb.get(azione) or ()
+            if any(v.frase in f or f in v.frase for v in sbagliate for f in r["frasi"])
+            or any(G.ancora(v, G._RE_FONTE.sub(" ", r["problema"])) for v in sbagliate)]
+
+
+def confronta_7d(esecuzioni: list[dict[str, Any]], modello: str,
+                 verita: dict[str, list[G.Affermazione]]) -> dict[str, Any]:
+    """Fase 7d: Verice contro «verice_7c» sulle stesse frasi e con le stesse risposte del modello."""
+    out = confronta(esecuzioni, (modello, "verice"), (modello, "verice_7c"))
+    out.pop("migliora", None)
+    ea = _esiti_per_frase(esecuzioni, modello, "verice")
+    eb = _esiti_per_frase(esecuzioni, modello, "verice_7c")
+    segnale = ("falso_positivo", "segnalazione_debole")
+    k = [x for x in sorted(set(ea) & set(eb)) if ea[x] in (*segnale, "ok")]
+    solo_a = sum(ea[x] in segnale and eb[x] not in segnale for x in k)
+    solo_b = sum(eb[x] in segnale and ea[x] not in segnale for x in k)
+    out["segnalazioni"] = {"frasi": len(k), "a": sum(ea[x] in segnale for x in k), "b": sum(eb[x] in segnale for x in k),
+                           "solo_a": solo_a, "solo_b": solo_b, "p": round(p_segni(solo_a, solo_b), 4)}
+    casi = {c for c, _ in set(ea) & set(eb)}
+    dopo, prima = ([r for r in esecuzioni if r["modello"] == modello and r["braccio"] == b and r["caso"] in casi]
+                   for b in ("verice", "verice_7c"))
+    out["ritirati"] = sum(len((r.get("arbitrato") or {}).get("ritirati") or ()) for r in dopo)
+    out["declassati"] = sum(len((r.get("arbitrato") or {}).get("declassati") or ()) for r in dopo)
+    out["arbitrati_sbagliati"] = [x | {"caso": r["caso"]} for r in dopo
+                                  for x in arbitrati_sbagliati(r, verita.get(r["caso"]) or [])]
+    out["giudice"] = sum(int(r.get("verificate_giudice") or 0) for r in dopo)
+    out["verificabili"] = sum(int(r.get("affermazioni_verificabili") or 0) for r in dopo)
+    for nome, sel in (("dopo", dopo), ("prima", prima)):
+        out[f"chiamate_{nome}"] = sum(int(r.get("chiamate") or 0) for r in sel)
+        out[f"tempo_{nome}_s"] = round(sum(r.get("tempo_s") or 0 for r in sel), 1)
+    fp, s = out["falsi_positivi"], out["segnalazioni"]
+    if out["errori"]["frasi"] and fp["frasi"]:
+        out["condizioni"] = {
+            "falsi_positivi": fp["solo_b"] > fp["solo_a"] and fp["p"] < SOGLIA_P,
+            "errori": out["delta_recall_punti"] >= -SOGLIA_CALO_RECALL_CORREZIONE,
+            "segnalazioni": s["solo_b"] > s["solo_a"] and s["p"] < SOGLIA_P,
+            "arbitrato": len(out["arbitrati_sbagliati"]) <= MAX_ARBITRATI_SBAGLIATI,
+        }
+        out["funziona"] = all(out["condizioni"].values())
+    return out
+
+
 def analizza(esecuzioni: list[dict[str, Any]], modelli: list[str], riferimento: str,
-             oltre_soglia: set[tuple[str, str]] | frozenset = frozenset()) -> dict[str, Any]:
+             oltre_soglia: set[tuple[str, str]] | frozenset = frozenset(),
+             verita: dict[str, list[G.Affermazione]] | None = None) -> dict[str, Any]:
     aggregato, per_tipo, per_fascia = {}, {}, {}
     for m in modelli:
         for b in BRACCI:
@@ -531,6 +689,8 @@ def analizza(esecuzioni: list[dict[str, Any]], modelli: list[str], riferimento: 
             confronti.append({"tipo": "secondario"} | confronta(esecuzioni, (m, "verice"), (riferimento, "nudo")))
     correzione = [{"modello": m} | confronta_correzione(esecuzioni, m, oltre_soglia) for m in modelli
                   if f"{m} | verice" in aggregato and f"{m} | verice_prima" in aggregato]
+    fase_7d = [{"modello": m} | confronta_7d(esecuzioni, m, verita or {}) for m in modelli
+               if f"{m} | verice" in aggregato and f"{m} | verice_7c" in aggregato]
     taratura = {}
     rif = aggregato.get(f"{riferimento} | nudo")
     piccolo = aggregato.get(f"{modelli[0]} | nudo") if modelli else None
@@ -543,38 +703,85 @@ def analizza(esecuzioni: list[dict[str, Any]], modelli: list[str], riferimento: 
                    and piccolo["recall"] is not None and piccolo["recall"] > TARATURA_PICCOLO_MIN),
         }
     return {"aggregato": aggregato, "per_tipo": per_tipo, "per_fascia": per_fascia, "confronti": confronti,
-            "correzione_7c": correzione, "taratura": taratura}
+            "correzione_7c": correzione, "fase_7d": fase_7d, "taratura": taratura}
 
 
-def correzione_7c_unita(serie: list[str], cartelle: list[Path] | None = None,
-                        file_impronte: Path = FILE_IMPRONTE) -> dict[str, Any]:
-    """Regola della 7c sui casi lunghi di più serie insieme (prova2 e prova2_lunghi): ogni serie dev'essere
-    congelata, i record si prendono dalla sua cartella con l'impronta giusta e si rivalutano con il correttore
-    attuale, come in `esegui_serie`."""
+def _leggi_serie(serie: list[str], cartelle: list[Path] | None, file_impronte: Path,
+                 bracci: tuple[str, ...]) -> tuple[list[dict[str, Any]], dict[str, G.CasoDuro], list[dict[str, Any]]]:
+    """Esecuzioni salvate di più serie insieme: ogni serie dev'essere congelata, i record si prendono dalla sua
+    cartella con l'impronta giusta e si rivalutano con il correttore attuale, come in `esegui_serie`."""
     cartelle = cartelle or [CARTELLA_MISURE / s for s in serie]
     if len(cartelle) != len(serie):
         raise SystemExit("servono tante cartelle quante serie, nello stesso ordine")
+    if len(set(serie)) != len(serie):
+        raise SystemExit("ogni serie si conta una volta sola")
     esecuzioni: list[dict[str, Any]] = []
-    oltre: set[tuple[str, str]] = set()
+    tutti: dict[str, G.CasoDuro] = {}
     fonti = []
     for nome, cartella in zip(serie, cartelle):
         casi = G.genera_serie(nome)
         impronta = controlla_impronte(nome, casi, file_impronte)
-        verita = {cd.caso.id: cd.verita for cd in casi}
         record = ultimi_record([r for r in leggi_jsonl(cartella / "esecuzioni.jsonl")
-                                if r.get("impronta_casi") == impronta and valida(r)
-                                and r["braccio"] in ("verice", "verice_prima")])
+                                if r.get("impronta_casi") == impronta and valida(r) and r["braccio"] in bracci])
+        tutti |= {cd.caso.id: cd for cd in casi}
         for r in record:
-            r["metriche"] = G.valuta_affermazioni(r.get("testo") or "", verita[r["caso"]])
+            r["metriche"] = G.valuta_affermazioni(testo_valutabile(r.get("testo") or ""), tutti[r["caso"]].verita)
         esecuzioni += record
-        oltre |= frasi_oltre_soglia(casi)
-        fonti.append({"serie": nome, "impronta_casi": impronta, "cartella": cartella.as_posix(),
+        fonti.append({"serie": nome, "impronta_casi": impronta, "cartella": cartella.as_posix(), "casi": len(casi),
                       "casi_lunghi": sum(cd.fascia == "lunga" for cd in casi), "esecuzioni": len(record)})
-    modelli = sorted({r["modello"] for r in esecuzioni if r["braccio"] == "verice"}
-                     & {r["modello"] for r in esecuzioni if r["braccio"] == "verice_prima"})
+    return esecuzioni, tutti, fonti
+
+
+def _modelli_con(esecuzioni: list[dict[str, Any]], *bracci: str) -> list[str]:
+    return sorted(set.intersection(*({r["modello"] for r in esecuzioni if r["braccio"] == b} for b in bracci)))
+
+
+def correzione_7c_unita(serie: list[str], cartelle: list[Path] | None = None,
+                        file_impronte: Path = FILE_IMPRONTE) -> dict[str, Any]:
+    """Regola della 7c sui casi lunghi di più serie insieme (prova2 e prova2_lunghi)."""
+    esecuzioni, casi, fonti = _leggi_serie(serie, cartelle, file_impronte, ("verice", "verice_prima"))
+    oltre = frasi_oltre_soglia(list(casi.values()))
     return {"data_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "commit": ABD._commit_corrente(),
             "versione_generatore": G.VERSIONE_GENERATORE, "fonti": fonti,
-            "correzione_7c": [{"modello": m} | confronta_correzione(esecuzioni, m, oltre) for m in modelli]}
+            "correzione_7c": [{"modello": m} | confronta_correzione(esecuzioni, m, oltre)
+                              for m in _modelli_con(esecuzioni, "verice", "verice_prima")]}
+
+
+def fase_7d_unita(serie: list[str], cartelle: list[Path] | None = None,
+                  file_impronte: Path = FILE_IMPRONTE) -> dict[str, Any]:
+    """Regola della 7d su più serie insieme (prova3 e prova3_extra). Per ogni modello si contano i casi attesi, cioè
+    quelli delle serie in cui quel modello è previsto: se ne manca uno il confronto si mostra, ma senza esito."""
+    esecuzioni, casi, fonti = _leggi_serie(serie, cartelle, file_impronte, COPPIA_7D)
+    verita = {c: cd.verita for c, cd in casi.items()}
+    righe = []
+    for m in _modelli_con(esecuzioni, *COPPIA_7D):
+        attesi = sum(f["casi"] for f in fonti if m in MODELLI_PREDEFINITI_SERIE.get(f["serie"], MODELLI_PREDEFINITI))
+        fatti = {b: {r["caso"] for r in esecuzioni if r["modello"] == m and r["braccio"] == b} for b in COPPIA_7D}
+        r = {"modello": m} | confronta_7d(esecuzioni, m, verita)
+        r |= {"casi_attesi": attesi, "casi": len(set.intersection(*fatti.values()))}
+        if r["casi"] < attesi:
+            r.pop("funziona", None)
+        righe.append(r)
+    return {"data_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "commit": ABD._commit_corrente(),
+            "versione_generatore": G.VERSIONE_GENERATORE, "fonti": fonti, "fase_7d": righe}
+
+
+def scrivi_fase_7d(dati: dict[str, Any], cartella_uscita: Path) -> Path:
+    cartella_uscita.mkdir(parents=True, exist_ok=True)
+    (cartella_uscita / "fase_7d.json").write_text(json.dumps(dati, ensure_ascii=False, indent=2) + "\n",
+                                                   encoding="utf-8")
+    righe = ["# Fase 7d: Verice contro verice_7c su più serie", "",
+             f"- **Data (UTC):** {dati['data_utc']} · **commit:** `{dati['commit']}` · **generatore:** versione "
+             f"{dati['versione_generatore']}"]
+    righe += [f"- **{f['serie']}:** {f['casi']} casi ({f['casi_lunghi']} lunghi), {f['esecuzioni']} esecuzioni lette da "
+              f"`{f['cartella']}`, impronta `{f['impronta_casi']}`" for f in dati["fonti"]]
+    righe += [f"- **`{r['modello']}`:** {r['casi']} casi su {r['casi_attesi']}"
+              + ("" if r["casi"] >= r["casi_attesi"] else " — incompleto, nessun esito") for r in dati["fase_7d"]]
+    righe += ["- Protocollo e soglie: `docs/misure/ab_documenti_duri/README.md`, sezione «Fase 7d».", ""]
+    righe += _righe_fase_7d(dati["fase_7d"], esito=True) + [""]
+    md = cartella_uscita / "fase_7d.md"
+    md.write_text("\n".join(righe), encoding="utf-8")
+    return md
 
 
 def scrivi_correzione_7c(dati: dict[str, Any], cartella_uscita: Path) -> Path:
@@ -642,6 +849,44 @@ def _righe_correzione_7c(lista: list[dict[str, Any]]) -> list[str]:
                   f"il taglio»: frasi la cui riga sta oltre i primi {G.SOGLIA_CARATTERI_TABELLA} caratteri della "
                   "tabella. «Assenze smentite»: quante volte il controllo sulle assenze è scattato con Verice "
                   "dopo; fra parentesi quelle lasciate nel testo con un'annotazione dopo il primo rifiuto."]
+    return righe + _nota_esclusi(lista)
+
+
+def _righe_fase_7d(lista: list[dict[str, Any]], esito: bool = False) -> list[str]:
+    """`esito`: solo per il confronto su tutte le serie della 7d. Il report di una serie sola è parziale."""
+    def _coppia(x: dict[str, Any]) -> str:
+        return f"{x['a']}/{x['b']} su {x['frasi']} ({x['solo_a']}/{x['solo_b']})"
+
+    righe = ["| Modello | Falsi positivi: dopo/prima (solo dopo/solo prima) | p | Con le segnalazioni deboli | p | "
+             "Errori trovati: dopo/prima | Δ recall | Ritirati, declassati (su frasi sbagliate) | Funziona? |",
+             "|---|---|---:|---|---:|---|---:|---|---|"]
+    for c in lista:
+        no = [k for k, v in (c.get("condizioni") or {}).items() if not v]
+        detto = "—" if "funziona" not in c else ("sì" if c["funziona"] else f"no ({', '.join(no).replace('_', ' ')})")
+        righe.append(f"| `{c['modello']}` | {_coppia(c['falsi_positivi'])} | {_p(c['falsi_positivi']['p'])} | "
+                     f"{_coppia(c['segnalazioni'])} | {_p(c['segnalazioni']['p'])} | {_coppia(c['errori'])} | "
+                     f"{_f(c.get('delta_recall_punti'))} | {c['ritirati']}, {c['declassati']} "
+                     f"({len(c['arbitrati_sbagliati'])}) | {detto} |")
+    righe += ["", "| Modello | Affermazioni decise in codice | Chiamate al modello: dopo/prima | Tempo: dopo/prima |",
+              "|---|---:|---:|---:|"]
+    righe += [f"| `{c['modello']}` | {c['giudice']}/{c['verificabili']} | {c['chiamate_dopo']}/{c['chiamate_prima']} | "
+              f"{_f(c['tempo_dopo_s'])}/{_f(c['tempo_prima_s'])} s |" for c in lista]
+    righe += ["", f"Regola scritta prima: per un modello la 7d funziona se i falsi positivi calano con p < {SOGLIA_P}, "
+                  f"calano con p < {SOGLIA_P} anche contando le segnalazioni deboli, gli errori trovati non calano di "
+                  f"più di {SOGLIA_CALO_RECALL_CORREZIONE:.0f} punti e al massimo {MAX_ARBITRATI_SBAGLIATI} rilievo "
+                  "ritirato o declassato riguarda una frase davvero sbagliata. «Dopo» = Verice con giudice e arbitrato, "
+                  "«prima» = verice_7c. I due bracci usano le stesse risposte del modello; il tempo è quello che ogni "
+                  "braccio avrebbe avuto da solo."]
+    regola = {c["modello"]: c.get("funziona") for c in lista}
+    if not esito:
+        righe += ["", "Confronto di questa serie da sola: l'esito della 7d per 4B e 9B si calcola su prova3 e "
+                      "prova3_extra insieme, con `--fase-7d prova3 prova3_extra`."]
+    elif all(regola.get(m) is not None for m in MODELLI_REGOLA_7D):
+        riuscita = all(regola[m] for m in MODELLI_REGOLA_7D)
+        righe += ["", f"**Esito della 7d (4B e 9B insieme): {'riuscita' if riuscita else 'non riuscita'}.**"]
+    for c in lista:
+        righe += [f"- `{c['modello']}`, {x['caso']}, {x['azione']}: {' '.join(x['problema'].split())[:260]}"
+                  for x in c["arbitrati_sbagliati"]]
     return righe + _nota_esclusi(lista)
 
 
@@ -719,6 +964,9 @@ def genera_report(d: dict[str, Any]) -> str:
     if d.get("correzione_7c"):
         righe += ["", "## Fase 7c: Verice dopo contro Verice prima (casi lunghi, stesse frasi)", ""]
         righe += _righe_correzione_7c(d["correzione_7c"])
+    if d.get("fase_7d"):
+        righe += ["", "## Fase 7d: Verice contro verice_7c (stesse frasi, stesse risposte del modello)", ""]
+        righe += _righe_fase_7d(d["fase_7d"])
     t = d.get("taratura") or {}
     if t:
         righe += ["", "## Taratura", "",
@@ -740,21 +988,23 @@ def genera_report(d: dict[str, Any]) -> str:
               "braccio Verice usa la pipeline reale di «Revisiona bozza» con il solo recupero BM25.",
               "- **verice_prima** (solo casi lunghi): lo stesso braccio senza le due correzioni della Fase 7c "
               "(estratto delle tabelle per righe, controllo sulle assenze dichiarate).",
+              "- **verice_7c:** lo stesso braccio senza giudice tabellare e senza arbitrato (Fase 7d). La sezione "
+              "«Rilievi ritirati dal programma» non è una segnalazione e il correttore non la legge.",
               ""]
     return "\n".join(righe)
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="A/B «Revisiona bozza» sui casi difficili (Fasi 7b e 7c).")
+    p = argparse.ArgumentParser(description="A/B «Revisiona bozza» sui casi difficili (Fasi 7b, 7c e 7d).")
     p.add_argument("--serie", choices=sorted(G.SEMI), help="Serie da eseguire.")
     p.add_argument("--modelli", nargs="+", default=None,
-                   help="Default: i tre modelli; per prova2_lunghi il 9B e il 35B.")
+                   help="Default: i tre modelli; per prova2_lunghi il 9B e il 35B, per prova3_extra il 4B e il 9B.")
     p.add_argument("--riferimento", default=RIFERIMENTO_PREDEFINITO, help="Modello grande di paragone.")
     p.add_argument("--url", default=ABD.URL_OLLAMA_PREDEFINITO)
     p.add_argument("--uscita", type=Path, default=None, help="Cartella dei risultati (default: docs/misure/…/<serie>).")
     p.add_argument("--work-dir", type=Path, default=ABD.CARTELLA_TMP_PREDEFINITA.parent / "ab_documenti_duri_tmp")
     p.add_argument("--bracci", nargs="+", choices=BRACCI, default=None,
-                   help="Bracci da eseguire (default: nudo e verice; per prova2 anche verice_prima).")
+                   help="Bracci da eseguire (default: nudo e verice; per prova2 anche verice_prima, per prova3 anche verice_7c).")
     p.add_argument("--fasce", nargs="+", choices=sorted(G.FASCE), default=None,
                    help="Solo i casi di queste fasce (sviluppo e diagnosi).")
     p.add_argument("--congela", action="store_true",
@@ -763,8 +1013,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--correzione-7c", nargs="+", choices=sorted(G.SEMI), default=None, metavar="SERIE",
                    help="Regola della 7c sui casi lunghi di queste serie insieme (es. prova2 prova2_lunghi), dalle "
                         "esecuzioni già salvate; scrive correzione_7c.json e .md in --uscita.")
+    p.add_argument("--fase-7d", nargs="+", choices=sorted(G.SEMI), default=None, metavar="SERIE",
+                   help="Regola della 7d su queste serie insieme (prova3 prova3_extra), dalle esecuzioni già salvate; "
+                        "scrive fase_7d.json e .md in --uscita.")
     p.add_argument("--cartelle", nargs="+", type=Path, default=None,
-                   help="Con --correzione-7c: le cartelle delle serie, nello stesso ordine (default: docs/misure/…).")
+                   help="Con --correzione-7c o --fase-7d: le cartelle delle serie, nello stesso ordine (default: docs/misure/…).")
     a = p.parse_args(argv)
     if a.impronte:
         for serie in G.SEMI:
@@ -777,11 +1030,16 @@ def main(argv: list[str] | None = None) -> int:
         dati = correzione_7c_unita(a.correzione_7c, a.cartelle)
         print(f"Salvati: {scrivi_correzione_7c(dati, a.uscita or CARTELLA_MISURE / 'correzione_7c')}")
         return 0
+    if a.fase_7d:
+        dati = fase_7d_unita(a.fase_7d, a.cartelle)
+        print(f"Salvati: {scrivi_fase_7d(dati, a.uscita or CARTELLA_MISURE / 'fase_7d')}")
+        return 0
     if not a.serie:
-        p.error("serve --serie, --congela, --impronte o --correzione-7c")
+        p.error("serve --serie, --congela, --impronte, --correzione-7c o --fase-7d")
     modelli = a.modelli or list(MODELLI_PREDEFINITI_SERIE.get(a.serie, MODELLI_PREDEFINITI))
-    esegui_serie(a.serie, modelli, url=a.url, cartella_uscita=a.uscita or CARTELLA_MISURE / a.serie,
-                 cartella_tmp=a.work_dir, riferimento=a.riferimento, bracci=a.bracci, fasce=a.fasce)
+    with pc_sveglio():
+        esegui_serie(a.serie, modelli, url=a.url, cartella_uscita=a.uscita or CARTELLA_MISURE / a.serie,
+                     cartella_tmp=a.work_dir, riferimento=a.riferimento, bracci=a.bracci, fasce=a.fasce)
     return 0
 
 

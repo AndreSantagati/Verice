@@ -900,6 +900,24 @@ def esegui_braccio_nudo(
     }
 
 
+def arbitrato_compatto(rev: dict[str, Any] | None) -> dict[str, Any]:
+    """Verdetti per affermazione, rilievi ritirati e declassati (Fase 7d), per ricontrollare l'arbitrato dopo."""
+    if not rev:
+        return {}
+
+    def _rilievo(r: dict[str, Any], sezione: str) -> dict[str, Any]:
+        return {"sezione": sezione, "tipo": r["tipo"], "problema": r["problema"], "correzione": r["correzione"],
+                "frasi": [p["testo"] for p in r["prove"]]}
+
+    return {
+        "affermazioni": [{"testo": a["testo"], "esito": a["esito"], "metodo": a["metodo"],
+                          "giudice": (a.get("giudice") or {}).get("verifica", "")} for a in rev.get("affermazioni") or ()],
+        "ritirati": [_rilievo(r, r["sezione"]) for r in rev.get("rilievi_ritirati") or ()],
+        "declassati": [_rilievo(r, s["titolo"]) for s in rev.get("sezioni") or () for r in s.get("rilievi") or ()
+                       if r.get("tipo_modello")],
+    }
+
+
 def esegui_braccio_verice(
     motore: Motore,
     modello: str,
@@ -1031,6 +1049,9 @@ def esegui_braccio_verice(
         "da_verificare_visivo": bool(tel.get("da_verificare_visivo", False)),
         "assenze_smentite": int(tel.get("assenze_smentite") or 0),
         "assenze_annotate": int(tel.get("assenze_annotate") or 0),
+        "verificate_giudice": int(tel.get("verificate_giudice") or 0),
+        "affermazioni_verificabili": int(tel.get("affermazioni_verificabili") or 0),
+        "arbitrato": arbitrato_compatto(rev),
         "metriche": metriche,
         "segnalazioni": dettaglio_segnalazioni(testo_finale, tel, rev),
         "anteprima_output": testo_finale[:600],

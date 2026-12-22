@@ -337,12 +337,114 @@ Deviazioni:
 
 Un cambio a Verice per i punti rimasti si misura su semi nuovi, contando anche le segnalazioni deboli.
 
+## Fase 7d: giudice tabellare e arbitrato (protocollo scritto il 22/12/2026, prima di misurare)
+
+«Revisiona bozza» rivede la bozza due volte: sezione per sezione e affermazione per affermazione. Valutando le due
+passate separatamente sulle uscite di prova2 e prova2_lunghi (22/12/2026, esplorativo, semi già letti) i falsi positivi
+vengono quasi tutti dalla prima: 33 su 72, 38 su 180 e 18 su 180 (4B, 9B, 35B) contro 2, 0 e 0. La prima però trova
+anche 5, 17 e 31 errori che la seconda manca, quindi non si può spegnere né far decidere al verdetto del modello.
+
+Correzioni nel codice di Verice:
+
+1. **Giudice tabellare** (`giudice_tabellare.py`). Prima del modello, un verdetto in codice su valore e frequenza, stato
+   per coppia controllo/asset, applicabilità in due passi e deroga. Cerca in tutte le unità dei documenti. Si astiene
+   se il soggetto non è uno solo, se nella frase resta una parola che non sa leggere, se la cella contiene altro oltre
+   al valore, se la prosa in vigore tocca lo stesso attributo senza confermarlo, se la fonte è superata o visiva.
+2. **Arbitrato** (`RevisoreBozza._arbitra`). Un rilievo «errore» che nomina solo frasi confermate **dal giudice** esce
+   dalla sezione e si elenca in fondo, in «Rilievi ritirati dal programma», con la riga che lo smentisce. Se invece
+   segnala un'omissione vera scende di grado: scadenza della deroga o controllo compensativo → «Lacuna»;
+   applicabilità o responsabile → «Miglioramento». Un verdetto del modello non arbitra mai. Il giudizio di sezione
+   non si tocca; se la sezione ha rilievi ritirati, una nota avverte che è stato scritto prima.
+3. **Difetto corretto nel Livello 1:** soglia giusta e frequenza mai confrontata davano «supportata». Ora decide il
+   modello. Questa correzione, e le quantità in lettere («una settimana», «mezz'ora»), valgono anche per `verice_7c`.
+
+### Controllo senza modelli (22/12/2026, deterministico, una esecuzione)
+
+| Semi | Frasi tabellari | Decise in codice | Verdetti sbagliati |
+|---|---:|---:|---:|
+| sviluppo 1-6 | 66 | 66 | 0 |
+| 1001-1100 (50 medi, 50 lunghi) | 1.100 | 1.100 | 0 |
+
+**Il 100% non è la quota attesa su documenti veri.** Il generatore usa poche frasi fisse e una sola disposizione delle
+tabelle, e il giudice è stato scritto conoscendole. Su frasi e fonti scritte a mano, fuori dal generatore, la prima
+versione dava 15 verdetti sbagliati o non sicuri su 79 prove e la seconda 6 su 44: tutti corretti, e tenuti come test
+in `tests/test_verice_giudice_tabellare.py`. Quindi prova3 misura **quanto vale l'arbitrato quando il giudice riesce a
+leggere le tabelle**, non quanto spesso ci riesce. Lo stesso vale per il confronto con il nudo, che non ha un giudice.
+
+### Sviluppo (eseguito il 22/12/2026, prima di congelare prova3 e prova3_extra)
+
+`verice` e `verice_7c` sui 6 casi di sviluppo, tre modelli, una esecuzione per cella, RTX 5080, 09:36-09:54 UTC, codice
+finale. Uscite nella cartella di lavoro, non pubblicate (serie di sviluppo).
+
+| Modello | Falsi positivi su 36: dopo/prima | p | Con le segnalazioni deboli: dopo/prima | p | Errori trovati su 30: dopo/prima | Ritirati, declassati (su frasi sbagliate) | Chiamate: dopo/prima | Tempo: dopo/prima |
+|---|---|---:|---|---:|---|---|---:|---:|
+| `qwen3.5:4b` | 1/11 | 0,0020 | 12/23 | 0,0010 | 30/29 | 10, 3 (0) | 36/100 | 123/201 s |
+| `qwen3.5:9b` | 3/7 | 0,1250 | 11/13 | 0,5000 | 30/30 | 2, 7 (0) | 39/103 | 214/349 s |
+| `qwen4:35b-a3b-q4_K_M` | 2/4 | 0,5000 | 9/11 | 0,5000 | 30/30 | 0, 4 (0) | 32/96 | 331/551 s |
+
+- Nessuna frase peggiora: nessun falso positivo e nessuna segnalazione solo «dopo». Con 36 frasi giuste il test non può
+  dimostrare un calo di 2 o 4.
+- **Taratura fatta qui.** In un primo giro (09:12-09:31 UTC, stesse risposte del modello) due rilievi che segnalavano
+  un'omissione vera senza dire «non cita» («esenzione incondizionata, ma vale solo fino alla migrazione») venivano
+  ritirati invece che declassati. Corretto e rieseguito: cambiano solo quei due; i conteggi delle frasi sono identici.
+- Dei falsi positivi rimasti (6), quattro vengono dal giudizio di sezione, che la 7d non tocca, e due da rilievi che
+  nominano anche un controllo o un asset non confermato.
+- **Potenza (stimata):** la condizione 3 qui sotto è quella a rischio per il 9B, perché un rilievo declassato resta una
+  segnalazione debole. Con un calo di 2 frasi su 36 la potenza è circa 0,82 con 24 casi e circa 1 con 48; con 1 su 36
+  circa 0,21 e 0,81 (binomiale, frasi indipendenti, nessun peggioramento). Per questo c'è prova3_extra. Il tasso viene da 36 frasi ed è molto incerto. Un «no»
+  con la direzione giusta vuol dire **effetto non dimostrato**.
+
+### Misura
+
+- **Serie prova3:** semi 301-324 (12 medi, 12 lunghi), nuovi; generatore e correttore invariati. Per modello 144 frasi
+  giuste e 120 sbagliate.
+- **Bracci di prova3:** `nudo`, `verice_7c` (giudice e arbitrato spenti) e `verice`, con i tre modelli.
+- **Serie prova3_extra:** semi 325-348 (12 medi, 12 lunghi), solo la coppia `verice_7c`/`verice`, solo 4B e 9B. Serve
+  alla potenza della condizione 3; non entra nel confronto con il nudo. Si congela insieme a prova3.
+- **La regola si calcola con `--fase-7d prova3 prova3_extra`:** per 4B e 9B sui 48 casi insieme (288 frasi giuste, 240
+  sbagliate), per il 35B sui 24 di prova3. Le due serie si eseguono comunque tutte e due, qualunque cosa dica la
+  prima; se manca un caso il confronto si mostra senza esito.
+- **Stesse risposte del modello.** `verice_7c` e `verice` mandano gli stessi prompt: una chiamata identica nello stesso
+  caso si fa una volta e si riusa, così il confronto misura solo il codice. I due bracci si eseguono e si riprendono
+  insieme. Il tempo di ciascuno è quello che avrebbe avuto da solo (somma anche le chiamate riusate); quello d'orologio
+  è in `tempo_orologio_s`.
+- **Testo valutato:** la sezione «Rilievi ritirati dal programma» non è una segnalazione e il correttore non la legge.
+  Le misure precedenti non hanno quella sezione e non cambiano.
+- **Record:** ogni esecuzione conserva verdetti per affermazione, rilievi ritirati e declassati.
+- **Esecuzioni cadute:** come nella 7c. Durante la serie il benchmark chiede a Windows di non sospendere il PC.
+
+### Soglie
+
+Per un modello **la 7d funziona** se, contro `verice_7c` sui suoi casi, valgono tutte e quattro:
+
+1. i falsi positivi calano, test dei segni **p < 0,05**;
+2. gli errori trovati non calano di più di **5 punti**;
+3. calano con **p < 0,05** anche i falsi positivi **più le segnalazioni deboli**: il rumore deve sparire, non cambiare
+   etichetta;
+4. al massimo **1** rilievo ritirato o declassato riguarda una frase davvero sbagliata.
+
+**La 7d riesce** se funziona per `qwen3.5:4b` **e** `qwen3.5:9b`. Il 35B si riporta con la stessa regola, ma parte da
+pochi falsi positivi: un «no» può voler dire solo poca potenza.
+
+**Secondari:** Verice contro nudo con la regola della 7b per 4B e 9B; affermazioni decise in codice; chiamate e tempo
+per revisione.
+
+```
+python scripts/benchmark_ab_documenti_duri.py --serie sviluppo --bracci verice_7c verice --uscita <cartella>
+python scripts/benchmark_ab_documenti_duri.py --congela
+python scripts/benchmark_ab_documenti_duri.py --serie prova3
+python scripts/benchmark_ab_documenti_duri.py --serie prova3_extra
+python scripts/benchmark_ab_documenti_duri.py --fase-7d prova3 prova3_extra
+```
+
 ## Stato
 
 - Protocollo, generatore e correttore scritti il 21/12/2026.
 - Sviluppo eseguito il 21/12/2026: casi nella fascia giusta (35B nudo 73,3%, 4B nudo 60,0%, con il tetto di
   2048 token del nudo poi corretto).
 - Prova congelata (`impronte.json`) ed eseguita il 21/12/2026; nudo rieseguito con il tetto corretto.
+- Fase 7d: codice, test e protocollo scritti il 22/12/2026; sviluppo eseguito il 22/12/2026. prova3 e prova3_extra da
+  congelare dopo il commit di questo codice.
 - Fase 7c: codice e test scritti il 21/12/2026; sviluppo eseguito il 21/12/2026 (nessuna taratura); protocollo
   aggiornato prima del congelamento (prova2_lunghi, esecuzioni cadute). prova2 e prova2_lunghi eseguite il 21 e
   22/12/2026: la correzione funziona per il 9B e il 35B.

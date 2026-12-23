@@ -558,7 +558,78 @@ def test_prova_cieca_affermazioni_criterio_severo_tutti_e_tre_e_tre_bracci(tmp_p
     assert (uscita_dir / "prova_cieca_affermazioni.md").is_file()
 
 
-# ---------- 6. Guardia AST Python 3.11+ ----------
+# ---------- 6. Giudizio senza riferimento: una sola richiesta del riferimento ----------
+
+_EV_RIF = [
+    {"ev_id": "E1", "id_blocco": "B1", "file": "regolamento.md", "testo": "La sala resta aperta fino alle ore venti."},
+    {"ev_id": "E2", "id_blocco": "B2", "file": "regolamento.md", "testo": "Il socio restituisce il libro dopo la lettura."},
+]
+_AFF_RIF = {"id": "AF1", "file": "bozza.md", "testo": "Il socio restituisce il libro prima della lettura.", "sigle": []}
+
+
+def _giudizio(**cambi):
+    return {"motivazione": "L'ordine è diverso.", "id_evidenza": None, "valore_fonte": "",
+            "valore_affermato": "prima della lettura", "esito": "contraddetta"} | cambi
+
+
+def _verifica_con(*risposte):
+    from verice.vestiti.grc import verifica_affermazioni as VA
+
+    chiamate = []
+
+    def llm(sistema, utente, *, schema_json=None, logprobs=False):
+        chiamate.append({"sistema": sistema, "utente": utente, "schema": schema_json})
+        r = risposte[len(chiamate) - 1]
+        if isinstance(r, Exception):
+            raise r
+        return {"testo": r if isinstance(r, str) else json.dumps(r, ensure_ascii=False), "durata_ms": 1}
+
+    return VA.verifica_affermazione(_AFF_RIF, _EV_RIF, llm), chiamate
+
+
+@pytest.mark.parametrize("cambi", [{}, {"id_evidenza": "E9", "valore_fonte": "dopo la lettura"}, {"id_evidenza": "E2"}])
+def test_contraddetta_senza_riferimento_lo_chiede_una_volta(cambi):
+    r, chiamate = _verifica_con(_giudizio(**cambi), {"id_evidenza": "E2", "valore_fonte": "dopo la lettura"})
+    assert len(chiamate) == 2
+    assert (r["esito"], r["id_fonte"], r["valore_fonte"], r["motivo_degrado"]) == ("contraddetta", "B2", "dopo la lettura", "")
+    assert len(r["tracce"]) == 2
+    schema = chiamate[1]["schema"]
+    assert schema["properties"]["id_evidenza"]["enum"] == ["E1", "E2"]      # niente null
+    assert "esito" not in schema["properties"]                              # il giudizio non si può cambiare
+    assert "contraddetta: L'ordine è diverso." in chiamate[1]["utente"]
+    assert "poi scegli 'esito'" not in chiamate[1]["utente"]
+
+
+@pytest.mark.parametrize("seconda", [
+    {"id_evidenza": "E2", "valore_fonte": "entro trenta giorni"},           # passo inventato
+    {"id_evidenza": "E1", "valore_fonte": "dopo la lettura"},               # passo vero, evidenza sbagliata
+    {"id_evidenza": "E2", "valore_fonte": ""},
+    {"id_evidenza": "E9", "valore_fonte": "dopo la lettura"},
+    "non è json",
+    RuntimeError("guasto simulato"),
+])
+def test_riferimento_non_riscontrato_resta_da_verificare(seconda):
+    r, chiamate = _verifica_con(_giudizio(), seconda)
+    assert len(chiamate) == 2
+    assert r["esito"] == "da_verificare" and r["motivo_degrado"]
+    assert r["motivazione"] == "L'ordine è diverso."
+
+
+@pytest.mark.parametrize("prima", [
+    _giudizio(id_evidenza="E2", valore_fonte="dopo la lettura"),            # già completo
+    _giudizio(id_evidenza="E2", valore_fonte="entro trenta giorni"),        # inventato: nessuna seconda occasione
+    _giudizio(esito="non_trovata"),
+    _giudizio(esito="supportata"),                                          # un'approvazione senza fonte non si recupera
+    "non è json",
+])
+def test_nessuna_seconda_chiamata_quando_non_serve(prima):
+    r, chiamate = _verifica_con(prima)
+    assert len(chiamate) == 1
+    if isinstance(prima, dict) and prima["esito"] == "supportata":
+        assert r["esito"] == "da_verificare" and r["motivo_degrado"]
+
+
+# ---------- 7. Guardia AST Python 3.11+ ----------
 
 def test_compatibilita_ast_python_311_passo_b():
     for p in (

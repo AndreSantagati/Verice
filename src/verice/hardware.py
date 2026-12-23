@@ -553,6 +553,165 @@ def _gpu_windows_registro() -> list[dict]:
     return gpu
 
 
+def _pdh_contatore_gpu_windows(percorso_contatore: str) -> dict[str, int] | None:
+    """Interroga un contatore Windows PDH GPU Adapter Memory via ctypes (pdh.dll, nomi inglesi
+    indipendenti dalla lingua di Windows, nessun sottoprocesso e nessun contesto CUDA).
+    Restituisce {istanza_luid: byte} oppure None se non disponibile."""
+    if platform.system() != "Windows":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        pdh = ctypes.windll.pdh
+        PDH_FMT_LARGE = 0x00000400
+        PDH_MORE_DATA = 0x800007D2
+
+        class _PDH_FMT_COUNTERVALUE(ctypes.Structure):
+            _fields_ = [("CStatus", wintypes.DWORD), ("largeValue", ctypes.c_longlong)]
+
+        class _PDH_FMT_COUNTERVALUE_ITEM_W(ctypes.Structure):
+            _fields_ = [("szName", wintypes.LPCWSTR), ("FmtValue", _PDH_FMT_COUNTERVALUE)]
+
+        pdh.PdhOpenQueryW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(wintypes.HANDLE)]
+        pdh.PdhOpenQueryW.restype = wintypes.LONG
+        pdh.PdhAddEnglishCounterW.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(wintypes.HANDLE)]
+        pdh.PdhAddEnglishCounterW.restype = wintypes.LONG
+        pdh.PdhCollectQueryData.argtypes = [wintypes.HANDLE]
+        pdh.PdhCollectQueryData.restype = wintypes.LONG
+        pdh.PdhGetFormattedCounterArrayW.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+        ]
+        pdh.PdhGetFormattedCounterArrayW.restype = wintypes.LONG
+        pdh.PdhCloseQuery.argtypes = [wintypes.HANDLE]
+        pdh.PdhCloseQuery.restype = wintypes.LONG
+
+        q = wintypes.HANDLE()
+        c = wintypes.HANDLE()
+        if pdh.PdhOpenQueryW(None, None, ctypes.byref(q)) != 0:
+            return None
+        try:
+            if pdh.PdhAddEnglishCounterW(q, percorso_contatore, None, ctypes.byref(c)) != 0:
+                return None
+            if pdh.PdhCollectQueryData(q) != 0:
+                return None
+            buf_size = wintypes.DWORD(0)
+            item_count = wintypes.DWORD(0)
+            rc = pdh.PdhGetFormattedCounterArrayW(c, PDH_FMT_LARGE, ctypes.byref(buf_size), ctypes.byref(item_count), None)
+            if (rc & 0xFFFFFFFF) != PDH_MORE_DATA or buf_size.value == 0:
+                return None
+            buf = (ctypes.c_byte * buf_size.value)()
+            if pdh.PdhGetFormattedCounterArrayW(c, PDH_FMT_LARGE, ctypes.byref(buf_size), ctypes.byref(item_count), buf) != 0:
+                return None
+            items = ctypes.cast(buf, ctypes.POINTER(_PDH_FMT_COUNTERVALUE_ITEM_W))
+            out: dict[str, int] = {}
+            for i in range(item_count.value):
+                nome = items[i].szName or f"gpu_{i}"
+                val = int(items[i].FmtValue.largeValue)
+                if val >= 0:
+                    out[nome] = val
+            return out
+        finally:
+            pdh.PdhCloseQuery(q)
+    except Exception:  # noqa: BLE001 — Windows PDH non disponibile o driver senza contatori GPU
+        return None
+
+
+def memoria_gpu_condivisa_windows(interroga=None) -> dict | None:
+    """Istantanea della memoria GPU WDDM su Windows (Shared Usage vs Dedicated Usage per adattatore).
+
+    Serve a smascherare lo spill silenzioso in Shared GPU Memory su PCIe (NVIDIA CUDA System Memory
+    Fallback), che i runtime utente come `ollama ps` segnalano ancora come «100% GPU» mentre la
+    velocità crolla fino a 10×. Restituisce None fuori da Windows o se i contatori PDH mancano."""
+    fn = interroga or _pdh_contatore_gpu_windows
+    condivisa = fn(r"\GPU Adapter Memory(*)\Shared Usage")
+    dedicata = fn(r"\GPU Adapter Memory(*)\Dedicated Usage")
+    if not condivisa and not dedicata:
+        return None
+    condivisa = condivisa or {}
+    dedicata = dedicata or {}
+    chiavi = sorted(set(condivisa) | set(dedicata))
+    per_adattatore = {}
+    for k in chiavi:
+        per_adattatore[k] = {
+            "shared_gib": round(condivisa.get(k, 0) / GIB, 3),
+            "dedicated_gib": round(dedicata.get(k, 0) / GIB, 3),
+        }
+    tot_shared = sum(v["shared_gib"] for v in per_adattatore.values())
+    tot_ded = sum(v["dedicated_gib"] for v in per_adattatore.values())
+    # L'adattatore con più memoria dedicata è quasi sempre la dGPU su cui gira il modello.
+    primario = max(per_adattatore, key=lambda k: (per_adattatore[k]["dedicated_gib"], per_adattatore[k]["shared_gib"]))
+    return {
+        "fonte": "pdh_wddm",
+        "primario": primario,
+        "shared_gib": round(per_adattatore[primario]["shared_gib"], 3),
+        "dedicated_gib": round(per_adattatore[primario]["dedicated_gib"], 3),
+        "shared_totale_gib": round(tot_shared, 3),
+        "dedicated_totale_gib": round(tot_ded, 3),
+        "per_adattatore": per_adattatore,
+    }
+
+
+SOGLIA_SPILL_WDDM_DELTA_GIB = 0.5
+SOGLIA_SPILL_WDDM_ASSOLUTA_GIB = 2.0
+
+
+def controlla_spill_wddm(prima: dict | None, dopo: dict | None, *,
+                         vram_totale_gib: float | None = None,
+                         soglia_delta_gib: float = SOGLIA_SPILL_WDDM_DELTA_GIB,
+                         soglia_assoluta_gib: float = SOGLIA_SPILL_WDDM_ASSOLUTA_GIB) -> dict:
+    """Valuta se fra due istantanee WDDM (o sull'istantanea `dopo`) è avvenuto paging silenzioso
+    in Shared GPU Memory di Windows. Funzione pura e deterministica."""
+    if not dopo:
+        return {"rilevato": False, "spill": False, "delta_shared_gib": None,
+                "shared_gib": None, "dedicated_gib": None, "avviso": None}
+    prim = dopo.get("primario")
+    per_dopo = dopo.get("per_adattatore") or {}
+    per_prima = (prima or {}).get("per_adattatore") or {}
+    if prim and prim in per_dopo:
+        sh_dopo = float(per_dopo[prim].get("shared_gib", 0.0))
+        ded_dopo = float(per_dopo[prim].get("dedicated_gib", 0.0))
+        sh_prima = float(per_prima[prim].get("shared_gib", 0.0)) if prim in per_prima else None
+    else:
+        sh_dopo = float(dopo.get("shared_gib", 0.0))
+        ded_dopo = float(dopo.get("dedicated_gib", 0.0))
+        sh_prima = float(prima.get("shared_gib", 0.0)) if prima and "shared_gib" in prima else None
+
+    delta = round(sh_dopo - sh_prima, 3) if sh_prima is not None else None
+    vram_satura = bool(vram_totale_gib and vram_totale_gib > 0 and ded_dopo >= vram_totale_gib * 0.88)
+    spill_delta = delta is not None and delta >= soglia_delta_gib
+    spill_assoluto = sh_dopo >= soglia_assoluta_gib and (vram_satura or delta is None)
+    spill = bool(spill_delta or spill_assoluto)
+    avviso = None
+    if spill:
+        pezzo_delta = f" (+{delta:.2f} GiB durante la chiamata)" if delta is not None and delta > 0 else ""
+        avviso = (f"Possibile spill silenzioso WDDM in memoria di sistema: Shared GPU Memory a "
+                  f"{sh_dopo:.2f} GiB{pezzo_delta} (VRAM dedicata {ded_dopo:.2f} GiB). "
+                  f"Riduci la finestra (num_ctx), usa KV q8_0 o scegli un modello più leggero.")
+    return {"rilevato": True, "spill": spill, "delta_shared_gib": delta,
+            "shared_gib": round(sh_dopo, 3), "dedicated_gib": round(ded_dopo, 3), "avviso": avviso}
+
+
+def regime_esecuzione(hw: dict) -> dict:
+    """Biforcazione topologica per fascia hardware: separa GPU dedicate/unificate (dove conviene il
+    fan-out parallelo su prefisso condiviso e DCCD) da macchine solo-CPU (dove le chiamate vanno
+    tenute atomiche a batch 1 per non saturare la banda DDR)."""
+    if hw.get("memoria_unificata"):
+        mem = memoria_gpu(hw)
+        par = 4 if mem >= 20.0 else (2 if mem >= 12.0 else 1)
+        return {"regime": "unificata", "parallelo_consigliato": par,
+                "max_chiamate_atomiche": None, "dccd_consigliato": mem >= 12.0}
+    g = gpu_dedicata(hw)
+    if g is not None:
+        vram = float(g.get("vram_gib") or 0.0)
+        par = 8 if vram >= 13.5 else (4 if vram >= 7.5 else 2)
+        return {"regime": "dgpu", "parallelo_consigliato": par,
+                "max_chiamate_atomiche": None, "dccd_consigliato": True}
+    return {"regime": "cpu", "parallelo_consigliato": 1,
+            "max_chiamate_atomiche": 3, "dccd_consigliato": False}
+
+
 def _gpu_nvidia(testo: str) -> list[dict]:
     gpu = []
     for riga in testo.strip().splitlines():

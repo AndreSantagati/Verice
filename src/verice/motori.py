@@ -12,6 +12,8 @@ porta i token dichiarati dal server e gli avvisi sui due guasti silenziosi
 misurati durante lo sviluppo: il prompt troncato dalla finestra e la
 risposta tagliata dal limite di generazione (`finish_reason` = `length`, P2).
 """
+import concurrent.futures
+import hashlib
 import json
 import math
 import re
@@ -707,6 +709,13 @@ def _errore_logprobs_non_supportati(errore: str) -> bool:
     return "logprob" in err and any(s in err for s in _SEGNI_SCHEMA_NON_SUPPORTATO)
 
 
+def _errore_cache_prompt_non_supportato(errore: str) -> bool:
+    err = (errore or "").lower()
+    if any(e in err for e in _ERRORI_SCHEMA_ESCLUSI):
+        return False
+    return "cache_prompt" in err and any(s in err for s in _SEGNI_SCHEMA_NON_SUPPORTATO)
+
+
 def _calcola_confidenza(logprob_valori: list[float], soglia: float = SOGLIA_TOKEN_INCERTO) -> dict:
     """Riepilogo statistico dai logprob dei token emessi, o {'disponibile': False}."""
     if not logprob_valori:
@@ -727,7 +736,8 @@ def chat_stream(motore: Motore, modello: str, messaggi: list[dict], *,
                 schema: dict | None = None, schema_json: dict | None = None,
                 logprobs: bool = False, finestra: int | None = None, traccia=None,
                 keep_alive: str | int | None = None, tools: list[dict] | None = None,
-                ragionamento: bool = False):
+                ragionamento: bool = False, seed: int | None = None,
+                cache_prompt: bool | None = None):
     """Generatore di eventi della risposta in streaming.
 
     `schema` / `schema_json` (JSON Schema) vincola la decodifica: `format` di Ollama,
@@ -766,10 +776,11 @@ def chat_stream(motore: Motore, modello: str, messaggi: list[dict], *,
             ka = keep_alive if keep_alive is not None else getattr(motore, "keep_alive", None)
             flusso = _stream_ollama(client, motore, modello, messaggi, temperatura,
                                     max_token, tetto_finestra, schema_eff, finestra, traccia, ka, tools,
-                                    ragionamento, logprobs=logprobs)
+                                    ragionamento, logprobs=logprobs, seed=seed)
         else:
             flusso = _stream_openai(client, motore, modello, messaggi, temperatura, max_token, schema_eff, traccia,
-                                    tools, ragionamento, logprobs=logprobs, nome_schema=nome_schema)
+                                    tools, ragionamento, logprobs=logprobs, nome_schema=nome_schema,
+                                    seed=seed, cache_prompt=cache_prompt)
         for ev in flusso:
             if ev.get("tipo") == "testo":
                 coda_testo = (coda_testo + (ev.get("testo") or ""))[-300:]
@@ -817,13 +828,17 @@ def _estensioni(traccia):
 
 
 def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, tetto, schema=None, finestra=None,
-                   traccia=None, keep_alive=None, tools=None, ragionamento=False, *, logprobs: bool = False):
+                   traccia=None, keep_alive=None, tools=None, ragionamento=False, *, logprobs: bool = False,
+                   seed: int | None = None):
     finestra = _entro_il_massimo(motore, modello, finestra or finestra_per(messaggi, max_token, tetto))
+    opzioni = {"num_ctx": finestra, "temperature": temperatura, "num_predict": max_token}
+    if seed is not None:
+        opzioni["seed"] = int(seed)
     corpo = {"model": modello, "messages": _messaggi_ollama(messaggi), "stream": True,
              # Ragionamento spento salvo richiesta esplicita della Chat: con 32k token gemma 4 e
              # qwen 3.5 possono passare interi turni a ragionare senza scrivere nulla (osservato in sviluppo).
              "think": bool(ragionamento),
-             "options": {"num_ctx": finestra, "temperature": temperatura, "num_predict": max_token}}
+             "options": opzioni}
     if schema:
         corpo["format"] = schema
     if keep_alive is not None:
@@ -951,10 +966,16 @@ def _testo_errore(errore: str) -> str:
 
 
 def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, schema=None, traccia=None, tools=None,
-                   ragionamento=False, *, logprobs: bool = False, nome_schema: str = "passo"):
+                   ragionamento=False, *, logprobs: bool = False, nome_schema: str = "passo",
+                   seed: int | None = None, cache_prompt: bool | None = None):
     corpo = {"model": modello, "messages": _messaggi_openai(messaggi), "stream": True,
              "temperature": temperatura, "max_tokens": max_token,
              "stream_options": {"include_usage": True}}
+    if seed is not None:
+        corpo["seed"] = int(seed)
+    usa_cache = cache_prompt if cache_prompt is not None else ("llama" in (motore.nome or "").lower())
+    if usa_cache:
+        corpo["cache_prompt"] = True
     if schema:
         corpo["response_format"] = {"type": "json_schema",
                                     "json_schema": {"name": nome_schema, "strict": True, "schema": schema}}
@@ -993,6 +1014,9 @@ def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, sc
                     continue
                 if r.status_code == 400 and "logprobs" in corpo and _errore_logprobs_non_supportati(errore):
                     corpo.pop("logprobs")
+                    continue
+                if r.status_code == 400 and "cache_prompt" in corpo and _errore_cache_prompt_non_supportato(errore):
+                    corpo.pop("cache_prompt")
                     continue
                 raise RuntimeError(f"{motore.nome}: HTTP {r.status_code}: {errore_bytes[:300]!r}")
             for riga in r.iter_lines():
@@ -1150,6 +1174,176 @@ def chat_completa(motore, modello, messaggi, tools: list[dict] | None = None, *,
         elif ev["tipo"] == "fine":
             fine = ev
     return "".join(parti), fine
+
+
+# ---------- prefisso canonico, DCCD ("reason free, constrain late") e fan-out parallelo ----------
+
+def ordina_prefisso_canonico(sistema: str, contesto_statico: str = "",
+                             richiesta_dinamica: str = "") -> list[dict]:
+    """Ordina sempre statico → dinamico per preservare il prefix caching KV su llama-server/Ollama.
+    Evita di inserire metadati per-turno o istruzioni variabili prima del contesto di sistema/documenti."""
+    messaggi: list[dict] = []
+    sist = (sistema or "").strip()
+    stat = (contesto_statico or "").strip()
+    if sist and stat:
+        messaggi.append({"role": "system", "content": f"{sist}\n\n{stat}"})
+    elif sist:
+        messaggi.append({"role": "system", "content": sist})
+    elif stat:
+        messaggi.append({"role": "system", "content": stat})
+    din = (richiesta_dinamica or "").strip()
+    if din:
+        messaggi.append({"role": "user", "content": din})
+    return messaggi
+
+
+def impronta_prefisso(messaggi: list[dict], *, escludi_ultimo: bool = False) -> str:
+    """Impronta SHA-256 breve del prefisso dei messaggi, per verificare che resti immutato fra turni."""
+    fetta = messaggi[:-1] if escludi_ultimo and len(messaggi) > 1 else messaggi
+    carico = json.dumps([{"role": m.get("role", ""), "content": m.get("content", "")} for m in fetta],
+                        ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(carico.encode("utf-8")).hexdigest()[:16]
+
+
+_ISTRUZIONE_BOZZA_DCCD = (
+    "Ragiona in modo breve e preciso in testo semplice (massimo 6-8 righe): verifica fatti, "
+    "negazioni, eccezioni e valori esatti. NON emettere ancora JSON."
+)
+_ISTRUZIONE_PROIEZIONE_DCCD = (
+    "Converti esattamente l'analisi precedente nell'oggetto JSON richiesto dallo schema, "
+    "senza cambiare conclusioni o aggiungere fatti non presenti."
+)
+
+
+def chat_dccd(motore, modello: str, messaggi: list[dict], schema_json: dict, *,
+              max_token_bozza: int = 384, max_token_proiezione: int = 1024,
+              temperatura_bozza: float = 0.2, temperatura_proiezione: float = 0.0,
+              istruzione_bozza: str = _ISTRUZIONE_BOZZA_DCCD,
+              istruzione_proiezione: str = _ISTRUZIONE_PROIEZIONE_DCCD,
+              logprobs: bool = False, finestra: int | None = None,
+              chiama=None, **kw) -> tuple[str, dict]:
+    """Draft-Conditioned Constrained Decoding («Reason Free, Constrain Late»).
+
+    1. Genera una breve bozza non vincolata (schema_json=None) preservando la massa di probabilità
+       del ragionamento sui modelli 4B-9B (niente Constraint Tax dal token 1).
+    2. Proietta la bozza nello schema_json vincolato, appendendo i turni in coda così il prefisso
+       KV statico resta in cache. Se la bozza fallisce o è vuota, ripiega su chiamata diretta."""
+    fn = chiama or chat_completa
+    kw_base = dict(kw)
+    if finestra is not None:
+        kw_base["finestra"] = finestra
+
+    # Passo 1: bozza libera mantenendo intatto il prefisso dei messaggi.
+    msg_bozza = [*messaggi, {"role": "user", "content": istruzione_bozza}]
+    bozza = ""
+    fine_bozza: dict = {}
+    try:
+        bozza, fine_bozza = fn(motore, modello, msg_bozza,
+                               temperatura=temperatura_bozza, max_token=max_token_bozza,
+                               schema_json=None, logprobs=False, **kw_base)
+        bozza = _PENSIERO.sub("", bozza or "").strip()
+    except Exception:  # noqa: BLE001 — fail-safe: chiamata vincolata diretta
+        bozza = ""
+
+    if not bozza:
+        testo, fine = fn(motore, modello, messaggi, temperatura=temperatura_proiezione,
+                         max_token=max_token_proiezione, schema_json=schema_json,
+                         logprobs=logprobs, **kw_base)
+        fine = dict(fine or {})
+        fine["dccd"] = False
+        fine["dccd_fallback"] = True
+        return testo, fine
+
+    # Passo 2: proiezione vincolata condizionata alla bozza (append-only per cache KV).
+    msg_proj = [
+        *messaggi,
+        {"role": "assistant", "content": bozza},
+        {"role": "user", "content": istruzione_proiezione},
+    ]
+    testo, fine_proj = fn(motore, modello, msg_proj, temperatura=temperatura_proiezione,
+                          max_token=max_token_proiezione, schema_json=schema_json,
+                          logprobs=logprobs, **kw_base)
+    fine = dict(fine_proj or {})
+    fine["dccd"] = True
+    fine["dccd_fallback"] = False
+    fine["bozza_caratteri"] = len(bozza)
+    fine["token_generati_bozza"] = int((fine_bozza or {}).get("token_generati") or 0)
+    fine["token_letti_tot"] = int((fine_bozza or {}).get("token_letti") or 0) + int(fine.get("token_letti") or 0)
+    fine["token_generati_tot"] = fine["token_generati_bozza"] + int(fine.get("token_generati") or 0)
+    fine["durata_ms_tot"] = round(
+        float((fine_bozza or {}).get("durata_ms") or 0.0) + float(fine.get("durata_ms") or 0.0), 1
+    )
+    return testo, fine
+
+
+def chat_parallela(motore: Motore, modello: str, messaggi_prefisso: list[dict],
+                   varianti: list[str] | None = None, *, n: int | None = None,
+                   max_concorrenza: int = 8, temperature: list[float] | None = None,
+                   semi: list[int] | None = None, temperatura_default: float = 0.7,
+                   max_token: int = 2048, timeout: float = 300,
+                   schema_json: dict | None = None, logprobs: bool = False,
+                   finestra: int | None = None, chiama=None, **kw) -> list[dict]:
+    """Fan-out parallelo di K candidati sullo stesso prefisso KV immutabile (llama-server --parallel
+    o OLLAMA_NUM_PARALLEL). Mantiene l'ordine deterministico dei risultati [0..K-1].
+
+    Si può passare `varianti` (lista di messaggi utente finali, uno per ramo) oppure `n` (K repliche
+    dello stesso prefisso con temperature/semi diversi per esplorazione Best-of-K / RSA)."""
+    if varianti is not None:
+        k = len(varianti)
+    elif n is not None and n > 0:
+        k = int(n)
+    else:
+        return []
+    if k == 0:
+        return []
+
+    fn = chiama or chat_completa
+    workers = max(1, min(int(max_concorrenza), k))
+    impronta = impronta_prefisso(messaggi_prefisso)
+
+    def _costruisci(i: int):
+        msgs = list(messaggi_prefisso)
+        if varianti is not None and varianti[i]:
+            msgs.append({"role": "user", "content": varianti[i]})
+        temp = temperature[i] if temperature and i < len(temperature) else temperatura_default
+        seed = semi[i] if semi and i < len(semi) else (1000 + i)
+        return msgs, temp, seed
+
+    # Client condiviso con pool dimensionato sui worker (solo se non si usa una funzione stub in test).
+    client_condiviso = None
+    if chiama is None:
+        verifica_locale(motore.url)
+        client_condiviso = httpx.Client(
+            timeout=httpx.Timeout(timeout, connect=5), trust_env=False, follow_redirects=False,
+            limits=httpx.Limits(max_connections=workers + 2, max_keepalive_connections=workers + 2),
+        )
+
+    def _esegui_uno(i: int) -> dict:
+        msgs, temp, seed = _costruisci(i)
+        call_kw = dict(kw)
+        if finestra is not None:
+            call_kw["finestra"] = finestra
+        if client_condiviso is not None:
+            call_kw["client"] = client_condiviso
+        try:
+            testo, fine = fn(motore, modello, msgs, temperatura=temp, max_token=max_token,
+                             timeout=timeout, schema_json=schema_json, logprobs=logprobs,
+                             seed=seed, **call_kw)
+            return {"indice": i, "testo": testo, "fine": fine or {}, "errore": None,
+                    "temperatura": temp, "seed": seed, "impronta_prefisso": impronta}
+        except Exception as e:  # noqa: BLE001 — un ramo guasto non blocca gli altri candidati
+            return {"indice": i, "testo": "", "fine": {}, "errore": f"{type(e).__name__}: {e}",
+                    "temperatura": temp, "seed": seed, "impronta_prefisso": impronta}
+
+    try:
+        if workers == 1:
+            return [_esegui_uno(i) for i in range(k)]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futuri = [pool.submit(_esegui_uno, i) for i in range(k)]
+            return [f.result() for f in futuri]
+    finally:
+        if client_condiviso is not None:
+            client_condiviso.close()
 
 
 # ---------- download di un modello (solo Ollama, solo su richiesta dell'utente) ----------

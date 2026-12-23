@@ -16,6 +16,13 @@ from verice.vestiti._sicurezza import scansione_rete as SR
 from verice.vestiti.recon_attivo import recon
 
 
+@pytest.fixture(autouse=True)
+def _senza_attese(monkeypatch):
+    monkeypatch.setattr(recon, "ATTESA_RIPROVA", 0)
+    monkeypatch.setattr(recon, "ATTESE_RIPRESA", (0, 0, 0))
+    recon._SOSPESI.clear()
+
+
 def _ambito():
     return SR.Ambito.da_testo("192.0.2.0/24, 198.51.100.7, host-prova.esempio.local")
 
@@ -78,7 +85,9 @@ def test_costruisci_argv_per_ogni_azione():
             assert "-sT" in argv
     det = SR.costruisci_argv("dettaglio_servizio", "192.0.2.10", profilo="standard", porte="22,445")
     assert "-sT" in det and "-sC" not in det
-    assert "--script" in det and det[det.index("--script") + 1] == "default,safe"
+    assert "--script" in det and det[det.index("--script") + 1] == SR.SCRIPT_AMMESSI
+    con = SR.costruisci_argv("contatto", "192.0.2.10", porte="22,445")
+    assert "-sV" not in con and "--script" not in con          # il contatto è solo una connessione
 
 def test_costruisci_argv_ipv6_aggiunge_flag_6():
     amb6 = SR.Ambito.da_testo("2001:db8::/120")
@@ -117,6 +126,8 @@ def test_azione_o_profilo_sconosciuti_rifiutati():
     ["nmap", "--data-length", "200", "192.0.2.10"],             # payload (non in allowlist)
     ["nmap", "--script", "exploit", "192.0.2.10"],              # NSE offensivo
     ["nmap", "--script", "vuln,brute", "192.0.2.10"],           # NSE intrusivo/brute
+    ["nmap", "--script", "default,safe", "192.0.2.10"],         # «safe» comprende broadcast ed external
+    ["nmap", "--script", "safe", "192.0.2.10"],
     ["nmap", "-oX", "/tmp/x", "192.0.2.10"],                    # scrive un file
     ["nmap", "-sV", "203.0.113.9"],                             # bersaglio fuori ambito
     ["nmap", "-sV", "192.0.2.10 && id"],                        # metacaratteri nel bersaglio
@@ -229,6 +240,8 @@ def test_candidati_ordine_scoperta_porte_dettaglio():
     assert recon.candidati(st)[0]["azione"] == "porte_comuni"
     st["porte_fatte"].add("192.0.2.10")
     st["porte"]["192.0.2.10"] = {22: _porta("192.0.2.10", 22, "ssh")}
+    assert recon.candidati(st) == [] and recon.da_chiedere(st) == ["192.0.2.10"]   # non si sa che cos'è: si chiede
+    st["dichiarati"]["192.0.2.10"] = ("server", "")
     c = recon.candidati(st)
     assert c and c[0]["azione"] == "dettaglio_servizio" and c[0]["porte"] == "22"
 
@@ -265,7 +278,7 @@ def test_scelta_indice_fuori_range_torna_al_primo(monkeypatch):
 def _stub_scansiona(chiamate):
     def scansiona(azione, bersaglio, ambito, *, profilo="standard", porte=None, timeout_s=None):
         chiamate.append((azione, bersaglio, porte))
-        if azione in ("porte_comuni", "porte_tutte", "dettaglio_servizio"):
+        if azione != "scopri_host":
             porti = [_porta(bersaglio, 22, "ssh", "OpenSSH 8.9"),
                      _porta(bersaglio, 445, "microsoft-ds", "Samba smbd 4.15")]
             return SR.EsitoScansione("ok", 0, "", "", 0.1, porti, ["nmap"])
@@ -281,7 +294,8 @@ def test_ciclo_su_un_host_trova_servizi_e_termina(monkeypatch):
     testo = next(e["testo"] for e in eventi if e["tipo"] == "testo")
     fine = next(e for e in eventi if e["tipo"] == "fine")
     azioni = [c[0] for c in chiamate]
-    assert azioni == ["porte_comuni", "dettaglio_servizio"]       # un host: niente scoperta, niente duplicati
+    # un host: niente scoperta, niente duplicati; un contatto prima e un ricontrollo dopo ogni scansione
+    assert azioni == ["contatto", "porte_comuni", "contatto", "dettaglio_servizio", "contatto"]
     assert "SMB" in testo and "alta" in testo and "445" in testo
     assert fine["recon"]["problemi"] >= 2
 

@@ -91,6 +91,59 @@ def leggi(testo: str) -> list[dict]:
     return porte
 
 
+_SCRIPT = re.compile(r"^\|[_ ]?\s?([a-z][a-z0-9-]+):\s*(.*)$")
+_MAC = re.compile(r"^MAC Address:\s+[0-9A-F:]{17}(?:\s+\((.+)\))?", re.I)
+# Gli script la cui uscita dice che macchina è: gli altri (elenchi, cortesie) sarebbero solo rumore.
+SCRIPT_IDENTITA = frozenset({"http-title", "http-server-header", "http-generator", "smb-os-discovery",
+                             "rdp-ntlm-info", "ssl-cert", "snmp-info", "nbstat"})
+_PULIZIA = re.compile(r"[\x00-\x1f\x7f|`<>\[\]]+")
+MAX_INDIZIO = 160
+
+
+def _pulito(testo: str) -> str:
+    """Il testo viene dal bersaglio: una riga sola, corta, senza caratteri che cambiano il Markdown."""
+    return re.sub(r"\s+", " ", _PULIZIA.sub(" ", testo or "")).strip()[:MAX_INDIZIO]
+
+
+def indizi(testo: str) -> dict:
+    """Ciò che nmap dice della macchina oltre alle porte, per un'uscita `-oN` su UN host:
+    {"produttore", "os": [...], "dispositivi": [...], "cpe": [...], "script": [(id, testo)],
+    "tempo_scaduto": bool, "porte_chiuse": bool}. `porte_chiuse`: almeno una porta ha risposto «chiusa»,
+    cioè l'host c'è; se è falso e non ci sono porte aperte, l'host è rimasto muto."""
+    out = {"produttore": "", "os": [], "dispositivi": [], "cpe": [], "script": [],
+           "tempo_scaduto": False, "porte_chiuse": False}
+    aperto = None                     # (id, [righe]) dello script in corso
+    def chiudi():
+        if aperto and aperto[0] in SCRIPT_IDENTITA and (t := _pulito(" ".join(aperto[1]))):
+            out["script"].append((aperto[0], t))
+    for riga in (testo or "").splitlines():
+        r = riga.rstrip()
+        if r.startswith("|"):
+            if (m := _SCRIPT.match(r)) and not r.startswith("|   "):
+                chiudi()
+                aperto = (m[1], [m[2]])
+            elif aperto:
+                aperto[1].append(r.lstrip("|_ "))
+            continue
+        chiudi()
+        aperto = None
+        if m := _MAC.match(r):
+            out["produttore"] = _pulito(m[1] or "")
+        elif r.startswith("Service Info:"):
+            for campo in r[len("Service Info:"):].split(";"):
+                nome, _, valore = campo.strip().partition(":")
+                chiave = {"os": "os", "oss": "os", "device": "dispositivi", "devices": "dispositivi",
+                          "cpe": "cpe"}.get(nome.strip().lower())
+                if chiave:
+                    out[chiave] += [v for v in (_pulito(x) for x in valore.split(",")) if v]
+        elif "due to host timeout" in r:
+            out["tempo_scaduto"] = True
+        elif re.search(r"\d+ closed (?:tcp|udp|sctp)? ?ports?|^\d+/tcp\s+closed\s", r):
+            out["porte_chiuse"] = True
+    chiudi()
+    return out
+
+
 def nome_servizio(p: dict) -> str:
     """Il nome del servizio normalizzato: minuscolo, senza «?» né «ssl/», con gli alias comuni."""
     servizio = (p.get("servizio") or "").lower().rstrip("?")

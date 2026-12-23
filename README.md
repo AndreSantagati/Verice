@@ -63,8 +63,12 @@ Version v0.1. The interface is in Italian.
   network or API targets, starting from the evidence you paste.
 - Active Recon (`recon_attivo`): the one module that connects. On an authorised scope you
   confirm (`AMBITO:` + `AUTORIZZATO:`), it drives `nmap` itself through a single guarded
-  launcher — a closed action menu (host discovery → common ports → service detail), evasion
-  flags and offensive NSE scripts refused before `subprocess`, model window grown in steps.
+  launcher — a closed action menu (light contact → common ports → service detail), evasion
+  flags and offensive, broadcast or third-party NSE scripts refused before `subprocess`.
+  Fixed rules first work out what the target is (server, workstation, network device, IoT,
+  industrial…); if the evidence is thin it asks you and resumes from your reply. Possible
+  industrial systems get no version scan until you add `PROTOTIPO: sì`. After each scan it
+  checks the target still answers: a freeze is documented in the report, not hidden.
   For each finding it explains how it could be exploited, a minimal-impact check and the fix;
   payloads, ready-to-run exploits and execution claims are stripped in code. It never runs an
   exploit. `nmap` required.

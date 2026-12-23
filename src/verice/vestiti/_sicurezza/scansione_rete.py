@@ -12,8 +12,8 @@ modulo è separato e il guardrail è costruttivo, non permissivo:
   oltre `MAX_HOST` host è rifiutato, così come gli indirizzi metadata del cloud;
 - `_valida_argv` è una seconda difesa prima di `subprocess`: ogni token dev'essere un flag
   dell'allowlist, un suo valore vincolato, o il bersaglio; niente metacaratteri, niente shell;
-- sono esclusi di principio gli `--script` fuori da «default,safe» (niente exploit/brute/dos/
-  intrusive), i flag di evasione (`-f`, decoy `-D`, `--spoof-mac`, `--data*`, `--source-port`) e la
+- sono esclusi di principio gli `--script` fuori da `SCRIPT_AMMESSI` (niente exploit/brute/dos/
+  intrusive, e niente «broadcast»/«external», che escono dall'ambito), i flag di evasione (`-f`, decoy `-D`, `--spoof-mac`, `--data*`, `--source-port`) e la
   scansione SYN/raw che richiede privilegi: si usa solo la connect scan non privilegiata.
 
 Il parsing dell'uscita riusa il lettore deterministico già testato (`nmap.py`), su output `-oN`.
@@ -37,7 +37,12 @@ MAX_TOP_PORTS = 65535
 VIETATI = frozenset({ipaddress.ip_address("169.254.169.254"), ipaddress.ip_address("fd00:ec2::254")})
 
 PROFILI = ("rapida", "standard", "approfondita")
-AZIONI = ("scopri_host", "porte_comuni", "porte_tutte", "dettaglio_servizio")
+# «contatto»: solo una connessione alle porte date, senza -sV né script. Serve a capire che macchina è prima
+# di scansionarla sul serio, e a controllare dopo ogni scansione che risponda ancora.
+AZIONI = ("scopri_host", "contatto", "porte_comuni", "porte_tutte", "dettaglio_servizio")
+# «safe» da solo comprende gli script «broadcast» (sondano tutta la rete locale, fuori dall'ambito) ed
+# «external» (mandano indirizzo e versioni del bersaglio a servizi di terzi): letto in script.db di nmap 7.993.
+SCRIPT_AMMESSI = "(default or safe) and not (broadcast or external or intrusive)"
 
 # Profilo → (timing nmap, top-ports per «porte_comuni», script NSE permessi, host-timeout in s).
 _PROFILO = {
@@ -50,7 +55,6 @@ _PROFILO = {
 # file d'uscita) sono vincolati a parte. I flag di timing «-T0..-T4» si trattano a parte.
 _FLAG_SENZA_VALORE = frozenset({"-sn", "-sT", "-sV", "-sC", "-Pn", "-6", "-n"})
 _FLAG_CON_VALORE = frozenset({"-p", "--top-ports", "--host-timeout", "--script", "--max-retries", "-oN"})
-_SCRIPT_AMMESSI = frozenset({"default", "safe", "default,safe", "safe,default"})
 _RE_TIMING = re.compile(r"^-T[0-4]$")
 _RE_PORTE = re.compile(r"^(?:\d{1,5}(?:-\d{1,5})?)(?:,\d{1,5}(?:-\d{1,5})?)*$|^-$")
 _RE_TOP = re.compile(r"^\d{1,5}$")
@@ -160,13 +164,15 @@ def costruisci_argv(azione: str, bersaglio: str, *, profilo: str = "standard",
         return [*base, "-sT", "-sV", "-Pn", "--top-ports", str(pf["top"]), bersaglio]
     if azione == "porte_tutte":
         return [*base, "-sT", "-sV", "-Pn", "-p", "-", bersaglio]
-    # dettaglio_servizio
+    # contatto, dettaglio_servizio
     spec = (porte or "").strip()
     if not _RE_PORTE.fullmatch(spec) or spec == "-":
-        raise ErroreScansione(f"porte non valide per il dettaglio: {spec[:80]}")
+        raise ErroreScansione(f"porte non valide per {azione}: {spec[:80]}")
+    if azione == "contatto":
+        return [*base, "-sT", "-Pn", "-p", spec, bersaglio]
     argv = [*base, "-sT", "-sV", "-Pn", "-p", spec]
     if pf["script"]:
-        argv += ["--script", "default,safe"]
+        argv += ["--script", SCRIPT_AMMESSI]
     return [*argv, bersaglio]
 
 
@@ -200,7 +206,7 @@ def _valida_argv(argv, ambito: Ambito) -> list[str]:
 
 
 def _valida_valore(flag: str, valore: str) -> None:
-    if _METACARATTERI.search(valore) and flag != "-oN":
+    if _METACARATTERI.search(valore) and flag != "-oN" and valore != SCRIPT_AMMESSI:
         raise ErroreScansione(f"metacaratteri nel valore di {flag}: {valore[:80]}")
     if flag == "-p":
         if len(valore) > MAX_PORTE_TOKEN or not _RE_PORTE.fullmatch(valore):
@@ -215,8 +221,8 @@ def _valida_valore(flag: str, valore: str) -> None:
         if not _RE_RETRIES.fullmatch(valore):
             raise ErroreScansione(f"valore di --max-retries non valido: {valore[:80]}")
     elif flag == "--script":
-        if valore not in _SCRIPT_AMMESSI:
-            raise ErroreScansione(f"script non ammessi (solo default/safe): {valore[:80]}")
+        if valore != SCRIPT_AMMESSI:
+            raise ErroreScansione(f"script non ammessi: {valore[:80]}")
     elif flag == "-oN":
         if valore != "-":
             raise ErroreScansione("l'uscita di nmap va solo su «-» (stdout)")
@@ -285,7 +291,7 @@ def scansiona(azione: str, bersaglio: str, ambito: Ambito, *, profilo: str = "st
               porte: str | None = None, timeout_s: float | None = None) -> EsitoScansione:
     """Punto unico: valida il bersaglio nell'ambito, costruisce l'argv dell'azione, lo rivalida e
     lancia nmap. Le porte lette dall'uscita stanno in `EsitoScansione.porte`."""
-    singolo = azione in ("porte_comuni", "porte_tutte", "dettaglio_servizio")
+    singolo = azione != "scopri_host"
     bersaglio = valida_bersaglio(bersaglio, ambito, solo_singolo=singolo)
     argv = costruisci_argv(azione, bersaglio, profilo=profilo, porte=porte)
     if timeout_s is None:

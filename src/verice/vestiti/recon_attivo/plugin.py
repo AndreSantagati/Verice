@@ -25,4 +25,5 @@ class ReconAttivo:
         num_ctx = getattr(contesto, "num_ctx", None) if getattr(contesto.motore, "tipo", None) == "ollama" else None
         yield from recon.esegui(contesto.motore, contesto.modello, contesto.testo,
                                 getattr(contesto, "opzioni", None) or {}, num_ctx=num_ctx,
-                                traccia=traccia_di(contesto))
+                                traccia=traccia_di(contesto),
+                                conversazione=getattr(contesto, "conversazione", None))

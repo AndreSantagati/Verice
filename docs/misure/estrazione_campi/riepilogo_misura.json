@@ -1,0 +1,1576 @@
+{
+ "serie": "misura",
+ "testata": {
+  "serie": "misura",
+  "dati": {
+   "README.md": "9ffb2b0414a412d0f4f2c6f03619fb64d39f4bfbc2dada249394bfd573fe7782",
+   "coppie.json": "d5aadc20c35f312cd8ac78235fc00bcb6246fa15e1864315793a2a1496bd673d",
+   "sviluppo.json": "3a3c52470f99f3ac7426c99b922d6297807ad349274acef3d97ddfe4f33b83e6",
+   "controllo_cieco.md": "61825c7a0956e5e3a3dfa43d0030633796d8fe556a65cac885b40cec656d33f9"
+  },
+  "codice": {
+   "scripts/prova_estrazione_campi.py": "7673e4cffff36286b9deba2c133af3fab63d30df47858c450a047553ba074646",
+   "src/verice/motori.py": "c1e6d95648f5414b9cee62861fffdbf9e6a4c5d11a8c8deecd2ccb2c0f024a15",
+   "src/verice/vestiti/grc/verifica_affermazioni.py": "593377b6b3ede119aa620ae27a8dbb243cec38c7fcdf22b0c9aa652dc0e64125",
+   "src/verice/vestiti/grc/r3_neurosimbolico.py": "a4e88a62d082119288c2454e216c755ccbe6deb9df850eb4d0c13e361f5f4e32"
+  },
+  "opzioni": {
+   "temperatura": 0.0,
+   "seed": 20261223,
+   "finestra": 8192,
+   "max_token": 2048,
+   "max_token_bozza": 384,
+   "timeout_s": 180
+  },
+  "ollama": "0.40.25",
+  "pesi": {
+   "qwen3.5:4b": "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+   "qwen3.5:9b": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"
+  },
+  "iniziata": "2026-12-23T14:20:13+00:00"
+ },
+ "scritto_il": "2026-12-23T15:26:05+00:00",
+ "comparatore_r3": {
+  "coppie": 190,
+  "decise": 41,
+  "giuste": 21,
+  "sbagliate": 20,
+  "falsi_coerenti": 19,
+  "errori_segnalati": 9,
+  "coerenti_riconosciute": 9,
+  "giuste_tre_classi": 18
+ },
+ "modelli": {
+  "qwen3.5:4b": {
+   "bracci": {
+    "oggi": {
+     "coppie": 190,
+     "decise": 130,
+     "giuste": 123,
+     "sbagliate": 7,
+     "falsi_coerenti": 6,
+     "errori_segnalati": 53,
+     "coerenti_riconosciute": 45,
+     "giuste_tre_classi": 116,
+     "tempo_medio_s": 1.28,
+     "chiamate_per_coppia": 1.0,
+     "astensioni": {
+      "id_evidenza non presente nelle evidenze fornite": 60
+     },
+     "matrice": {
+      "coerente": {
+       "coerente": 45,
+       "non_deciso": 12,
+       "errore": 1
+      },
+      "errore": {
+       "errore": 48,
+       "non_riferibile": 5,
+       "non_deciso": 41,
+       "coerente": 6
+      },
+      "non_riferibile": {
+       "non_riferibile": 23,
+       "non_deciso": 7,
+       "errore": 2
+      }
+     },
+     "per_tipo": {
+      "C1": {
+       "coppie": 5,
+       "decise": 3,
+       "giuste": 3,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 3,
+       "giuste_tre_classi": 3
+      },
+      "C2": {
+       "coppie": 19,
+       "decise": 16,
+       "giuste": 16,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 16,
+       "giuste_tre_classi": 16
+      },
+      "C3": {
+       "coppie": 34,
+       "decise": 27,
+       "giuste": 26,
+       "sbagliate": 1,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 26,
+       "giuste_tre_classi": 26
+      },
+      "E1": {
+       "coppie": 22,
+       "decise": 16,
+       "giuste": 16,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 16,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 16
+      },
+      "E2": {
+       "coppie": 6,
+       "decise": 6,
+       "giuste": 6,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 6,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      },
+      "E3": {
+       "coppie": 12,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 5
+      },
+      "E4": {
+       "coppie": 13,
+       "decise": 11,
+       "giuste": 10,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 10,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 9
+      },
+      "E5": {
+       "coppie": 11,
+       "decise": 2,
+       "giuste": 2,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 2,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 1
+      },
+      "E6": {
+       "coppie": 14,
+       "decise": 5,
+       "giuste": 4,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 4,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 4
+      },
+      "E7": {
+       "coppie": 16,
+       "decise": 10,
+       "giuste": 9,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 9,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 7
+      },
+      "E8": {
+       "coppie": 6,
+       "decise": 4,
+       "giuste": 1,
+       "sbagliate": 3,
+       "falsi_coerenti": 3,
+       "errori_segnalati": 1,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 0
+      },
+      "N1": {
+       "coppie": 3,
+       "decise": 1,
+       "giuste": 1,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 1
+      },
+      "N2": {
+       "coppie": 29,
+       "decise": 24,
+       "giuste": 24,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 22
+      }
+     },
+     "per_lingua": {
+      "en": {
+       "coppie": 66,
+       "decise": 42,
+       "giuste": 41,
+       "sbagliate": 1,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 15,
+       "coerenti_riconosciute": 16,
+       "giuste_tre_classi": 41
+      },
+      "it": {
+       "coppie": 124,
+       "decise": 88,
+       "giuste": 82,
+       "sbagliate": 6,
+       "falsi_coerenti": 6,
+       "errori_segnalati": 38,
+       "coerenti_riconosciute": 29,
+       "giuste_tre_classi": 75
+      }
+     },
+     "per_dominio": {
+      "farmaci": {
+       "coppie": 30,
+       "decise": 25,
+       "giuste": 24,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 12,
+       "coerenti_riconosciute": 8,
+       "giuste_tre_classi": 21
+      },
+      "norme": {
+       "coppie": 160,
+       "decise": 105,
+       "giuste": 99,
+       "sbagliate": 6,
+       "falsi_coerenti": 5,
+       "errori_segnalati": 41,
+       "coerenti_riconosciute": 37,
+       "giuste_tre_classi": 95
+      }
+     },
+     "per_direzione_e1": {
+      "non calcolabile": {
+       "coppie": 7,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 5
+      },
+      "più alto": {
+       "coppie": 7,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 5
+      },
+      "più basso": {
+       "coppie": 8,
+       "decise": 6,
+       "giuste": 6,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 6,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      }
+     }
+    },
+    "campi": {
+     "coppie": 190,
+     "decise": 136,
+     "giuste": 111,
+     "sbagliate": 25,
+     "falsi_coerenti": 2,
+     "errori_segnalati": 79,
+     "coerenti_riconosciute": 14,
+     "giuste_tre_classi": 79,
+     "tempo_medio_s": 2.95,
+     "chiamate_per_coppia": 1.0,
+     "astensioni": {
+      "passo non letterale": 51,
+      "nessuna azione né oggetto": 2,
+      "valore; negazione presente in un testo solo": 1
+     },
+     "matrice": {
+      "coerente": {
+       "non_riferibile": 7,
+       "errore": 16,
+       "coerente": 14,
+       "non_deciso": 21
+      },
+      "errore": {
+       "errore": 47,
+       "non_riferibile": 32,
+       "non_deciso": 19,
+       "coerente": 2
+      },
+      "non_riferibile": {
+       "non_deciso": 14,
+       "non_riferibile": 18
+      }
+     },
+     "per_tipo": {
+      "C1": {
+       "coppie": 5,
+       "decise": 4,
+       "giuste": 1,
+       "sbagliate": 3,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 1,
+       "giuste_tre_classi": 1
+      },
+      "C2": {
+       "coppie": 19,
+       "decise": 15,
+       "giuste": 8,
+       "sbagliate": 7,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 8,
+       "giuste_tre_classi": 8
+      },
+      "C3": {
+       "coppie": 34,
+       "decise": 18,
+       "giuste": 5,
+       "sbagliate": 13,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 5,
+       "giuste_tre_classi": 5
+      },
+      "E1": {
+       "coppie": 22,
+       "decise": 18,
+       "giuste": 18,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 18,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 10
+      },
+      "E2": {
+       "coppie": 6,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 4
+      },
+      "E3": {
+       "coppie": 12,
+       "decise": 9,
+       "giuste": 9,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 9,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      },
+      "E4": {
+       "coppie": 13,
+       "decise": 10,
+       "giuste": 10,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 10,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 7
+      },
+      "E5": {
+       "coppie": 11,
+       "decise": 9,
+       "giuste": 8,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 8,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 3
+      },
+      "E6": {
+       "coppie": 14,
+       "decise": 13,
+       "giuste": 13,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 13,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 8
+      },
+      "E7": {
+       "coppie": 16,
+       "decise": 12,
+       "giuste": 11,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 11,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 7
+      },
+      "E8": {
+       "coppie": 6,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 2
+      },
+      "N1": {
+       "coppie": 3,
+       "decise": 1,
+       "giuste": 1,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 1
+      },
+      "N2": {
+       "coppie": 29,
+       "decise": 17,
+       "giuste": 17,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 17
+      }
+     },
+     "per_lingua": {
+      "en": {
+       "coppie": 66,
+       "decise": 44,
+       "giuste": 36,
+       "sbagliate": 8,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 25,
+       "coerenti_riconosciute": 4,
+       "giuste_tre_classi": 24
+      },
+      "it": {
+       "coppie": 124,
+       "decise": 92,
+       "giuste": 75,
+       "sbagliate": 17,
+       "falsi_coerenti": 2,
+       "errori_segnalati": 54,
+       "coerenti_riconosciute": 10,
+       "giuste_tre_classi": 55
+      }
+     },
+     "per_dominio": {
+      "farmaci": {
+       "coppie": 30,
+       "decise": 24,
+       "giuste": 17,
+       "sbagliate": 7,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 14,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 7
+      },
+      "norme": {
+       "coppie": 160,
+       "decise": 112,
+       "giuste": 94,
+       "sbagliate": 18,
+       "falsi_coerenti": 2,
+       "errori_segnalati": 65,
+       "coerenti_riconosciute": 14,
+       "giuste_tre_classi": 72
+      }
+     },
+     "per_direzione_e1": {
+      "non calcolabile": {
+       "coppie": 7,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 3
+      },
+      "più alto": {
+       "coppie": 7,
+       "decise": 6,
+       "giuste": 6,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 6,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 3
+      },
+      "più basso": {
+       "coppie": 8,
+       "decise": 7,
+       "giuste": 7,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 7,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 4
+      }
+     },
+     "campo_giusto": {
+      "segnalate": 79,
+      "giusto": 70
+     }
+    },
+    "campi_libero": {
+     "coppie": 190,
+     "decise": 133,
+     "giuste": 110,
+     "sbagliate": 23,
+     "falsi_coerenti": 2,
+     "errori_segnalati": 76,
+     "coerenti_riconosciute": 11,
+     "giuste_tre_classi": 74,
+     "tempo_medio_s": 4.08,
+     "chiamate_per_coppia": 2.0,
+     "astensioni": {
+      "passo non letterale": 52,
+      "soggetto": 1,
+      "nessuna azione né oggetto": 1,
+      "valore; negazione presente in un testo solo": 1,
+      "negazione presente in un testo solo": 1,
+      "valore": 1
+     },
+     "matrice": {
+      "coerente": {
+       "non_deciso": 26,
+       "errore": 12,
+       "coerente": 11,
+       "non_riferibile": 9
+      },
+      "errore": {
+       "errore": 41,
+       "non_riferibile": 35,
+       "non_deciso": 22,
+       "coerente": 2
+      },
+      "non_riferibile": {
+       "non_riferibile": 22,
+       "non_deciso": 9,
+       "errore": 1
+      }
+     },
+     "per_tipo": {
+      "C1": {
+       "coppie": 5,
+       "decise": 4,
+       "giuste": 2,
+       "sbagliate": 2,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 2,
+       "giuste_tre_classi": 2
+      },
+      "C2": {
+       "coppie": 19,
+       "decise": 12,
+       "giuste": 6,
+       "sbagliate": 6,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 6,
+       "giuste_tre_classi": 6
+      },
+      "C3": {
+       "coppie": 34,
+       "decise": 16,
+       "giuste": 3,
+       "sbagliate": 13,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 3,
+       "giuste_tre_classi": 3
+      },
+      "E1": {
+       "coppie": 22,
+       "decise": 15,
+       "giuste": 14,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 14,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 9
+      },
+      "E2": {
+       "coppie": 6,
+       "decise": 4,
+       "giuste": 4,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 4,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 2
+      },
+      "E3": {
+       "coppie": 12,
+       "decise": 9,
+       "giuste": 9,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 9,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      },
+      "E4": {
+       "coppie": 13,
+       "decise": 9,
+       "giuste": 9,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 9,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      },
+      "E5": {
+       "coppie": 11,
+       "decise": 10,
+       "giuste": 10,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 10,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 4
+      },
+      "E6": {
+       "coppie": 14,
+       "decise": 10,
+       "giuste": 10,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 10,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 5
+      },
+      "E7": {
+       "coppie": 16,
+       "decise": 15,
+       "giuste": 14,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 14,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      },
+      "E8": {
+       "coppie": 6,
+       "decise": 6,
+       "giuste": 6,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 6,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 3
+      },
+      "N1": {
+       "coppie": 3,
+       "decise": 1,
+       "giuste": 1,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 1
+      },
+      "N2": {
+       "coppie": 29,
+       "decise": 22,
+       "giuste": 22,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 21
+      }
+     },
+     "per_lingua": {
+      "en": {
+       "coppie": 66,
+       "decise": 53,
+       "giuste": 42,
+       "sbagliate": 11,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 26,
+       "coerenti_riconosciute": 5,
+       "giuste_tre_classi": 28
+      },
+      "it": {
+       "coppie": 124,
+       "decise": 80,
+       "giuste": 68,
+       "sbagliate": 12,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 50,
+       "coerenti_riconosciute": 6,
+       "giuste_tre_classi": 46
+      }
+     },
+     "per_dominio": {
+      "farmaci": {
+       "coppie": 30,
+       "decise": 27,
+       "giuste": 23,
+       "sbagliate": 4,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 16,
+       "coerenti_riconosciute": 3,
+       "giuste_tre_classi": 13
+      },
+      "norme": {
+       "coppie": 160,
+       "decise": 106,
+       "giuste": 87,
+       "sbagliate": 19,
+       "falsi_coerenti": 2,
+       "errori_segnalati": 60,
+       "coerenti_riconosciute": 8,
+       "giuste_tre_classi": 61
+      }
+     },
+     "per_direzione_e1": {
+      "non calcolabile": {
+       "coppie": 7,
+       "decise": 6,
+       "giuste": 5,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 3
+      },
+      "più alto": {
+       "coppie": 7,
+       "decise": 4,
+       "giuste": 4,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 4,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 3
+      },
+      "più basso": {
+       "coppie": 8,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 3
+      }
+     },
+     "campo_giusto": {
+      "segnalate": 76,
+      "giusto": 70
+     }
+    }
+   },
+   "campi_contro_oggi": {
+    "vinte": 21,
+    "perse": 33,
+    "pari": 12,
+    "p": 0.1337
+   },
+   "campi_libero_contro_campi": {
+    "vinte": 17,
+    "perse": 22,
+    "pari": 27,
+    "p": 0.5224
+   },
+   "condizioni": {
+    "campi": {
+     "1_zero_falsi_coerenti": false,
+     "2_sbagliate_max_9": false,
+     "3_decise_114_coerenti_35_errori_60": false,
+     "4_meglio_di_oggi_per_clausola": false
+    },
+    "campi_libero": {
+     "1_zero_falsi_coerenti": false,
+     "2_sbagliate_max_9": false,
+     "3_decise_114_coerenti_35_errori_60": false,
+     "4_meglio_di_oggi_per_clausola": false
+    }
+   }
+  },
+  "qwen3.5:9b": {
+   "bracci": {
+    "oggi": {
+     "coppie": 190,
+     "decise": 189,
+     "giuste": 175,
+     "sbagliate": 14,
+     "falsi_coerenti": 12,
+     "errori_segnalati": 87,
+     "coerenti_riconosciute": 57,
+     "giuste_tre_classi": 170,
+     "tempo_medio_s": 2.22,
+     "chiamate_per_coppia": 1.0,
+     "astensioni": {
+      "valore_fonte non riscontrato nell'evidenza indicata": 1
+     },
+     "matrice": {
+      "coerente": {
+       "coerente": 57,
+       "errore": 1
+      },
+      "errore": {
+       "errore": 85,
+       "coerente": 12,
+       "non_riferibile": 2,
+       "non_deciso": 1
+      },
+      "non_riferibile": {
+       "non_riferibile": 28,
+       "errore": 3,
+       "coerente": 1
+      }
+     },
+     "per_tipo": {
+      "C1": {
+       "coppie": 5,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 5,
+       "giuste_tre_classi": 5
+      },
+      "C2": {
+       "coppie": 19,
+       "decise": 19,
+       "giuste": 19,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 19,
+       "giuste_tre_classi": 19
+      },
+      "C3": {
+       "coppie": 34,
+       "decise": 34,
+       "giuste": 33,
+       "sbagliate": 1,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 33,
+       "giuste_tre_classi": 33
+      },
+      "E1": {
+       "coppie": 22,
+       "decise": 22,
+       "giuste": 22,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 22,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 22
+      },
+      "E2": {
+       "coppie": 6,
+       "decise": 6,
+       "giuste": 6,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 6,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      },
+      "E3": {
+       "coppie": 12,
+       "decise": 12,
+       "giuste": 11,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 11,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 11
+      },
+      "E4": {
+       "coppie": 13,
+       "decise": 13,
+       "giuste": 12,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 12,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 12
+      },
+      "E5": {
+       "coppie": 11,
+       "decise": 11,
+       "giuste": 10,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 10,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 9
+      },
+      "E6": {
+       "coppie": 14,
+       "decise": 13,
+       "giuste": 12,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 12,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 12
+      },
+      "E7": {
+       "coppie": 16,
+       "decise": 16,
+       "giuste": 13,
+       "sbagliate": 3,
+       "falsi_coerenti": 3,
+       "errori_segnalati": 13,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 12
+      },
+      "E8": {
+       "coppie": 6,
+       "decise": 6,
+       "giuste": 1,
+       "sbagliate": 5,
+       "falsi_coerenti": 5,
+       "errori_segnalati": 1,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 1
+      },
+      "N1": {
+       "coppie": 3,
+       "decise": 3,
+       "giuste": 2,
+       "sbagliate": 1,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 2
+      },
+      "N2": {
+       "coppie": 29,
+       "decise": 29,
+       "giuste": 29,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 26
+      }
+     },
+     "per_lingua": {
+      "en": {
+       "coppie": 66,
+       "decise": 65,
+       "giuste": 62,
+       "sbagliate": 3,
+       "falsi_coerenti": 2,
+       "errori_segnalati": 29,
+       "coerenti_riconosciute": 21,
+       "giuste_tre_classi": 62
+      },
+      "it": {
+       "coppie": 124,
+       "decise": 124,
+       "giuste": 113,
+       "sbagliate": 11,
+       "falsi_coerenti": 10,
+       "errori_segnalati": 58,
+       "coerenti_riconosciute": 36,
+       "giuste_tre_classi": 108
+      }
+     },
+     "per_dominio": {
+      "farmaci": {
+       "coppie": 30,
+       "decise": 29,
+       "giuste": 29,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 16,
+       "coerenti_riconosciute": 9,
+       "giuste_tre_classi": 27
+      },
+      "norme": {
+       "coppie": 160,
+       "decise": 160,
+       "giuste": 146,
+       "sbagliate": 14,
+       "falsi_coerenti": 12,
+       "errori_segnalati": 71,
+       "coerenti_riconosciute": 48,
+       "giuste_tre_classi": 143
+      }
+     },
+     "per_direzione_e1": {
+      "non calcolabile": {
+       "coppie": 7,
+       "decise": 7,
+       "giuste": 7,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 7,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 7
+      },
+      "più alto": {
+       "coppie": 7,
+       "decise": 7,
+       "giuste": 7,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 7,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 7
+      },
+      "più basso": {
+       "coppie": 8,
+       "decise": 8,
+       "giuste": 8,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 8,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 8
+      }
+     }
+    },
+    "campi": {
+     "coppie": 190,
+     "decise": 134,
+     "giuste": 108,
+     "sbagliate": 26,
+     "falsi_coerenti": 1,
+     "errori_segnalati": 76,
+     "coerenti_riconosciute": 14,
+     "giuste_tre_classi": 77,
+     "tempo_medio_s": 4.16,
+     "chiamate_per_coppia": 1.0,
+     "astensioni": {
+      "passo non letterale": 55,
+      "nessuna azione né oggetto": 1
+     },
+     "matrice": {
+      "coerente": {
+       "errore": 15,
+       "non_deciso": 19,
+       "coerente": 14,
+       "non_riferibile": 10
+      },
+      "errore": {
+       "errore": 45,
+       "non_riferibile": 31,
+       "non_deciso": 23,
+       "coerente": 1
+      },
+      "non_riferibile": {
+       "non_riferibile": 18,
+       "non_deciso": 14
+      }
+     },
+     "per_tipo": {
+      "C1": {
+       "coppie": 5,
+       "decise": 5,
+       "giuste": 0,
+       "sbagliate": 5,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 0
+      },
+      "C2": {
+       "coppie": 19,
+       "decise": 15,
+       "giuste": 8,
+       "sbagliate": 7,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 8,
+       "giuste_tre_classi": 8
+      },
+      "C3": {
+       "coppie": 34,
+       "decise": 19,
+       "giuste": 6,
+       "sbagliate": 13,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 6,
+       "giuste_tre_classi": 6
+      },
+      "E1": {
+       "coppie": 22,
+       "decise": 15,
+       "giuste": 15,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 15,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 8
+      },
+      "E2": {
+       "coppie": 6,
+       "decise": 6,
+       "giuste": 6,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 6,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 2
+      },
+      "E3": {
+       "coppie": 12,
+       "decise": 11,
+       "giuste": 11,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 11,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 9
+      },
+      "E4": {
+       "coppie": 13,
+       "decise": 9,
+       "giuste": 8,
+       "sbagliate": 1,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 8,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 7
+      },
+      "E5": {
+       "coppie": 11,
+       "decise": 9,
+       "giuste": 9,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 9,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      },
+      "E6": {
+       "coppie": 14,
+       "decise": 11,
+       "giuste": 11,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 11,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      },
+      "E7": {
+       "coppie": 16,
+       "decise": 11,
+       "giuste": 11,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 11,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      },
+      "E8": {
+       "coppie": 6,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 1
+      },
+      "N1": {
+       "coppie": 3,
+       "decise": 1,
+       "giuste": 1,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 1
+      },
+      "N2": {
+       "coppie": 29,
+       "decise": 17,
+       "giuste": 17,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 17
+      }
+     },
+     "per_lingua": {
+      "en": {
+       "coppie": 66,
+       "decise": 48,
+       "giuste": 36,
+       "sbagliate": 12,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 24,
+       "coerenti_riconosciute": 5,
+       "giuste_tre_classi": 27
+      },
+      "it": {
+       "coppie": 124,
+       "decise": 86,
+       "giuste": 72,
+       "sbagliate": 14,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 52,
+       "coerenti_riconosciute": 9,
+       "giuste_tre_classi": 50
+      }
+     },
+     "per_dominio": {
+      "farmaci": {
+       "coppie": 30,
+       "decise": 22,
+       "giuste": 16,
+       "sbagliate": 6,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 13,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 8
+      },
+      "norme": {
+       "coppie": 160,
+       "decise": 112,
+       "giuste": 92,
+       "sbagliate": 20,
+       "falsi_coerenti": 1,
+       "errori_segnalati": 63,
+       "coerenti_riconosciute": 14,
+       "giuste_tre_classi": 69
+      }
+     },
+     "per_direzione_e1": {
+      "non calcolabile": {
+       "coppie": 7,
+       "decise": 3,
+       "giuste": 3,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 3,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 2
+      },
+      "più alto": {
+       "coppie": 7,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 1
+      },
+      "più basso": {
+       "coppie": 8,
+       "decise": 7,
+       "giuste": 7,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 7,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 5
+      }
+     },
+     "campo_giusto": {
+      "segnalate": 76,
+      "giusto": 69
+     }
+    },
+    "campi_libero": {
+     "coppie": 190,
+     "decise": 132,
+     "giuste": 107,
+     "sbagliate": 25,
+     "falsi_coerenti": 0,
+     "errori_segnalati": 77,
+     "coerenti_riconosciute": 12,
+     "giuste_tre_classi": 76,
+     "tempo_medio_s": 6.05,
+     "chiamate_per_coppia": 2.0,
+     "astensioni": {
+      "passo non letterale": 58
+     },
+     "matrice": {
+      "coerente": {
+       "errore": 13,
+       "non_deciso": 21,
+       "non_riferibile": 12,
+       "coerente": 12
+      },
+      "errore": {
+       "errore": 47,
+       "non_deciso": 23,
+       "non_riferibile": 30
+      },
+      "non_riferibile": {
+       "non_riferibile": 17,
+       "non_deciso": 14,
+       "errore": 1
+      }
+     },
+     "per_tipo": {
+      "C1": {
+       "coppie": 5,
+       "decise": 5,
+       "giuste": 0,
+       "sbagliate": 5,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 0
+      },
+      "C2": {
+       "coppie": 19,
+       "decise": 15,
+       "giuste": 9,
+       "sbagliate": 6,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 9,
+       "giuste_tre_classi": 9
+      },
+      "C3": {
+       "coppie": 34,
+       "decise": 17,
+       "giuste": 3,
+       "sbagliate": 14,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 3,
+       "giuste_tre_classi": 3
+      },
+      "E1": {
+       "coppie": 22,
+       "decise": 18,
+       "giuste": 18,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 18,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 11
+      },
+      "E2": {
+       "coppie": 6,
+       "decise": 6,
+       "giuste": 6,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 6,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 2
+      },
+      "E3": {
+       "coppie": 12,
+       "decise": 8,
+       "giuste": 8,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 8,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 6
+      },
+      "E4": {
+       "coppie": 13,
+       "decise": 10,
+       "giuste": 10,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 10,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 8
+      },
+      "E5": {
+       "coppie": 11,
+       "decise": 8,
+       "giuste": 8,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 8,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 5
+      },
+      "E6": {
+       "coppie": 14,
+       "decise": 11,
+       "giuste": 11,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 11,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 7
+      },
+      "E7": {
+       "coppie": 16,
+       "decise": 12,
+       "giuste": 12,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 12,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 7
+      },
+      "E8": {
+       "coppie": 6,
+       "decise": 4,
+       "giuste": 4,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 4,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 1
+      },
+      "N1": {
+       "coppie": 3,
+       "decise": 0,
+       "giuste": 0,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 0
+      },
+      "N2": {
+       "coppie": 29,
+       "decise": 18,
+       "giuste": 18,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 0,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 17
+      }
+     },
+     "per_lingua": {
+      "en": {
+       "coppie": 66,
+       "decise": 45,
+       "giuste": 35,
+       "sbagliate": 10,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 24,
+       "coerenti_riconosciute": 4,
+       "giuste_tre_classi": 28
+      },
+      "it": {
+       "coppie": 124,
+       "decise": 87,
+       "giuste": 72,
+       "sbagliate": 15,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 53,
+       "coerenti_riconosciute": 8,
+       "giuste_tre_classi": 48
+      }
+     },
+     "per_dominio": {
+      "farmaci": {
+       "coppie": 30,
+       "decise": 22,
+       "giuste": 18,
+       "sbagliate": 4,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 14,
+       "coerenti_riconosciute": 2,
+       "giuste_tre_classi": 10
+      },
+      "norme": {
+       "coppie": 160,
+       "decise": 110,
+       "giuste": 89,
+       "sbagliate": 21,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 63,
+       "coerenti_riconosciute": 10,
+       "giuste_tre_classi": 66
+      }
+     },
+     "per_direzione_e1": {
+      "non calcolabile": {
+       "coppie": 7,
+       "decise": 6,
+       "giuste": 6,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 6,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 4
+      },
+      "più alto": {
+       "coppie": 7,
+       "decise": 5,
+       "giuste": 5,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 5,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 2
+      },
+      "più basso": {
+       "coppie": 8,
+       "decise": 7,
+       "giuste": 7,
+       "sbagliate": 0,
+       "falsi_coerenti": 0,
+       "errori_segnalati": 7,
+       "coerenti_riconosciute": 0,
+       "giuste_tre_classi": 5
+      }
+     },
+     "campo_giusto": {
+      "segnalate": 77,
+      "giusto": 70
+     }
+    }
+   },
+   "campi_contro_oggi": {
+    "vinte": 4,
+    "perse": 47,
+    "pari": 15,
+    "p": 0.0
+   },
+   "campi_libero_contro_campi": {
+    "vinte": 15,
+    "perse": 15,
+    "pari": 36,
+    "p": 1.0
+   },
+   "condizioni": {
+    "campi": {
+     "1_zero_falsi_coerenti": false,
+     "2_sbagliate_max_9": false,
+     "3_decise_114_coerenti_35_errori_60": false,
+     "4_meglio_di_oggi_per_clausola": false
+    },
+    "campi_libero": {
+     "1_zero_falsi_coerenti": true,
+     "2_sbagliate_max_9": false,
+     "3_decise_114_coerenti_35_errori_60": false,
+     "4_meglio_di_oggi_per_clausola": false
+    }
+   }
+  }
+ },
+ "decisione": "non passa: la proposta si abbandona e resta il controllo di oggi"
+}

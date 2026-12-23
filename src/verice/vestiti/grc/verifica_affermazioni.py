@@ -930,8 +930,9 @@ _SISTEMA_RICOLLEGA = (
 
 def _ricollega_evidenza(chiama_modello, aff: dict, evidenze: list[dict], motivazione: str) -> tuple[dict, dict]:
     """Seconda e ultima chiamata per una «contraddetta» priva di `id_evidenza` o di `valore_fonte`: chiede solo il
-    riferimento. L'esito non cambia e il passo resta soggetto allo stesso controllo in codice. Un guasto qui
-    non perde l'affermazione: resta senza riferimento, quindi «da_verificare»."""
+    riferimento, che serve da indizio per chi controlla. Non conferma mai la contraddizione: chi chiama lascia
+    l'affermazione «da_verificare» in ogni caso e scarta il riferimento se il passo non è nell'evidenza.
+    Un guasto qui non perde l'affermazione: resta «da_verificare» senza il riferimento chiesto."""
     schema = {
         "type": "object",
         "properties": {
@@ -1026,21 +1027,32 @@ def verifica_affermazione(
     valore_aff = str(dato.get("valore_affermato") or "").strip()
 
     ev_scelta = mappa_ev.get(id_ev) if id_ev else None
-    # I modelli piccoli a volte segnalano un errore e lasciano vuoto il riferimento: lo si chiede una volta sola.
-    # Vale solo per «contraddetta»: una «supportata» senza riferimento è spesso sbagliata e resta da verificare,
-    # così questo passaggio non può approvare nulla. Un passo presente ma non riscontrato NON si richiede:
-    # sarebbe una seconda occasione per inventare.
+    # I modelli piccoli a volte segnalano un errore e lasciano vuoto il riferimento: lo si chiede una volta sola, e
+    # solo come indizio. L'esito diventa sempre «da_verificare»: se la fonte giusta manca, il modello ne indica
+    # un'altra, e nella misura su 69 coppie nuove questo aggiungeva 7 falsi allarmi.
+    # Il passo si mostra solo se è davvero nell'evidenza; altrimenti si scarta tutta la seconda risposta e resta, se
+    # c'era, l'evidenza valida della prima. Vale solo per «contraddetta»: una «supportata» senza riferimento è spesso
+    # sbagliata e resta da verificare. Un passo presente ma non riscontrato NON si richiede: sarebbe una seconda
+    # occasione per inventare.
+    ricollegata = False
     if esito == "contraddetta" and (ev_scelta is None or not valore_fonte):
         rif, meta_rif = _ricollega_evidenza(chiama_modello, aff, evidenze, motivazione)
         if meta_rif:
             tracce.append(meta_rif)
         ev_rif = mappa_ev.get(str(rif.get("id_evidenza") or "").strip().upper())
-        if ev_rif is not None:
-            ev_scelta, valore_fonte = ev_rif, str(rif.get("valore_fonte") or "").strip()
+        valore_rif = str(rif.get("valore_fonte") or "").strip()
+        ricollegata = ev_rif is not None and valore_presente_nell_evidenza(valore_rif, ev_rif)
+        if ricollegata:
+            ev_scelta, valore_fonte = ev_rif, valore_rif
+        else:
+            valore_fonte = ""
     visivo = bool(aff.get("da_verificare_visivo") or (ev_scelta and ev_scelta.get("da_verificare_visivo")))
     motivo_degrado = ""
 
-    if esito in ("contraddetta", "supportata"):
+    if ricollegata:
+        esito = "da_verificare"
+        motivo_degrado = "possibile conflitto segnalato dal modello: controlla il passaggio indicato"
+    elif esito in ("contraddetta", "supportata"):
         if ev_scelta is None:
             esito = "da_verificare"
             motivo_degrado = "id_evidenza non presente nelle evidenze fornite"

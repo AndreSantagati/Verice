@@ -558,7 +558,9 @@ def test_prova_cieca_affermazioni_criterio_severo_tutti_e_tre_e_tre_bracci(tmp_p
     assert (uscita_dir / "prova_cieca_affermazioni.md").is_file()
 
 
-# ---------- 6. Giudizio senza riferimento: una sola richiesta del riferimento ----------
+# ---------- 6. Giudizio senza riferimento: una sola richiesta, e solo come indizio ----------
+
+_MOTIVO_INDIZIO = "possibile conflitto segnalato dal modello: controlla il passaggio indicato"
 
 _EV_RIF = [
     {"ev_id": "E1", "id_blocco": "B1", "file": "regolamento.md", "testo": "La sala resta aperta fino alle ore venti."},
@@ -588,10 +590,12 @@ def _verifica_con(*risposte):
 
 
 @pytest.mark.parametrize("cambi", [{}, {"id_evidenza": "E9", "valore_fonte": "dopo la lettura"}, {"id_evidenza": "E2"}])
-def test_contraddetta_senza_riferimento_lo_chiede_una_volta(cambi):
+def test_contraddetta_senza_riferimento_lo_chiede_una_volta_e_resta_da_verificare(cambi):
     r, chiamate = _verifica_con(_giudizio(**cambi), {"id_evidenza": "E2", "valore_fonte": "dopo la lettura"})
     assert len(chiamate) == 2
-    assert (r["esito"], r["id_fonte"], r["valore_fonte"], r["motivo_degrado"]) == ("contraddetta", "B2", "dopo la lettura", "")
+    assert (r["esito"], r["confidenza"], r["motivo_degrado"]) == ("da_verificare", "da_verificare", _MOTIVO_INDIZIO)
+    assert (r["id_fonte"], r["file_fonte"], r["riga_fonte"], r["valore_fonte"]) == (
+        "B2", "regolamento.md", _EV_RIF[1]["testo"], "dopo la lettura")
     assert len(r["tracce"]) == 2
     schema = chiamate[1]["schema"]
     assert schema["properties"]["id_evidenza"]["enum"] == ["E1", "E2"]      # niente null
@@ -600,19 +604,33 @@ def test_contraddetta_senza_riferimento_lo_chiede_una_volta(cambi):
     assert "poi scegli 'esito'" not in chiamate[1]["utente"]
 
 
-@pytest.mark.parametrize("seconda", [
+_SECONDE_NON_RISCONTRATE = [
     {"id_evidenza": "E2", "valore_fonte": "entro trenta giorni"},           # passo inventato
     {"id_evidenza": "E1", "valore_fonte": "dopo la lettura"},               # passo vero, evidenza sbagliata
     {"id_evidenza": "E2", "valore_fonte": ""},
     {"id_evidenza": "E9", "valore_fonte": "dopo la lettura"},
     "non è json",
     RuntimeError("guasto simulato"),
-])
-def test_riferimento_non_riscontrato_resta_da_verificare(seconda):
-    r, chiamate = _verifica_con(_giudizio(), seconda)
+]
+
+
+@pytest.mark.parametrize("seconda", _SECONDE_NON_RISCONTRATE)
+@pytest.mark.parametrize("prima", [{}, {"id_evidenza": "E9", "valore_fonte": "dopo la lettura"}])
+def test_riferimento_non_riscontrato_senza_id_iniziale_non_mostra_passaggi(prima, seconda):
+    r, chiamate = _verifica_con(_giudizio(**prima), seconda)
     assert len(chiamate) == 2
-    assert r["esito"] == "da_verificare" and r["motivo_degrado"]
+    assert r["esito"] == "da_verificare" and r["motivo_degrado"] not in ("", _MOTIVO_INDIZIO)
+    assert (r["id_fonte"], r["file_fonte"], r["riga_fonte"], r["valore_fonte"]) == ("", "", "", "")
     assert r["motivazione"] == "L'ordine è diverso."
+
+
+@pytest.mark.parametrize("seconda", _SECONDE_NON_RISCONTRATE + [{"id_evidenza": "E1", "valore_fonte": "entro trenta giorni"}])
+def test_riferimento_non_riscontrato_conserva_l_evidenza_valida_della_prima_chiamata(seconda):
+    r, chiamate = _verifica_con(_giudizio(id_evidenza="E2"), seconda)
+    assert len(chiamate) == 2
+    assert r["esito"] == "da_verificare" and r["motivo_degrado"] not in ("", _MOTIVO_INDIZIO)
+    assert (r["id_fonte"], r["file_fonte"], r["riga_fonte"], r["valore_fonte"]) == (
+        "B2", "regolamento.md", _EV_RIF[1]["testo"], "")
 
 
 @pytest.mark.parametrize("prima", [
@@ -627,6 +645,47 @@ def test_nessuna_seconda_chiamata_quando_non_serve(prima):
     assert len(chiamate) == 1
     if isinstance(prima, dict) and prima["esito"] == "supportata":
         assert r["esito"] == "da_verificare" and r["motivo_degrado"]
+
+
+def test_contraddetta_con_riferimento_proprio_resta_contraddetta():
+    r, chiamate = _verifica_con(_giudizio(id_evidenza="E2", valore_fonte="dopo la lettura"))
+    assert len(chiamate) == 1
+    assert (r["esito"], r["confidenza"], r["id_fonte"], r["valore_fonte"], r["motivo_degrado"]) == (
+        "contraddetta", "verificata", "B2", "dopo la lettura", "")
+
+
+@pytest.mark.parametrize("riferimento_proprio", [False, True])
+def test_esecuzione_il_conflitto_ricollegato_e_da_verificare_e_non_conta_fra_le_contraddette(riferimento_proprio):
+    """Stessa bozza e stessa fonte: cambia solo chi ha dato il riferimento, la prima chiamata o la seconda."""
+    from verice.vestiti.grc import verifica_affermazioni as VA
+
+    def blocco(id_, file, testo):
+        return [{"id_breve": id_, "file": file, "pagina": "", "sezione": "Prestito", "tipo_blocco": "testo", "testo": testo}]
+
+    frase_fonte = "Il socio deve restituire il libro dopo la lettura."
+    rif = {"id_evidenza": "E1", "valore_fonte": "dopo la lettura"}
+    chiamate = []
+
+    def llm(sistema, utente, *, schema_json=None, logprobs=False):
+        chiamate.append(schema_json)
+        dato = rif if "esito" not in schema_json["properties"] else _giudizio(**(rif if riferimento_proprio else {}))
+        return {"testo": json.dumps(dato, ensure_ascii=False), "durata_ms": 1}
+
+    res = VA.esegui_verifica_affermazioni(
+        blocco("A1", "bozza.md", "Il socio deve restituire il libro prima della lettura."),
+        blocco("B1", "regolamento.md", frase_fonte), chiama_modello=llm)
+    assert len(chiamate) == (1 if riferimento_proprio else 2)
+    assert len(res["affermazioni"]) == 1 and len(res["conflitti"]) == 1
+    cf, cop = res["conflitti"][0], res["copertura"]
+    assert (cf["id_b"], cf["file_b"], cf["valore_fonte"]) == ("B1", "regolamento.md", "dopo la lettura")
+    assert frase_fonte in cf["riga_fonte"]
+    if riferimento_proprio:
+        assert (cf["stato"], cf["esito"], cf["motivo_degrado"]) == ("confermata", "contraddetta", "")
+        assert (cop["contraddette"], cop["da_verificare"]) == (1, 0)
+    else:
+        assert (cf["stato"], cf["esito"], cf["motivo_degrado"]) == ("da_verificare", "da_verificare", _MOTIVO_INDIZIO)
+        assert cf["span_b_verificato"] is False
+        assert (cop["contraddette"], cop["da_verificare"]) == (0, 1)
 
 
 # ---------- 7. Guardia AST Python 3.11+ ----------

@@ -2409,6 +2409,7 @@ def test_download_hf_sse_rapido_barra_stabile_senza_trabocchi_poi_installato_ed_
 
 # ── calibrazione locale: barra sul posto, punteggi e tok/s, zero tracce in Standard ──
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_calibrazione_barra_sul_posto_senza_flickering_e_punteggi_aggiornati(pagina):
     """«Calibra nuovi» in Modalità avanzata: la barra e il testo si aggiornano SUL POSTO (il
     contenitore non si ricostruisce a ogni evento), «Ferma» c'è mentre corre, e alla fine la
@@ -3527,3 +3528,238 @@ def test_grafo_sicurezza_console_pentester_e_ai_pentester_xss_e_layout(pagina, v
     assert "giudice" in esito_aip["telTesto"].lower() and "bassa" in esito_aip["telTesto"].lower(), esito_aip
     _senza_trabocchi_nei_due_temi(pagina, ".grafo-sicurezza-pannello, .grafo-sicurezza-pannello > *, .gs-fatto")
     assert errori == [], errori
+
+
+# ── Pacchetti: di serie Chat, Progetti e Documenti; Sviluppo e Sicurezza si accendono ───────────────
+
+RILANCIO = {"modalita": "approfondita", "richiesta": "rifai la scansione", "motivo": "m", "consiglio": "c", "modello_consigliato": "gemma4:e4b"}
+VECCHIO_REPORT = {"nome": "sonde.json", "contenuto": "{}", "mime": "application/json"}
+STATO_PACCHETTI_JS = """globalThis.fotografa = () => ({
+  strumenti: [...document.querySelectorAll("#modi button")].map((b) => b.textContent),
+  banner: $("#avviso-vestito").style.display === "none" ? "" : $("#avviso-vestito").innerText,
+  avviso: $("#avviso-pacchetti").hidden ? "" : $("#avviso-pacchetti").innerText,
+  bloccata: $("#testo").disabled, invia: !$("#invia").disabled, allega: !$("#allega").disabled, modo: stato.modo,
+  meta: [...document.querySelectorAll("#messaggi .meta")].map((n) => n.textContent),
+  voci: [...document.querySelectorAll("#elenco .voce")].map((n) => [n.querySelector(".t").textContent, n.querySelector(".m").textContent]),
+  azioni: [...document.querySelectorAll(".azioni-risposta .bottone")].map((b) => [b.textContent, b.disabled]),
+  serve: (document.querySelector(".serve-pacchetto") || {}).textContent || "" });"""
+
+
+def _vecchia(dati, modo, *messaggi, titolo):
+    """Una conversazione già sul disco: `messaggi` = [(modo della risposta, dettagli, artefatti)]."""
+    from verice.artefatti import Artefatti
+    from verice.conversazioni import Archivio
+    a = Archivio(dati)
+    cid = a.nuova(modo)["id"]
+    for m, dettagli, artefatti in messaggi:
+        salvati, avvisi = Artefatti(dati).salva(cid, artefatti)
+        assert avvisi == []
+        if dettagli.get("rivedi_ambigui"):
+            dettagli = {"rivedi_ambigui": {"ambigui": 2, "artefatto": salvati[0]["nome"]}}
+        a.aggiungi(cid, "utente", "domanda", modo=m)
+        a.aggiungi(cid, "assistente", "risposta", modo=m, modello="gemma4:e4b", dettagli=dettagli, artefatti=salvati)
+    a.aggiorna(cid, titolo=titolo)
+    return cid
+
+
+def _apri(pagina, cid, *dopo):
+    return json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + "(async () => { await apri(%s); "
+                                    "await aspetta(() => document.querySelectorAll('#elenco .voce').length === stato.voci.length); %s "
+                                    "return JSON.stringify(fotografa()); })()" % (json.dumps(cid), "".join(dopo))))
+
+
+def test_pagina_di_serie_chat_e_documenti_senza_docker_ne_strumenti_sperimentali(pagina):
+    errori = _ricarica_con_errori(pagina)
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
+      const r = fotografa();
+      r.testo = document.body.innerText; r.pulsante = $("#pacchetti-btn").getClientRects().length > 0;
+      impostaAvanzata(true); $("#chip-pc").click();
+      await aspetta(() => document.querySelector("#calibrazione-pc table"));
+      r.docker = $("#chip-docker").getClientRects().length;
+      r.compiti = [...document.querySelectorAll("#computer h3")].find((h) => h.textContent.startsWith("Modello consigliato"))
+        .nextElementSibling.innerText;
+      r.calibrazione = $("#calibrazione-pc").innerText;
+      impostaAvanzata(false);
+      return JSON.stringify(r);
+    })()"""))
+    assert esito["strumenti"] == ["Chat", "Rapporto di rischio"] and esito["modo"] == "chat"
+    assert esito["avviso"] == "" and esito["banner"] == "" and esito["bloccata"] is False and esito["pulsante"] is True
+    for nome in ("Programmatore", "Scanner", "Pentest", "Penetration", "Docker"):
+        assert nome not in esito["testo"], nome
+    assert esito["docker"] == 0
+    assert "Chat" in esito["compiti"] and "Codice" not in esito["compiti"] and "icurezza" not in esito["compiti"]
+    assert "JSON · Fedeltà" in esito["calibrazione"] and "Due micro-prove" in esito["calibrazione"]
+    assert "odice" not in esito["calibrazione"] and "funzione Python" not in esito["calibrazione"]
+    assert errori == [], errori
+
+
+def test_pacchetti_si_accendono_e_spengono_senza_ricaricare(pagina):
+    """La finestra «Pacchetti»: due interruttori veri, con effetto subito; Escape la chiude e basta."""
+    errori = _ricarica_con_errori(pagina)
+    pagina.valuta("window.stessa = true; $('#pacchetti-btn').click()")
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
+      await aspetta(() => $("#pacchetti").open);
+      const r = { titolo: $("#pacchetti-titolo").textContent, testo: $("#pacchetti").innerText };
+      const casella = (p) => document.querySelector(`#pacchetti [data-pacchetto="${p}"]`);
+      r.prima = ["sviluppo", "sicurezza"].map((p) => casella(p).checked);
+      const premi = async (p) => { casella(p).click(); await aspetta(() => !casella(p).disabled); return fotografa().strumenti; };
+      r.sviluppo = await premi("sviluppo");
+      r.chip = $("#chip-docker").hidden;
+      r.tutti = await premi("sicurezza");
+      impostaModo("vuln_scanner"); r.scelto = stato.modo;
+      r.senzaSicurezza = await premi("sicurezza"); r.modo = stato.modo;
+      r.nessuno = await premi("sviluppo"); r.chipDopo = $("#chip-docker").hidden;
+      r.salvate = await api("/api/impostazioni"); r.stessa = window.stessa === true;
+      return JSON.stringify(r);
+    })()"""))
+    assert esito["titolo"] == "Pacchetti" and esito["prima"] == [False, False]
+    for t in ("Programmatore", "Vulnerability Scanner", "AI Pentester", "Penetration Tester", "sperimentali", "autorizzazione scritta",
+              "esegue sul tuo computer"):
+        assert t in esito["testo"], t
+    assert set(esito["sviluppo"]) == {"Chat", "Rapporto di rischio", "Programmatore"} and esito["chip"] is False
+    assert len(esito["tutti"]) == len(esito["sviluppo"]) + 1 and esito["scelto"] == "vuln_scanner"
+    assert esito["senzaSicurezza"] == esito["sviluppo"] and esito["modo"] == "chat"         # lo strumento scelto è sparito
+    assert esito["nessuno"] == ["Chat", "Rapporto di rischio"] and esito["chipDopo"] is True
+    assert esito["salvate"]["pacchetto_sviluppo_attivo"] is esito["salvate"]["pacchetto_sicurezza_attivo"] is False
+    assert esito["stessa"] is True
+    _senza_trabocchi_nei_due_temi(pagina, "#pacchetti, #pacchetti p, #pacchetti label, #pacchetti-btn")
+    pagina.manda("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+    pagina.valuta(ASPETTA_JS + "aspetta(() => !$('#pacchetti').open)")
+    assert errori == [], errori
+
+
+def test_nome_vero_anche_se_la_barra_si_disegna_prima_degli_strumenti(pagina, dati_pagina):
+    """All'avvio le conversazioni possono arrivare prima di /api/vestiti: la barra si corregge da sé."""
+    _vecchia(dati_pagina, "vuln_scanner", ("vuln_scanner", {}, []), titolo="Vecchia")
+    esito = json.loads(pagina.valuta(STATO_PACCHETTI_JS + """(async () => {
+      stato.caricati = false; stato.spenti = []; await caricaElenco();
+      const prima = fotografa().voci; await caricaVestiti();
+      return JSON.stringify([prima, fotografa().voci]); })()"""))
+    assert esito == [[["Vecchia", "vuln_scanner"]], [["Vecchia", "Vulnerability Scanner"]]]
+
+
+def test_conversazione_di_uno_strumento_spento_in_sola_lettura_col_nome_vero(pagina, dati_pagina):
+    cid = _vecchia(dati_pagina, "vuln_scanner", ("vuln_scanner", {"rilancio_consigliato": RILANCIO}, [VECCHIO_REPORT]), titolo="Vecchia scansione")
+    errori = _ricarica_con_errori(pagina)
+    esito = _apri(pagina, cid)
+    assert esito["voci"] == [["Vecchia scansione", "Vulnerability Scanner"]]
+    assert "Vulnerability Scanner" in esito["meta"][0]
+    assert "Sola lettura" in esito["banner"] and "«Vulnerability Scanner»" in esito["banner"] and "Accendi Sicurezza" in esito["banner"]
+    assert esito["bloccata"] is True and esito["invia"] is False and esito["allega"] is False
+    assert esito["strumenti"] == ["Chat", "Rapporto di rischio"]                   # aprirla non riporta lo strumento
+    assert esito["azioni"] == [["Riprova in Approfondita", True], ["Riprova con Automatico", True]]
+    _senza_trabocchi_nei_due_temi(pagina, "#avviso-vestito, .riga-pacchetti, .riga-pacchetti .bottone")
+    # Nemmeno forzando la mano: niente messaggio, niente richiesta, i file si scaricano ancora.
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
+      const r = {}, vere = window.fetch, chiamate = [];
+      window.fetch = (u, o) => { chiamate.push(String(u)); return vere(u, o); };
+      $("#testo").value = "continua"; aggiornaInvia(); await invia();
+      const m = stato.conv.messaggi[stato.conv.messaggi.length - 1];
+      await riprovaRichiesta(null, m, { modalita: "approfondita" });
+      impostaModo("chat"); r.modo = stato.modo; r.bloccata = $("#testo").disabled;
+      r.chat = chiamate.filter((u) => u.includes("/api/chat")).length;
+      const carta = document.querySelector("[data-artefatto-id]");
+      r.file = (await vere(`/api/artefatti/${stato.conv.id}/${carta.dataset.artefattoId}`, { headers: { "X-Verice": "1" } })).status;
+      window.fetch = vere; $("#testo").value = "";
+      // Scegliere Chat dalla barra comincia una conversazione nuova: quella vecchia non cambia.
+      document.querySelector('#modi [data-modo="chat"]').click();
+      r.dopo = fotografa(); r.conv = stato.conv;
+      return JSON.stringify(r);
+    })()"""))
+    assert esito["modo"] == "vuln_scanner" and esito["bloccata"] is True and esito["chat"] == 0 and esito["file"] == 200
+    assert esito["conv"] is None and esito["dopo"]["bloccata"] is False and esito["dopo"]["banner"] == "" and esito["dopo"]["modo"] == "chat"
+    # Il pulsante del banner accende il pacchetto e la conversazione continua, senza ricaricare.
+    esito = _apri(pagina, cid, """
+      [...document.querySelectorAll("#avviso-vestito button")].find((b) => b.textContent === "Accendi Sicurezza").click();
+      await aspetta(() => !$("#testo").disabled); await aspetta(() => !document.querySelector(".azioni-risposta .bottone:disabled"));""")
+    assert esito["banner"] == "" and esito["modo"] == "vuln_scanner" and len(esito["strumenti"]) == 3
+    assert all(spento is False for _, spento in esito["azioni"]) and esito["serve"] == ""
+    assert errori == [], errori
+
+
+@pytest.mark.parametrize("come", ["nuova", "elimina", "avanti"])
+def test_lasciando_una_conversazione_in_sola_lettura_si_torna_a_scrivere(pagina, dati_pagina, come):
+    cid = _vecchia(dati_pagina, "codice", ("codice", {}, []), titolo="Vecchio codice")
+    chat = _vecchia(dati_pagina, "chat", ("chat", {}, []), titolo="Una chat")
+    _ricarica_con_errori(pagina)
+    assert _apri(pagina, cid)["bloccata"] is True
+    azione = {"nuova": "$('#nuova').click();", "avanti": f"await apri('{chat}');",
+              "elimina": "eliminaConversazione(stato.conv); await aspetta(() => $('#conferma').open);"
+                         "document.querySelector('.conferma-si').click(); await aspetta(() => !stato.conv);"}[come]
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + "(async () => { %s await aspetta(() => !$('#testo').disabled);"
+                                     "$('#testo').value = 'ciao'; aggiornaInvia(); return JSON.stringify(fotografa()); })()" % azione))
+    assert esito["bloccata"] is False and esito["banner"] == "" and esito["modo"] == "chat" and esito["invia"] is True
+
+
+def test_riprova_di_un_vecchio_messaggio_dello_scanner_in_chat_non_ricade_sulla_chat(pagina, dati_pagina):
+    """Nata in Chat: resta scrivibile. Il solo messaggio dello Scanner ha i pulsanti spenti e dice che cosa accendere."""
+    cid = _vecchia(dati_pagina, "chat", ("chat", {}, []), ("vuln_scanner", {"rilancio_consigliato": RILANCIO}, []), titolo="Mista")
+    errori = _ricarica_con_errori(pagina)
+    esito = _apri(pagina, cid)
+    assert esito["bloccata"] is False and esito["banner"] == "" and esito["modo"] == "chat"
+    assert "Vulnerability Scanner" not in esito["meta"][0] and "Vulnerability Scanner" in esito["meta"][1]
+    assert esito["azioni"] == [["Riprova in Approfondita", True], ["Riprova con Automatico", True]]
+    assert "«Vulnerability Scanner»" in esito["serve"] and "Sicurezza" in esito["serve"]
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
+      const prima = stato.conv.messaggi.length, m = stato.conv.messaggi[prima - 1];
+      for (const b of document.querySelectorAll(".azioni-risposta .bottone")) b.click();
+      await riprovaRichiesta(null, m, { automatico: true });
+      const r = { fermo: stato.conv.messaggi.length === prima, casella: $("#testo").value };
+      $("#testo").value = "e adesso?"; await invia(); await aspetta(() => !stato.inCorso);
+      r.dopo = stato.conv.messaggi.length - prima; r.modo = stato.conv.messaggi[stato.conv.messaggi.length - 1].modo;
+      return JSON.stringify(r);
+    })()"""))
+    assert esito == {"fermo": True, "casella": "", "dopo": 2, "modo": "chat"}
+    assert errori == [], errori
+
+
+def test_rivedi_ambigui_di_un_vecchio_messaggio_spento_finche_non_si_accende(pagina, dati_pagina):
+    cid = _vecchia(dati_pagina, "chat", ("ai_pentester", {"rivedi_ambigui": True}, [VECCHIO_REPORT]), titolo="Sonde")
+    errori = _ricarica_con_errori(pagina)
+    esito = _apri(pagina, cid)
+    assert esito["azioni"] == [["Rivedi solo gli ambigui (2)", True]] and "«AI Pentester»" in esito["serve"] and esito["bloccata"] is False
+    esito = _apri(pagina, cid, """
+      $("#pacchetti-btn").click(); await aspetta(() => $("#pacchetti").open);
+      document.querySelector('#pacchetti [data-pacchetto="sicurezza"]').click();
+      await aspetta(() => document.querySelector(".azioni-risposta .bottone:not(:disabled)"));""")
+    assert esito["azioni"] == [["Rivedi solo gli ambigui (2)", False]] and esito["serve"] == ""
+    assert errori == [], errori
+
+
+@pytest.mark.parametrize("modo,strumento", [("codice", "codice"), ("chat", "codice")])
+def test_avviso_di_aggiornamento_una_volta_sola(pagina, dati_pagina, modo, strumento):
+    _vecchia(dati_pagina, modo, (strumento, {}, []), titolo="Vecchia")
+    errori = _ricarica_con_errori(pagina)
+    esito = json.loads(pagina.valuta(STATO_PACCHETTI_JS + "JSON.stringify(fotografa())"))
+    assert "del pacchetto Sviluppo" in esito["avviso"] and "Una tua conversazione" in esito["avviso"] and "Sicurezza" not in esito["avviso"]
+    _senza_trabocchi_nei_due_temi(pagina, "#avviso-pacchetti, .riga-pacchetti, .riga-pacchetti .bottone")
+    _ricarica_con_errori(pagina)                                     # ricaricare non lo chiude
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
+      const prima = fotografa().avviso;
+      [...document.querySelectorAll("#avviso-pacchetti button")].find((b) => b.textContent === "Ho capito").click();
+      await aspetta(() => $("#avviso-pacchetti").hidden);
+      return JSON.stringify({ prima, salvato: (await api("/api/impostazioni")).avviso_pacchetti_visto });
+    })()"""))
+    assert esito["prima"] and esito["salvato"] is True
+    _ricarica_con_errori(pagina)
+    assert json.loads(pagina.valuta(STATO_PACCHETTI_JS + "JSON.stringify(fotografa())"))["avviso"] == ""
+    assert errori == [], errori
+
+
+def test_calibrazione_con_sviluppo_acceso_chiede_la_prova_che_manca(pagina, dati_pagina):
+    from verice import calibrazione
+    calibrazione.scrivi_voce(dati_pagina, "gemma4:e4b", {"json": 100, "fedelta": 90}, digest="")
+    _ricarica_con_errori(pagina)
+    esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      impostaAvanzata(true); $("#chip-pc").click();
+      await aspetta(() => document.querySelector("#calibrazione-pc table"));
+      const spento = $("#calibrazione-pc").innerText, fermo = document.querySelector("[data-calibra-nuovi]").disabled;
+      await impostaPacchetto("sviluppo", true);
+      await aspetta(() => $("#calibrazione-pc") && $("#calibrazione-pc").innerText.includes("da completare"));
+      const r = { spento, fermo, acceso: $("#calibrazione-pc").innerText, attivo: !document.querySelector("[data-calibra-nuovi]").disabled };
+      impostaAvanzata(false);
+      return JSON.stringify(r);
+    })()"""))
+    assert "100 · 90" in esito["spento"] and "tutti calibrati" in esito["spento"] and esito["fermo"] is True
+    assert "100 · — · 90" in esito["acceso"] and "JSON · Codice · Fedeltà" in esito["acceso"] and "Tre micro-prove" in esito["acceso"]
+    assert "manca la prova di codice" in esito["acceso"] and esito["attivo"] is True

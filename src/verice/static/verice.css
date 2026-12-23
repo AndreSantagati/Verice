@@ -117,6 +117,8 @@ aside { background: var(--side); border-right: 1px solid var(--line); display: f
   white-space: nowrap; transition: background .12s, color .12s; }
 .tema button:hover { color: var(--text); }
 .tema button[aria-pressed="true"] { background: var(--pane); color: var(--text); font-weight: 600; box-shadow: var(--ombra-1); }
+#pacchetti-btn { align-self: flex-start; border: 0; background: transparent; color: var(--muted); font-size: 12.5px; padding: 2px 4px; border-radius: 6px; cursor: pointer; }
+#pacchetti-btn:hover { color: var(--text); background: var(--hover); }
 .privacy { font-size: 11.5px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
 #cartella { font-family: var(--mono); font-size: 10.5px; }
 
@@ -144,7 +146,7 @@ select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; ba
 button.chip { background: transparent; color: var(--muted); border-color: var(--line); padding: 4px 11px; transition: border-color .12s, color .12s, background .12s; }
 button.chip:hover, button.chip.on { color: var(--text); border-color: var(--line-forte); background: var(--pane); }
 #chip-locale::before { content: "●"; font-size: 8px; }
-#guida-btn[hidden], #chip-memoria[hidden] { display: none; }
+#guida-btn[hidden], #chip-memoria[hidden], #chip-docker[hidden] { display: none; }
 #chip-memoria { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 #chip-memoria:disabled { cursor: default; opacity: .8; }
 #barra-btn { display: none; font-size: 15px; line-height: 1; padding: 5px 9px; }
@@ -262,6 +264,13 @@ button.chip:hover, button.chip.on { color: var(--text); border-color: var(--line
 .dove { white-space: nowrap; }
 #avviso-vestito { display: none; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--bg); }
 #avviso-vestito .avviso, #avviso-vestito .errore { margin: 0 auto; max-width: var(--colonna); }
+/* Avviso dei pacchetti e conversazione in sola lettura: un testo e i suoi pulsanti, che vanno a capo. */
+#avviso-pacchetti { padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--bg); }
+#avviso-pacchetti[hidden] { display: none; }
+.riga-pacchetti { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 auto; max-width: var(--colonna); font-size: 13px;
+  line-height: 1.5; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--pane); }
+.riga-pacchetti span { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; }
+.riga-pacchetti .bottone { padding: 5px 12px; font-size: 13px; }
 #selezione, #modulo { display: none; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--pane); font-size: 13px; }
 #selezione { max-height: 140px; overflow-y: auto; }
 #selezione label { display: inline-flex; gap: 5px; margin: 2px 14px 2px 0; }
@@ -353,6 +362,8 @@ button.chip:hover, button.chip.on { color: var(--text); border-color: var(--line
    riga che va a capo da sola, così a 520 px i pulsanti si impilano invece di uscire dalla bolla. */
 .azioni-risposta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; max-width: 100%; }
 .azioni-risposta .bottone { padding: 5px 12px; font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.azioni-risposta .bottone:disabled { opacity: .55; cursor: default; }
+.azioni-risposta .serve-pacchetto { flex: 1 1 100%; font-size: 12.5px; color: var(--muted); }
 .azioni-risposta + .avanzamento, .azioni-risposta .avanzamento { padding-left: 0; }
 .azioni-risposta .avanzamento { flex-wrap: wrap; width: 100%; }
 /* File prodotti: card riconoscibili (estensione, nome, dimensione), un clic per scaricarli. */
@@ -428,6 +439,7 @@ footer { padding: 8px 20px 14px; }
 .compositore.trascina { border-color: var(--accent); border-style: dashed; background: var(--accent-2); }
 #allegati-pronti { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 4px; }
 #allegati-pronti:empty, #allegati-pronti[hidden] { display: none; }
+.compositore textarea:disabled { cursor: not-allowed; }
 .compositore textarea { width: 100%; border: 0; outline: 0; resize: none; background: transparent; max-height: 240px; min-height: 26px;
   padding: 2px 0; line-height: 1.5; overflow-y: hidden; }
 .compositore textarea::placeholder { color: var(--muted); opacity: .85; }
@@ -500,6 +512,14 @@ footer { padding: 8px 20px 14px; }
 .conferma-box h2 { font-size: 16px; margin: 0 0 8px; line-height: 1.35; overflow-wrap: anywhere; }
 .conferma-box p { margin: 0; font-size: 14px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 .conferma-box p:empty { display: none; }
+/* Pacchetti: gli strumenti sperimentali che si accendono a richiesta. */
+#pacchetti { width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; border: 1px solid var(--line);
+  border-radius: var(--r-l); background: var(--pane); color: var(--text); padding: 0; box-shadow: var(--ombra-2); }
+#pacchetti[open] { animation: comparsa-menu .14s ease-out; }
+#pacchetti::backdrop { background: var(--velo); }
+.pacchetto { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); }
+.pacchetto .interruttore { font-size: 14px; font-weight: 600; color: var(--text); }
+.pacchetto p { margin: 6px 0 0; font-size: 13px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 .conferma-azioni { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .bottone.distruttivo { background: var(--err); color: var(--pane); }
 .bottone.distruttivo:hover { background: var(--err); filter: brightness(1.08); }

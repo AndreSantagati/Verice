@@ -528,7 +528,7 @@ def a_dict(v: Vestito, stato: dict) -> dict:
              "num_ctx": m.get("num_ctx"), "categoria": m.get("categoria") or CATEGORIA_DEFAULT,
              "opzioni_messaggio": m.get("opzioni_messaggio") or [],
              "guida": m.get("guida"), "contesto_progetto": bool(m.get("contesto_progetto")),
-             "origine": v.origine, "stato": stato["stato"], "motivo": stato["motivo"]}
+             "pacchetto": m.get("pacchetto"), "origine": v.origine, "stato": stato["stato"], "motivo": stato["motivo"]}
     if v.tipo_input == "lavoro":
         voce["modulo"] = m.get("modulo", {})
     return voce

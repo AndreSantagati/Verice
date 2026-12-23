@@ -96,5 +96,10 @@ if [ ! -f "$TIMBRO" ] || [ "$(cat "$TIMBRO")" != "$IMPRONTA" ] || ! dipendenze_o
   fi
 fi
 
+# Strumenti di sicurezza (bandit, semgrep, trivy, nmap): chiede una volta sola, non ferma mai l'avvio.
+if [ -f scripts/installa_strumenti.py ]; then
+  .venv/bin/python scripts/installa_strumenti.py --avvio || true
+fi
+
 cd src
 exec ../.venv/bin/python -m verice "$@"

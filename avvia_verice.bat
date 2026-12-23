@@ -50,6 +50,8 @@ rem Offline con .venv gia' popolata: si parte con quello che c'e' e si riprova a
 if errorlevel 1 goto errore_pip
 echo Non riesco a scaricare le dipendenze (sei senza rete?): avvio con quelle gia' installate.
 :avvia
+rem Strumenti di sicurezza (bandit, semgrep, trivy, nmap): chiede una volta sola, non ferma mai l'avvio.
+if exist "scripts\installa_strumenti.py" "%VENV%" "scripts\installa_strumenti.py" --avvio
 cd src
 "..\%VENV%" -m verice %*
 if errorlevel 1 pause

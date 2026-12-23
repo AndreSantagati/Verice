@@ -527,7 +527,7 @@ def riga_motori(motori: list[dict]) -> str:
     if falliti:
         parti.append("senza risultati: " + ", ".join(f"{m['nome']} ({m['motivo']})" for m in falliti))
     if per["assente"]:
-        parti.append("non installati, facoltativi: " + ", ".join(m["nome"] for m in per["assente"]))
+        parti.append("non installati, facoltativi: " + ", ".join(m["nome"] for m in per["assente"]) + " (come averli: vedi il README di Verice)")
     return "; ".join(parti) + "."
 
 

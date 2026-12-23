@@ -107,7 +107,11 @@ Avvio:
 - Windows: doppio clic su `avvia_verice.bat`.
 
 Il primo avvio crea `.venv/` e installa le dipendenze da `requirements.txt`; gli avvii
-successivi reinstallano solo quando quel file cambia. Verice si apre in una finestra
+successivi reinstallano solo quando quel file cambia. Poi propone, una volta sola, di installare
+gli strumenti di sicurezza che mancano: `bandit`, `semgrep` e `trivy` vanno nella cartella dati di
+Verice; `nmap` usa l'installatore ufficiale su Windows e il gestore di pacchetti su Linux e macOS, e
+vuole i permessi di amministratore. Puoi dire di no e lanciare `scripts/installa_strumenti.py` più
+avanti. Verice si apre in una finestra
 dedicata; chiudere la finestra ferma Verice.
 
 Flag principali (dopo il nome del lanciatore, per esempio `./avvia_verice.sh --browser`):

@@ -111,7 +111,10 @@ Start:
 - Windows: double-click `avvia_verice.bat`.
 
 The first start creates `.venv/` and installs the dependencies from `requirements.txt`; later
-starts reinstall only when that file changes. Verice opens in a dedicated app window;
+starts reinstall only when that file changes. It then offers, once, to install the security tools
+that are missing: `bandit`, `semgrep` and `trivy` go into Verice's data folder; `nmap` uses its
+official installer on Windows and the package manager on Linux and macOS, and needs administrator
+rights. You can say no and run `scripts/installa_strumenti.py` later. Verice opens in a dedicated app window;
 closing the window stops Verice.
 
 Main flags (after the launcher name, for example `./avvia_verice.sh --browser`):

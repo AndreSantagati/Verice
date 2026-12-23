@@ -96,8 +96,8 @@ Verice tratta la località come un vincolo del codice, non della configurazione.
   offline e la disattivazione telemetria/version-check (`TRIVY_DISABLE_TELEMETRY`,
   `SEMGREP_SEND_METRICS=off`, ecc.) sono obbligatorie e il processo riceve un ambiente ripulito con
   cache/config isolate su directory temporanea e proxy su una porta locale chiusa. È una difesa a
-  strati, non un firewall. Semgrep parte solo con regole locali (`.semgrep.yml` o `.semgrep/`); a
-  trivy serve il suo archivio, da scaricare a parte con `trivy fs --download-db-only`.
+  strati, non un firewall. Semgrep parte solo con regole locali (`.semgrep.yml` o `.semgrep/`); gli
+  strumenti e l'archivio di trivy li scarica `scripts/installa_strumenti.py`, mai l'app (`strumenti.py` li trova).
 - **Niente telemetria, niente CDN.** La pagina carica solo file di `static/`.
 - **Internet solo su richiesta.** `catalogo_remoto.py` è l'unico modulo che esce: serve il
   consenso acceso nelle impostazioni e un clic; host ammessi `raw.githubusercontent.com` e

@@ -199,11 +199,13 @@ from verice.catalogo_remoto import REPO_PUBBLICO  # noqa: E402
 
 GITHUB = re.compile(r"(?i)\b(?:github\.com|raw\.githubusercontent\.com)/([\w.-]+)/([\w.-]+)")
 PROPRIETARI_SEGNAPOSTO = {"fork", "utente", "esempio", "example", "a"}
+# Da qui scripts/installa_strumenti.py scarica trivy, con versione e SHA-256 fissati: solo questa repo.
+REPO_STRUMENTI = {"aquasecurity/trivy"}
 
 
 def _github_ammesso(m: re.Match) -> bool:
     repo = re.sub(r"\.git$", "", m.group(2))          # «git clone …/verice.git» è la stessa repo
-    return (f"{m.group(1)}/{repo}".lower() == REPO_PUBBLICO.lower()
+    return (f"{m.group(1)}/{repo}".lower() in {REPO_PUBBLICO.lower(), *REPO_STRUMENTI}
             or m.group(1).lower() in PROPRIETARI_SEGNAPOSTO)
 
 

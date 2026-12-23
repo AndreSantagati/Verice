@@ -22,6 +22,7 @@ import re
 import time
 
 from ...motori import chat_completa, estrai_json, finestra_a_gradini, stima_token_prudente
+from ...strumenti import COME_INSTALLARE
 from .._sicurezza import nmap as NMAP
 from .._sicurezza import scansione_rete as SR
 from ..pentester import evidenze as EV
@@ -45,8 +46,8 @@ ISTRUZIONE = (
     "di avere l'autorizzazione. Esempio:\n\n```\nAMBITO: 192.0.2.0/24\nAUTORIZZATO: sì\n```\n\n"
     "Usa questo vestito SOLO su sistemi tuoi o con un'autorizzazione scritta: nmap si collega davvero "
     "al bersaglio.")
-NMAP_ASSENTE = ("**nmap non è installato** (o non è nel PATH). Il recon attivo lo richiede: installalo "
-                "da https://nmap.org e riprova. Gli altri vestiti di sicurezza funzionano senza nmap.")
+NMAP_ASSENTE = (f"**nmap non è installato** e il recon attivo lo richiede: {COME_INSTALLARE} "
+                "(o installalo da https://nmap.org). Gli altri vestiti di sicurezza funzionano senza nmap.")
 
 PROMPT_SCELTA = """Sei l'orchestratore di una ricognizione di rete AUTORIZZATA. Dato l'ambito, i fatti già raccolti e un elenco NUMERATO di azioni possibili, scegli la prossima azione da eseguire e spiega in breve perché. Rispondi SOLO con un oggetto JSON {"scelta": <numero dell'elenco>, "motivo": "<una frase>"}. Non proporre azioni fuori dall'elenco: le uniche azioni ammesse sono quelle numerate."""
 

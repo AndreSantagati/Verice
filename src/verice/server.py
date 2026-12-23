@@ -23,7 +23,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from . import VERSIONE, calibrazione, catalogo_remoto, hardware, titoli
+from . import VERSIONE, calibrazione, catalogo_remoto, hardware, strumenti, titoli
 from . import motori as _motori
 from . import vestiti as V
 from .artefatti import Artefatti
@@ -150,6 +150,7 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
         rileva_ram_libera = hardware.ram_libera
     if docker is None:
         hardware.assicura_docker_nel_path()
+        strumenti.assicura_nel_path()
     _motori.CARTELLA_TELEMETRIA = dati
     _motori.REGISTRATORE_LLM = registratore_llm
 

@@ -2137,7 +2137,8 @@ function schedaAvvio() {
 // Caso 3: ci sono modelli, ma nessuno fra i consigliati. Avviso discreto, chiudibile, non bloccante.
 function disegnaAvvisoModello() {
   const el = $("#avviso-modello"); el.innerHTML = "";
-  const proprio = schedaProva() || schedaMotoreVecchio();
+  const scaricando = !!(stato.download && stato.download.corre);
+  const proprio = scaricando ? null : (schedaProva() || schedaMotoreVecchio());
   if (proprio) { el.style.display = "block"; el.appendChild(proprio); return; }
   const a = stato.avvio;
   // «Non ora» vale anche se la proposta cambia con la RAM libera: basta che il modello rifiutato sia

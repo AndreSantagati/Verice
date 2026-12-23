@@ -24,6 +24,9 @@ ALLINEAMENTO = 32                   # default del formato, se manca general.alig
 _SCALARI = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
 _STRINGA, _ARRAY = 8, 9
 _ESPERTI = re.compile(r"\.ffn_\w*_(?:ch)?exps\.")
+# Tabelle di lookup condizionali (es. Engram/N-gram di modelli 2026 come Qwen4-35B-A3B):
+# risiedono in RAM di sistema come gli embedding per strato, non nei pesi fissi VRAM.
+_TABELLE_CONDIZIONALI = re.compile(r"(?:^|\.)(?:engram|ngram|hash_embd)\b", re.I)
 
 
 class _Illeggibile(ValueError):
@@ -128,6 +131,8 @@ def ripartizione(percorso) -> dict | None:
     for nome, byte in tensori.items():
         if _ESPERTI.search(nome):
             esito["esperti"] += byte
+        elif _TABELLE_CONDIZIONALI.search(nome):
+            esito["ingresso"] += byte
         elif nome == "per_layer_token_embd.weight" or (nome == "token_embd.weight" and "output.weight" in tensori):
             esito["ingresso"] += byte
         else:

@@ -1,0 +1,21 @@
+{
+ "congelato_il": "2026-12-23T14:19:44+00:00",
+ "file": {
+  "scripts/prova_estrazione_campi.py": "7673e4cffff36286b9deba2c133af3fab63d30df47858c450a047553ba074646",
+  "src/verice/motori.py": "c1e6d95648f5414b9cee62861fffdbf9e6a4c5d11a8c8deecd2ccb2c0f024a15",
+  "src/verice/vestiti/grc/verifica_affermazioni.py": "593377b6b3ede119aa620ae27a8dbb243cec38c7fcdf22b0c9aa652dc0e64125",
+  "src/verice/vestiti/grc/r3_neurosimbolico.py": "a4e88a62d082119288c2454e216c755ccbe6deb9df850eb4d0c13e361f5f4e32"
+ },
+ "opzioni": {
+  "temperatura": 0.0,
+  "seed": 20261223,
+  "finestra": 8192,
+  "max_token": 2048,
+  "max_token_bozza": 384,
+  "timeout_s": 180
+ },
+ "modelli": [
+  "qwen3.5:4b",
+  "qwen3.5:9b"
+ ]
+}

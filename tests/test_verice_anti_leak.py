@@ -38,6 +38,7 @@ FILE = ("src/lexical.py", "tests/conftest.py", "tests/test_regia.py", "tests/tes
         "tests/test_lexical.py", "tests/test_genera_catalogo.py", "tests/test_prova_fase1.py",
         "tests/test_benchmark_ab_sicurezza.py", "tests/test_benchmark_ab_documenti.py",
         "tests/test_benchmark_ab_documenti_duri.py", "tests/test_casi_documenti_duri.py",
+        "tests/test_prova_estrazione_campi.py",
         "avvia_verice.sh", "avvia_verice.bat", "avvia_verice.command",
         REQUISITI, "requirements-dev.txt", "docs/GUIDA.md") + tuple(RILASCIO + f for f in RADICE_PUBBLICA)
 # Solo nella repo di sviluppo: il diario tecnico, che non si esporta ma si controlla lo stesso.

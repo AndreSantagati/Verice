@@ -1,7 +1,7 @@
 > **Misura difettosa, conservata per trasparenza.** Il braccio nudo aveva un tetto di 2048 token in uscita: le
 > uscite di `qwen3.5:4b` (12/12) e `qwen3.5:9b` (6/12) si fermavano a metà. Il confronto principale qui sotto non
 > è valido. La misura corretta (nudo versione 3, tetto 8192) è in `report.md`; i record di entrambe le versioni
-> sono in `esecuzioni.jsonl` (campo `versione_nudo`). Vedi il README, «Deviazione dopo la prova».
+> sono in `esecuzioni.jsonl` (campo `versione_nudo`; file non pubblicato). Vedi il README, «Deviazione dopo la prova».
 
 # A/B «Revisiona bozza», casi difficili — serie prova
 

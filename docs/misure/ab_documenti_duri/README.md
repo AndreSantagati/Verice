@@ -156,7 +156,7 @@ rende il nudo più forte, cioè va contro l'ipotesi «Verice migliora». Control
 tetto, ha dato a temperatura 0 testi identici nelle due versioni (12 su 12).
 
 - Misura difettosa: `prova/report_nudo_tetto_2048.md`. Misura valida: `prova/report.md`. I record di entrambe
-  sono in `prova/esecuzioni.jsonl` (campo `versione_nudo`).
+  sono in `prova/esecuzioni.jsonl` (campo `versione_nudo`; file non pubblicato).
 - Anche con 8192 token il 4B nudo arriva al tetto in 11 casi su 12: commenta tutto il catalogo dei controlli,
   non solo le frasi della bozza, e 16 dei suoi 19 errori mancati restano non nominati. È un comportamento del
   modello, non un limite del banco: parte del guadagno di Verice sul 4B viene dal tenere il modello sul compito.
@@ -329,7 +329,7 @@ Deviazioni:
   un'affermazione fallita e due non verificate, nessuna eccezione. Il protocollo non prevedeva il caso. La cella è stata
   rifatta perché interrotta, non per il suo esito: l'originale (2 errori su 5, 4 falsi positivi su 6) penalizzava
   «Verice prima», cioè favoriva la correzione. Rifatta: 3 su 5 e 4 su 6. Con l'originale l'esito della regola non cambia
-  (35B: falsi positivi 15/54, errori 118/102). Il record è in `prova2_lunghi/esecuzioni_fallite.jsonl`.
+  (35B: falsi positivi 15/54, errori 118/102). Il record è in `prova2_lunghi/esecuzioni_fallite.jsonl` (non pubblicato).
 - **Serie ripresa.** Dopo la sospensione il processo si è fermato; le ultime 8 celle (35B, d227-d230) e d226 sono del 22/12,
   con lo stesso codice e gli stessi pesi.
 - **Commit nei report.** `impronte.json` e i report indicano `7ab18b5`, ma il codice della 7c era ancora fuori dal commit:

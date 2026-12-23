@@ -1,0 +1,401 @@
+{
+  "track": "suite_a",
+  "modello": "gemma4:e4b",
+  "k": 4,
+  "passati": 5,
+  "totale": 24,
+  "pass_rate_pct": 20.8,
+  "casi": [
+    {
+      "id": "sa01_lru_ttl_cache",
+      "passato": false,
+      "percorso": "rsa",
+      "secondi": 63.14,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 63.14,
+        "impronta_prefisso": "21194c3fab004b02"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa02_intervalli_riunioni",
+      "passato": true,
+      "percorso": "rsa",
+      "secondi": 66.06,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 66.06,
+        "impronta_prefisso": "3efa3d0a523258a8"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa03_dag_topo_cicli",
+      "passato": true,
+      "percorso": "rsa",
+      "secondi": 67.6,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 67.6,
+        "impronta_prefisso": "6fc7becbe2c75110"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa04_semver_risolutore",
+      "passato": false,
+      "percorso": "torneo_parallelo",
+      "secondi": 56.66,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 4,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 56.66,
+        "impronta_prefisso": "4e5446882bcd48fa"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa05_cidr_ipv6_parser",
+      "passato": true,
+      "percorso": "rsa",
+      "secondi": 63.64,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 63.64,
+        "impronta_prefisso": "93f5f77bd271d162"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa06_parser_espressioni",
+      "passato": false,
+      "percorso": "rsa",
+      "secondi": 47.69,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 47.69,
+        "impronta_prefisso": "5a60d71f877d5880"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa07_scaglioni_fiscali_decimal",
+      "passato": false,
+      "percorso": "torneo_parallelo",
+      "secondi": 52.77,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 4,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 52.77,
+        "impronta_prefisso": "f4109289b17c8734"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa08_cron_prossima_esecuzione",
+      "passato": false,
+      "percorso": "rsa",
+      "secondi": 47.21,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 47.21,
+        "impronta_prefisso": "6cfb604504db8eb4"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa09_ini_parser_interpolazione",
+      "passato": false,
+      "percorso": "torneo_parallelo",
+      "secondi": 39.87,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 4,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 39.87,
+        "impronta_prefisso": "a33082ef4d0808b2"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa10_rate_limiter_sliding",
+      "passato": true,
+      "percorso": "rsa",
+      "secondi": 53.22,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 53.22,
+        "impronta_prefisso": "53881b539aa335a4"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa11_dijkstra_vincoli",
+      "passato": false,
+      "percorso": "rsa",
+      "secondi": 63.15,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 63.15,
+        "impronta_prefisso": "8d1fbb80d83d4f5d"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa12_sanitizer_html_subset",
+      "passato": false,
+      "percorso": "rsa",
+      "secondi": 66.49,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 66.49,
+        "impronta_prefisso": "6f04428f721d6c44"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa13_diff_patch_myers_hunks",
+      "passato": false,
+      "percorso": "rsa",
+      "secondi": 55.54,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 55.54,
+        "impronta_prefisso": "2b131a804e6e2fcd"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa14_csv_rfc4180_streaming",
+      "passato": false,
+      "percorso": "torneo_parallelo",
+      "secondi": 58.49,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 4,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 58.49,
+        "impronta_prefisso": "ffe178e42ee6e182"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa15_trie_autocomplete_pesato",
+      "passato": false,
+      "percorso": "rsa",
+      "secondi": 57.49,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 57.49,
+        "impronta_prefisso": "6347f7b5e27b29cc"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa16_json_path_query",
+      "passato": false,
+      "percorso": "torneo_parallelo",
+      "secondi": 55.26,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 4,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 55.26,
+        "impronta_prefisso": "dbd092e45610cd5b"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa17_transazioni_saldo_idempotente",
+      "passato": true,
+      "percorso": "rsa",
+      "secondi": 66.48,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 66.48,
+        "impronta_prefisso": "7755923d7ba6cd35"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa18_regex_glob_matcher",
+      "passato": false,
+      "percorso": "torneo_parallelo",
+      "secondi": 47.55,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 4,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 47.55,
+        "impronta_prefisso": "89ff3e8d1271e322"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa19_unificazione_tipi",
+      "passato": false,
+      "percorso": "rsa",
+      "secondi": 48.59,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 48.59,
+        "impronta_prefisso": "d796fac6a2d59b87"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa20_calendario_ricorrenze",
+      "passato": false,
+      "percorso": "torneo_parallelo",
+      "secondi": 55.24,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 4,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 55.24,
+        "impronta_prefisso": "bf9818bb01ed4d02"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa21_risolutore_soddisfacibilita_2sat",
+      "passato": false,
+      "percorso": "torneo_parallelo",
+      "secondi": 62.33,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 62.33,
+        "impronta_prefisso": "4191f953f97adda9"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa22_compressore_rle_lz77_framing",
+      "passato": false,
+      "percorso": "rsa",
+      "secondi": 66.25,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 66.25,
+        "impronta_prefisso": "33fd7f9de30a9055"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa23_allocatore_memoria_buddy",
+      "passato": false,
+      "percorso": "rsa",
+      "secondi": 55.27,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 5,
+        "chiamate_llm": 5,
+        "token_generati": 10240,
+        "secondi": 55.27,
+        "impronta_prefisso": "617d44cb13b6ac96"
+      },
+      "spill_wddm": false
+    },
+    {
+      "id": "sa24_merkle_tree_prove",
+      "passato": false,
+      "percorso": "torneo_parallelo",
+      "secondi": 38.71,
+      "telemetria": {
+        "regime": "dgpu",
+        "k_parallelo": 4,
+        "candidati_generati": 4,
+        "chiamate_llm": 4,
+        "token_generati": 8192,
+        "secondi": 38.71,
+        "impronta_prefisso": "7f07d5403b3c6589"
+      },
+      "spill_wddm": false
+    }
+  ],
+  "data_utc": "2026-12-23T09:26:51.475672+00:00",
+  "regime": {
+    "regime": "dgpu",
+    "parallelo_consigliato": 8,
+    "max_chiamate_atomiche": null,
+    "dccd_consigliato": true
+  }
+}

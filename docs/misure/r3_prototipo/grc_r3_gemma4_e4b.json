@@ -1,0 +1,70 @@
+{
+  "track": "grc_r3",
+  "modello": "gemma4:e4b",
+  "corretti": 6,
+  "totale": 6,
+  "accuratezza_pct": 100.0,
+  "casi": [
+    {
+      "id": "g01_unita_equivalenti",
+      "atteso": "supportata",
+      "esito": "supportata",
+      "corretto": true,
+      "metodo": "python_simbolico_vincolo",
+      "dccd": false,
+      "secondi": 0.0
+    },
+    {
+      "id": "g02_soglia_allentata",
+      "atteso": "contraddetta",
+      "esito": "contraddetta",
+      "corretto": true,
+      "metodo": "python_simbolico_vincolo",
+      "dccd": false,
+      "secondi": 0.0
+    },
+    {
+      "id": "g03_minimo_indebolito",
+      "atteso": "contraddetta",
+      "esito": "contraddetta",
+      "corretto": true,
+      "metodo": "python_simbolico_vincolo",
+      "dccd": false,
+      "secondi": 0.0
+    },
+    {
+      "id": "g04_direzione_invertita",
+      "atteso": "contraddetta",
+      "esito": "contraddetta",
+      "corretto": true,
+      "metodo": "python_simbolico_vincolo",
+      "dccd": false,
+      "secondi": 0.0
+    },
+    {
+      "id": "g05_omoglifo_id",
+      "atteso": "contraddetta",
+      "esito": "contraddetta",
+      "corretto": true,
+      "metodo": "python_simbolico_id",
+      "dccd": false,
+      "secondi": 0.0
+    },
+    {
+      "id": "g06_soggetto_terzo_prosa",
+      "atteso": "contraddetta",
+      "esito": "contraddetta",
+      "corretto": true,
+      "metodo": "modello",
+      "dccd": true,
+      "secondi": 11.21
+    }
+  ],
+  "data_utc": "2026-12-23T08:27:23.245153+00:00",
+  "regime": {
+    "regime": "dgpu",
+    "parallelo_consigliato": 8,
+    "max_chiamate_atomiche": null,
+    "dccd_consigliato": true
+  }
+}

@@ -142,6 +142,10 @@ def _formatta_genitori_rsa(genitori: list[C.Candidato]) -> str:
 
 # ---------- Torneo R3 per sintesi singolo modulo (HumanEval+ / Suite A) ----------
 
+def _esegui_locale_veloce(file: dict, moduli: list[str], timeout: int = 15) -> dict:
+    return C._esegui_locale(file, moduli, timeout=timeout)
+
+
 def torneo_sintesi(
     motore,
     modello: str,
@@ -163,7 +167,7 @@ def torneo_sintesi(
     `percorso` (`fast_path` | `torneo_parallelo` | `rsa`), `candidati` e `telemetria`."""
     inizio = time.monotonic()
     fn_chat = chiama or motori.chat_completa
-    fn_esegui = esegui or C._esegui_locale
+    fn_esegui = esegui or _esegui_locale_veloce
     regime = hardware.regime_esecuzione(hw or {"ram_gib": 16.0, "gpu": []})
     k = k_parallelo if k_parallelo is not None else max(1, min(8, regime["parallelo_consigliato"]))
 
@@ -388,6 +392,52 @@ def _esegui_suite_repo(sorgenti: dict[str, str], test_esistenti: list[str],
             "riproduttore_ok": riproduttore_ok, "falliti": falliti, "dettaglio": dettagli[:2000]}
 
 
+_RE_FILE_HEADING = re.compile(r"(?:^|\n)[ \t]*(?:#{1,4}|FILE:|\*\*)\s*`?([\w./-]+\.py)`?[^\n]*\n+[ \t]*```(?:python|py)?[^\n]*\n(.*?)^[ \t]*```", re.M | re.S | re.I)
+
+
+def _estrai_modifiche_r3(testo: str, sorgenti: dict[str, str]) -> list[R.Modifica]:
+    """Estrae modifiche con `repo.estrai_modifiche` (CERCA/SOSTITUISCI, FILE_COMPLETO, diff) e,
+    in ripiego deterministico per modelli 4B che emettono blocchi ```python file=... o intestazioni
+    seguite da ```python, mappa solo i file realmente esistenti in `sorgenti`."""
+    mods, _ = R.estrai_modifiche(testo or "")
+    if mods:
+        return mods
+    esistenti = sorted(sorgenti)
+    out: list[R.Modifica] = []
+    visti: set[str] = set()
+
+    # Ripiego 1: blocchi ```python file=<percorso> o prima riga `# file=<percorso>`
+    blocchi, _ = C.blocchi_recintati(testo or "")
+    for intest, corpo in blocchi:
+        if intest and not re.match(r"^(python|py)\b", intest, re.I) and "file" not in intest.lower():
+            continue
+        m_int = re.search(r"file\s*[=:]\s*[\"'`]?([\w./-]+\.py)", intest or "", re.I)
+        nome_grezzo = m_int.group(1) if m_int else ""
+        righe = corpo.splitlines()
+        if not nome_grezzo and righe:
+            m_prima = re.match(r"^\s*#\s*(?:file\s*[=:]\s*)?([\w./-]+\.py)\s*$", righe[0], re.I)
+            if m_prima:
+                nome_grezzo = m_prima.group(1)
+                corpo = "\n".join(righe[1:])
+        if not nome_grezzo:
+            continue
+        reale = R._risolvi_file(nome_grezzo, esistenti)
+        if reale and reale not in visti and corpo.strip():
+            visti.add(reale)
+            out.append(R.Modifica(reale, "", corpo.rstrip() + "\n", completa=True))
+    if out:
+        return out
+
+    # Ripiego 2: intestazione markdown `### app/file.py` seguita da blocco ```python
+    for m in _RE_FILE_HEADING.finditer(testo or ""):
+        reale = R._risolvi_file(m.group(1), esistenti)
+        corpo = m.group(2)
+        if reale and reale not in visti and corpo.strip():
+            visti.add(reale)
+            out.append(R.Modifica(reale, "", corpo.rstrip() + "\n", completa=True))
+    return out
+
+
 def torneo_repo_patch(
     motore,
     modello: str,
@@ -439,9 +489,15 @@ def torneo_repo_patch(
             riproduttore = {"valido": False, "motivo": f"errore generazione riproduttore: {type(e).__name__}"}
 
     # Passo 2: Fan-Out parallelo delle patch candidate sul prefisso condiviso.
+    file_modificabili = [p for p in sorted(sorgenti) if p not in set(test_paths)]
+    elenco_file = ", ".join(file_modificabili) or ", ".join(sorted(sorgenti))
     sistema_patch = (
-        "Proponi una patch minima e precisa per risolvere la richiesta nel repository Python. "
-        "Usa blocchi:\n<<<<<<< CERCA file=<percorso>\n...\n=======\n...\n>>>>>>> SOSTITUISCI"
+        f"Correggi il bug nel repository Python (file sorgenti: {elenco_file}). "
+        "Puoi rispondere usando blocchi:\n"
+        "<<<<<<< CERCA file=<percorso_esatto>\n...\n=======\n...\n>>>>>>> SOSTITUISCI\n"
+        "oppure riscrivendo il file modificato con:\n"
+        "<<<<<<< FILE_COMPLETO file=<percorso_esatto>\n...\n>>>>>>> FINE_FILE\n"
+        "Usa SOLO percorsi reali elencati sopra, mai segnaposto."
     )
     extra_rip = (
         f"\n\nIl fix deve far passare anche questo test riproduttore del bug:\n```python\n{riproduttore['codice']}\n```"
@@ -458,7 +514,7 @@ def torneo_repo_patch(
     chiamate_llm += len(ris_par)
 
     def _valuta_risposta_patch(indice: int, testo: str) -> dict:
-        mods, _ = R.estrai_modifiche(testo or "")
+        mods = _estrai_modifiche_r3(testo or "", sorgenti)
         if not mods:
             return {"indice": indice, "applicata": False, "ok": False, "punteggio": (0, 0, 0, 0),
                     "errore": "nessuna modifica estratta", "nuovi": None, "patch": ""}

@@ -1,0 +1,107 @@
+{
+  "track": "suite_b",
+  "modello": "gemma4:e4b",
+  "k": 4,
+  "passati": 7,
+  "totale": 10,
+  "pass_rate_pct": 70.0,
+  "casi": [
+    {
+      "id": "sb01_src_layout_fatturazione",
+      "passato": true,
+      "applicata": true,
+      "riproduttore_valido": false,
+      "percorso": "torneo_parallelo",
+      "secondi": 23.3,
+      "spill_wddm": false
+    },
+    {
+      "id": "sb02_src_layout_cache_chiavi",
+      "passato": true,
+      "applicata": true,
+      "riproduttore_valido": true,
+      "percorso": "rsa",
+      "secondi": 36.68,
+      "spill_wddm": false
+    },
+    {
+      "id": "sb03_pipeline_config_merge",
+      "passato": true,
+      "applicata": true,
+      "riproduttore_valido": true,
+      "percorso": "torneo_parallelo",
+      "secondi": 21.57,
+      "spill_wddm": false
+    },
+    {
+      "id": "sb04_src_layout_permessi_rbac",
+      "passato": true,
+      "applicata": true,
+      "riproduttore_valido": true,
+      "percorso": "torneo_parallelo",
+      "secondi": 20.02,
+      "spill_wddm": false
+    },
+    {
+      "id": "sb05_parser_log_aggregatore",
+      "passato": true,
+      "applicata": true,
+      "riproduttore_valido": true,
+      "percorso": "torneo_parallelo",
+      "secondi": 27.16,
+      "spill_wddm": false
+    },
+    {
+      "id": "sb06_src_layout_rate_budget",
+      "passato": false,
+      "applicata": true,
+      "riproduttore_valido": true,
+      "percorso": "torneo_parallelo",
+      "secondi": 15.99,
+      "spill_wddm": false
+    },
+    {
+      "id": "sb07_schedulatore_coda_priorita",
+      "passato": false,
+      "applicata": true,
+      "riproduttore_valido": true,
+      "percorso": "torneo_parallelo",
+      "secondi": 17.9,
+      "spill_wddm": false
+    },
+    {
+      "id": "sb08_validatore_percorsi_archivio",
+      "passato": false,
+      "applicata": true,
+      "riproduttore_valido": true,
+      "percorso": "rsa",
+      "secondi": 31.71,
+      "spill_wddm": false
+    },
+    {
+      "id": "sb09_src_layout_grafo_dipendenze",
+      "passato": true,
+      "applicata": true,
+      "riproduttore_valido": true,
+      "percorso": "torneo_parallelo",
+      "secondi": 24.08,
+      "spill_wddm": false
+    },
+    {
+      "id": "sb10_paginatore_cursore_api",
+      "passato": true,
+      "applicata": true,
+      "riproduttore_valido": true,
+      "percorso": "torneo_parallelo",
+      "secondi": 24.71,
+      "spill_wddm": false
+    }
+  ],
+  "data_utc": "2026-12-23T08:31:46.348786+00:00",
+  "regime": {
+    "regime": "dgpu",
+    "parallelo_consigliato": 8,
+    "max_chiamate_atomiche": null,
+    "dccd_consigliato": true
+  }
+}

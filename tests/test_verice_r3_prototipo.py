@@ -203,6 +203,12 @@ def test_torneo_repo_patch_blocca_patch_incompleta_grazie_a_fail_before_fix():
     assert "max(0.0" in esito["nuovi"]["app/sconto.py"]
 
 
+def test_estrai_modifiche_r3_recupera_blocco_python_file():
+    testo = "```python file=app/sconto.py\ndef prezzo_finale(prezzo, sconto_pct):\n    return max(0.0, prezzo)\n```"
+    mods = R3C._estrai_modifiche_r3(testo, REPO_BUGGY)
+    assert len(mods) == 1 and mods[0].file == "app/sconto.py" and mods[0].completa is True
+
+
 # ========================= 3. GRC R3: Risolutore Simbolico, Omoglifi, DCCD e Falsificatore =========================
 
 def test_risolutore_vincoli_comparativi_e_unita():

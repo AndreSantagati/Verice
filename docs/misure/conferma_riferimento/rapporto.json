@@ -1,0 +1,100 @@
+{
+ "conteggi": {
+  "uno": {
+   "oggi": {
+    "coppie": 69,
+    "giuste": 43,
+    "giuste_vecchia_metrica": 44,
+    "approvate_a_torto": 1,
+    "coerenti_approvate": 15,
+    "non_trovate_a_torto": 1,
+    "da_verificare": 24,
+    "passaggio_sbagliato": 0,
+    "quota_passaggio_sbagliato": 0.0,
+    "allarmi_su_coerente": 0,
+    "allarmi_su_distrattore": 0,
+    "risposte_guaste": 0,
+    "chiamate_medie": 1.0,
+    "secondi_medi": 1.3
+   },
+   "ricollega": {
+    "coppie": 69,
+    "giuste": 57,
+    "giuste_vecchia_metrica": 58,
+    "approvate_a_torto": 1,
+    "coerenti_approvate": 15,
+    "non_trovate_a_torto": 1,
+    "da_verificare": 10,
+    "passaggio_sbagliato": 0,
+    "quota_passaggio_sbagliato": 0.0,
+    "allarmi_su_coerente": 0,
+    "allarmi_su_distrattore": 0,
+    "risposte_guaste": 0,
+    "chiamate_medie": 1.22,
+    "secondi_medi": 1.45
+   }
+  },
+  "cinque": {
+   "oggi": {
+    "coppie": 69,
+    "giuste": 33,
+    "giuste_vecchia_metrica": 37,
+    "approvate_a_torto": 2,
+    "coerenti_approvate": 18,
+    "non_trovate_a_torto": 4,
+    "da_verificare": 30,
+    "passaggio_sbagliato": 0,
+    "quota_passaggio_sbagliato": 0.0,
+    "allarmi_su_coerente": 0,
+    "allarmi_su_distrattore": 0,
+    "risposte_guaste": 0,
+    "chiamate_medie": 1.0,
+    "secondi_medi": 1.41
+   },
+   "ricollega": {
+    "coppie": 69,
+    "giuste": 54,
+    "giuste_vecchia_metrica": 60,
+    "approvate_a_torto": 2,
+    "coerenti_approvate": 18,
+    "non_trovate_a_torto": 4,
+    "da_verificare": 6,
+    "passaggio_sbagliato": 2,
+    "quota_passaggio_sbagliato": 0.0385,
+    "allarmi_su_coerente": 1,
+    "allarmi_su_distrattore": 0,
+    "risposte_guaste": 0,
+    "chiamate_medie": 1.36,
+    "secondi_medi": 1.68
+   }
+  }
+ },
+ "confronto_cinque": {
+  "vinte": 21,
+  "perse": 0,
+  "p": 9.5367431640625e-07
+ },
+ "segnalazioni_nuove": {
+  "uno": [
+   14,
+   14
+  ],
+  "cinque": [
+   21,
+   24
+  ]
+ },
+ "senza_fonte": {
+  "coppie": 69,
+  "allarmi_nuovi": 7,
+  "contraddette_oggi": 3,
+  "contraddette_ricollega": 10
+ },
+ "condizioni": {
+  "1_meglio_di_oggi_con_5_evidenze": true,
+  "2_segnalazioni_nuove_giuste_80_per_cento": true,
+  "3_stesse_approvazioni_di_oggi": true,
+  "4_senza_la_fonte_allarmi_nuovi_max_10_per_cento": false
+ },
+ "esito": "non confermato"
+}

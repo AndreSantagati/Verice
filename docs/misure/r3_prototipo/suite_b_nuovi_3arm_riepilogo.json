@@ -1,0 +1,84 @@
+{
+  "data_utc": "2026-12-23T10:52:30.434816+00:00",
+  "sha256_r3_torneo": "709abb83de087f7db5560ad88e0e93e1d0ae6f5f4354430fcce5040e8bf1f941",
+  "sha256_casi": "acda116745ec3d134204c1edaff4cce845ac21997400e0738be117943956e5bd",
+  "totale_record": 60,
+  "modelli": {
+    "qwen3.5:4b": {
+      "n_celle": 60,
+      "bracci": {
+        "r3": {
+          "passati": 31,
+          "totale": 60,
+          "pass_rate_pct": 51.7,
+          "applicate": 44,
+          "tempo_tot_s": 922.6,
+          "tempo_medio_s": 15.38,
+          "per_run": {
+            "run_1": "11/20",
+            "run_2": "9/20",
+            "run_3": "11/20"
+          }
+        },
+        "r3_senza_fbf": {
+          "passati": 29,
+          "totale": 60,
+          "pass_rate_pct": 48.3,
+          "applicate": 51,
+          "tempo_tot_s": 663.4,
+          "tempo_medio_s": 11.06,
+          "per_run": {
+            "run_1": "10/20",
+            "run_2": "9/20",
+            "run_3": "10/20"
+          }
+        },
+        "bare_stesso_budget": {
+          "passati": 26,
+          "totale": 60,
+          "pass_rate_pct": 43.3,
+          "applicate": 51,
+          "tempo_tot_s": 1209.5,
+          "tempo_medio_s": 20.16,
+          "per_run": {
+            "run_1": "8/20",
+            "run_2": "10/20",
+            "run_3": "8/20"
+          }
+        },
+        "bare_pass1": {
+          "passati": 19,
+          "totale": 60,
+          "pass_rate_pct": 31.7,
+          "applicate": 28,
+          "tempo_tot_s": null,
+          "tempo_medio_s": null,
+          "per_run": {
+            "run_1": "6/20",
+            "run_2": "6/20",
+            "run_3": "7/20"
+          }
+        }
+      },
+      "fbf_validi": "57/60",
+      "spill_wddm_r3": 0,
+      "confronti_appaiati": {
+        "r3_vs_r3_senza_fbf": {
+          "solo_a": 13,
+          "solo_b": 11,
+          "p_due_code": 0.83882
+        },
+        "r3_vs_bare_stesso_budget": {
+          "solo_a": 12,
+          "solo_b": 7,
+          "p_due_code": 0.35928
+        },
+        "r3_vs_bare_pass1": {
+          "solo_a": 18,
+          "solo_b": 6,
+          "p_due_code": 0.02266
+        }
+      }
+    }
+  }
+}

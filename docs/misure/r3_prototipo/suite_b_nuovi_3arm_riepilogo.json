@@ -1,8 +1,8 @@
 {
-  "data_utc": "2026-12-23T10:52:30.434816+00:00",
+  "data_utc": "2026-12-23T12:12:53.810782+00:00",
   "sha256_r3_torneo": "709abb83de087f7db5560ad88e0e93e1d0ae6f5f4354430fcce5040e8bf1f941",
   "sha256_casi": "acda116745ec3d134204c1edaff4cce845ac21997400e0738be117943956e5bd",
-  "totale_record": 60,
+  "totale_record": 120,
   "modelli": {
     "qwen3.5:4b": {
       "n_celle": 60,
@@ -77,6 +77,82 @@
           "solo_a": 18,
           "solo_b": 6,
           "p_due_code": 0.02266
+        }
+      }
+    },
+    "gemma4:e4b": {
+      "n_celle": 60,
+      "bracci": {
+        "r3": {
+          "passati": 44,
+          "totale": 60,
+          "pass_rate_pct": 73.3,
+          "applicate": 58,
+          "tempo_tot_s": 1708.4,
+          "tempo_medio_s": 28.47,
+          "per_run": {
+            "run_1": "14/20",
+            "run_2": "16/20",
+            "run_3": "14/20"
+          }
+        },
+        "r3_senza_fbf": {
+          "passati": 45,
+          "totale": 60,
+          "pass_rate_pct": 75.0,
+          "applicate": 59,
+          "tempo_tot_s": 1053.4,
+          "tempo_medio_s": 17.56,
+          "per_run": {
+            "run_1": "16/20",
+            "run_2": "15/20",
+            "run_3": "14/20"
+          }
+        },
+        "bare_stesso_budget": {
+          "passati": 49,
+          "totale": 60,
+          "pass_rate_pct": 81.7,
+          "applicate": 59,
+          "tempo_tot_s": 1807.2,
+          "tempo_medio_s": 30.12,
+          "per_run": {
+            "run_1": "16/20",
+            "run_2": "16/20",
+            "run_3": "17/20"
+          }
+        },
+        "bare_pass1": {
+          "passati": 38,
+          "totale": 60,
+          "pass_rate_pct": 63.3,
+          "applicate": 51,
+          "tempo_tot_s": null,
+          "tempo_medio_s": null,
+          "per_run": {
+            "run_1": "13/20",
+            "run_2": "13/20",
+            "run_3": "12/20"
+          }
+        }
+      },
+      "fbf_validi": "57/60",
+      "spill_wddm_r3": 0,
+      "confronti_appaiati": {
+        "r3_vs_r3_senza_fbf": {
+          "solo_a": 7,
+          "solo_b": 8,
+          "p_due_code": 1.0
+        },
+        "r3_vs_bare_stesso_budget": {
+          "solo_a": 4,
+          "solo_b": 9,
+          "p_due_code": 0.26685
+        },
+        "r3_vs_bare_pass1": {
+          "solo_a": 13,
+          "solo_b": 7,
+          "p_due_code": 0.26318
         }
       }
     }

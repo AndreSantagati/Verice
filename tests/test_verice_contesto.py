@@ -154,7 +154,7 @@ def test_vestito_parte_dal_num_ctx_del_manifest_e_non_scende(tmp_path):
     d.mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps({
         "id": "prova", "nome": "Prova", "descrizione": "x", "versione": "0.1.0", "fascia_minima": "T1",
-        "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "codice", "num_ctx": 16384}),
+        "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "codice", "num_ctx": 16384}),
         encoding="utf-8")
     (d / "plugin.py").write_text(PLUGIN_FINESTRA, encoding="utf-8")
     c = _app(tmp_path, vestiti=base)
@@ -170,7 +170,7 @@ def test_vestito_parte_dal_num_ctx_del_manifest_e_non_scende(tmp_path):
 # ── manifest ──────────────────────────────────────────────────────────────────
 
 BASE = {"id": "prova", "nome": "Prova", "descrizione": "x", "versione": "0.1.0", "fascia_minima": "T1",
-        "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "chat"}
+        "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "chat"}
 
 
 @pytest.mark.parametrize("valore", [True, "16384", 1024, 200_000, 16384.0])

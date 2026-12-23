@@ -96,8 +96,8 @@ CHAT = {"id": "chat", "nome": "Chat", "descrizione": "Conversazione libera con i
             "cosa_fa": "Parli con l'assistente come in una normale chat. Tutto resta sul tuo computer: nessun "
                        "messaggio esce dalla macchina.",
             "quando_usarlo": "Per domande, spiegazioni, riassunti, bozze di testo, idee e domande sui tuoi documenti "
-                             "o cartelle locali (usando i Progetti). Per scrivere programmi, preparare rapporti di "
-                             "rischio o fare controlli di sicurezza ci sono gli strumenti dedicati.",
+                             "o cartelle locali (usando i Progetti). Per preparare o rivedere un rapporto di rischio "
+                             "c'è lo strumento dedicato; altri strumenti si accendono da «Pacchetti».",
             "opzioni": [
                 {"nome": "Allega", "spiegazione": "Aggiungi fino a 3 file (testo, codice, PDF o Word): l'assistente li "
                                                   "legge insieme al messaggio."},
@@ -156,8 +156,6 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
     registro = V.carica(cartella_vestiti, dati / "vestiti", consenti_esterni=vestiti_esterni,
                         ambiente_app=lambda vid: V.AmbienteApp(dati, archivio, dict(opzioni_vestiti.get(vid, {}))))
     alias = registro.alias()
-    categorie = V.raggruppa([{"id": "chat", "categoria": V.CATEGORIA_CHAT}] +
-                            [{"id": v.id, "categoria": v.manifest.get("categoria")} for v in registro.vestiti.values()])
     sessione = Sessione()
     memoria = MemoriaSessione()
 
@@ -178,7 +176,7 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
     ctx = ContestoApp(
         srv=sys.modules[__name__], dati=dati, archivio=archivio, artefatti=artefatti,
         progetti=progetti, impostazioni=impostazioni, remoto=remoto, registro=registro,
-        alias=alias, categorie=categorie, registratore_llm=registratore_llm,
+        alias=alias, registratore_llm=registratore_llm,
         sessione=sessione, memoria=memoria, scopri_motori=scopri_motori, docker=docker,
         rileva_hardware=rileva_hardware, info=info, rileva_kv=rileva_kv, scarica=scarica,
         in_memoria=in_memoria, scarica_memoria=scarica_memoria, calibra=calibra,

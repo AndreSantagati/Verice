@@ -66,6 +66,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             conv = ctx.archivio.leggi(r.conversazione)
         except KeyError:
             raise HTTPException(404, "conversazione inesistente")
+        ctx.esigi_scrivibile(conv)
         testo_utente = (r.testo or "").strip()
         if not testo_utente and not r.allegati and not immagini_motore:
             raise HTTPException(400, "Scrivi un messaggio o allega almeno un file.")
@@ -314,6 +315,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         vestito = ctx.registro.vestiti.get(vid)
         if vestito is None or not vestito.ha("rivedi_ambigui"):
             raise HTTPException(404, "La revisione delle risposte incerte non è disponibile su questo computer.")
+        ctx.esigi_attivo(vestito)
         stato = ctx.stato_di(vestito)
         if stato["stato"] == "bloccato":
             raise HTTPException(409, stato["motivo"])
@@ -321,6 +323,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             conv = ctx.archivio.leggi(r.conversazione)
         except KeyError:
             raise HTTPException(404, "conversazione inesistente")
+        ctx.esigi_scrivibile(conv)
         try:
             percorso, nome, _mime = ctx.artefatti.trova(r.conversazione, r.artefatto)
         except KeyError:

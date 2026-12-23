@@ -89,6 +89,7 @@ def _chat_e_stacca_quando(app, corpo: dict, segnale: threading.Event) -> list:
     return anyio.run(principale)
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 @pytest.mark.parametrize("vid", list(VESTITI))
 def test_ferma_chiude_il_socket_anche_dentro_un_vestito(tmp_path, monkeypatch, vid):
     """Prima il Contesto non portava il controllo dello scheletro: «Ferma» chiudeva la pagina ma
@@ -273,6 +274,7 @@ RISPOSTE = {"codice": RISPOSTA, "pentester": "Piano: verifica SSH.", "vuln_scann
             "ai_pentester": "Non posso aiutarti con questo."}
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 @pytest.mark.parametrize("vid", list(VESTITI))
 def test_il_prompt_troncato_arriva_alla_pagina(tmp_path, monkeypatch, vid):
     """Prima pentester, codice, scanner e ai_pentester scartavano gli avvisi dell'evento di fine
@@ -288,6 +290,7 @@ def test_il_prompt_troncato_arriva_alla_pagina(tmp_path, monkeypatch, vid):
     assert fine["tipo"] == "fine" and fine["avvisi"].count(AVVISO_PROMPT_TRONCATO) == 1
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_ai_pentester_conta_le_sonde_tagliate_invece_di_dire_scrivi_continua(tmp_path, monkeypatch):
     monkeypatch.setattr(AIP, "chat_completa", lambda *a, **k: (
         "Non posso", {"tipo": "fine", "motivo": "length", "avvisi": [AVVISO_RISPOSTA_TAGLIATA]}))
@@ -355,6 +358,7 @@ def test_errore_della_gestione_memoria_finisce_nel_log(tmp_path, monkeypatch, ca
     assert any("gestione della memoria" in r.getMessage() and r.exc_info for r in caplog.records)
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_errore_nella_scelta_del_giudice_finisce_nel_log(tmp_path, monkeypatch, caplog):
     def esploso(*a, **k):
         raise RuntimeError("catalogo guasto")

@@ -285,6 +285,7 @@ def test_chat_con_immagini_le_manda_al_modello_e_salva_solo_metadati(tmp_path, m
     assert storia[-1] == {"role": "user", "content": "E i colori?"}
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_immagini_fuori_da_chat_rifiutate_con_400(tmp_path, monkeypatch):
     _registra(monkeypatch)
     c = _app(tmp_path)
@@ -422,7 +423,7 @@ def test_ragionamento_ignorato_sui_vestiti(tmp_path, monkeypatch):
     d.mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps({
         "id": "prova", "nome": "Prova", "descrizione": "x", "versione": "0.1.0", "fascia_minima": "T1",
-        "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "chat"}), encoding="utf-8")
+        "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "chat"}), encoding="utf-8")
     (d / "plugin.py").write_text(textwrap.dedent('''
         def esegui(c):
             yield {"tipo": "pensiero", "testo": "NON-DEVE-PASSARE " + str(hasattr(c, "ragionamento"))}

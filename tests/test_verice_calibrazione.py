@@ -1180,6 +1180,7 @@ def test_una_calibrazione_alla_volta(tmp_path):
     assert esiti == [200]
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_il_routing_del_server_usa_la_calibrazione_su_disco(tmp_path):
     """`/api/hardware` instrada con la calibrazione letta dalla cartella dati."""
     dati = _dati(tmp_path)

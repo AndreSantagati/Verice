@@ -253,6 +253,7 @@ def test_hardware_rilevato_una_volta_anche_con_richieste_in_parallelo(tmp_path):
     assert risposte == [200] * 4 and len(chiamate) == 1
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_docker_lento_non_blocca_le_altre_rotte(tmp_path, monkeypatch):
     sblocca, dentro = threading.Event(), threading.Event()
 

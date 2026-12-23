@@ -847,6 +847,7 @@ def _eventi(r):
     return [json.loads(x[5:]) for x in r.text.split("\n\n") if x.startswith("data:")]
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_dal_server_path_in_rapida_artefatti_scaricabili_e_titolo(tmp_path, modello):
     base = _scrivi(tmp_path / "mio_repo", REPO)
     prima = _istantanea(base)

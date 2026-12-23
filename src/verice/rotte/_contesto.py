@@ -126,7 +126,6 @@ class ContestoApp:
     remoto: catalogo_remoto.Remoto
     registro: Any
     alias: dict
-    categorie: list
     registratore_llm: RegistratoreLLM
     sessione: Sessione
     memoria: MemoriaSessione
@@ -158,7 +157,65 @@ class ContestoApp:
         if self.sottofondo is None:
             self.sottofondo = Sottofondo(self.lavora_sottofondo, self.posto_sottofondo)
 
+    # ---------- pacchetti: quali strumenti sono accesi ----------
+
+    def attivo(self, v: V.Vestito) -> bool:
+        """L'unico posto che decide se uno strumento è acceso. Si rilegge ogni volta: accendere o spegnere un
+        pacchetto vale subito, senza riavvio."""
+        pacchetto = v.manifest.get("pacchetto")
+        return pacchetto not in V.PACCHETTI_OPZIONALI or self.impostazioni.pacchetto_attivo(pacchetto)
+
+    def vestiti_attivi(self) -> list[V.Vestito]:
+        return [v for v in self.registro.vestiti.values() if self.attivo(v)]
+
+    def spenti(self) -> list[dict]:
+        return [{"id": v.id, "nome": v.manifest["nome"], "pacchetto": v.manifest["pacchetto"]}
+                for v in self.registro.vestiti.values() if not self.attivo(v)]
+
+    def esigi_attivo(self, v: V.Vestito | None) -> None:
+        """409 se lo strumento è spento. Va in ogni rotta che avvia un lavoro o usa uno strumento; leggere,
+        annullare e scaricare restano sempre possibili."""
+        if v is not None and not self.attivo(v):
+            raise HTTPException(409, f"«{v.manifest['nome']}» fa parte del pacchetto "
+                                     f"{V.PACCHETTI[v.manifest['pacchetto']]}, che è spento: accendilo in «Pacchetti».")
+
+    def esigi_scrivibile(self, conv: dict) -> None:
+        """409 se la conversazione è nata con uno strumento spento: si legge, ma non continua, nemmeno in Chat
+        (la storia dell'altro strumento finirebbe nel prompt)."""
+        modo = conv.get("modo")
+        self.esigi_attivo(self.registro.vestiti.get(self.alias.get(modo, modo)))
+
+    def categorie(self) -> list[dict]:
+        return V.raggruppa([{"id": "chat", "categoria": V.CATEGORIA_CHAT}] +
+                           [{"id": v.id, "categoria": v.manifest.get("categoria")} for v in self.vestiti_attivi()])
+
+    def compiti_in_uso(self) -> set[str]:
+        """I compiti per cui serve un modello: la chat e quelli degli strumenti accesi."""
+        return {"chat"} | {c for v in self.vestiti_attivi()
+                           for c in (v.manifest["compito_hardware"], v.manifest.get("modello_secondario")) if c}
+
+    def avviso_pacchetti(self) -> dict | None:
+        """Per chi arriva dalla v0.1: ha conversazioni o messaggi di strumenti ora spenti. None se non ce ne sono
+        o se l'avviso è già stato chiuso."""
+        if self.impostazioni.leggi()["avviso_pacchetti_visto"]:
+            return None
+        di = {v["id"]: v["pacchetto"] for v in self.spenti()}
+        if not di:
+            return None
+        pacchetti, quante = set(), 0
+        for voce in self.archivio.elenco_con_modi():
+            suoi = {di.get(self.alias.get(m, m)) for m in [voce["modo"], *voce["modi_messaggi"]] if isinstance(m, str)} - {None}
+            pacchetti |= suoi
+            quante += bool(suoi)
+        return {"pacchetti": [p for p in V.PACCHETTI_OPZIONALI if p in pacchetti], "conversazioni": quante} if quante else None
+
+    def docker_serve(self) -> bool:
+        return any(v.manifest["richiede_docker"] for v in self.vestiti_attivi())
+
     def docker_stato(self) -> tuple[bool, str]:
+        # Prima di tutto il resto: se nessuno strumento acceso usa Docker, nessuna rotta lo interroga.
+        if not self.docker_serve():
+            return False, "nessuno strumento acceso usa Docker"
         if self.docker is not None:
             return self.docker, "" if self.docker else "Docker non disponibile"
 
@@ -557,6 +614,7 @@ class ContestoApp:
         v = self.registro.vestiti.get(modo)
         if v is None or v.tipo_input != tipo:
             raise HTTPException(400 if tipo == "chat" else 404, f"modo sconosciuto per la {tipo}: {modo}")
+        self.esigi_attivo(v)
         s = self.stato_di(v)
         if s["stato"] == "bloccato":
             raise HTTPException(409, s["motivo"])

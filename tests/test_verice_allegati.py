@@ -226,6 +226,7 @@ def test_chat_con_allegati_testo_vuoto_finestra_e_avviso_troncamento(tmp_path, m
 
 # ── 7. compatibilità con i vestiti chat (vuln_scanner) ────────────────────────
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_allegati_compatibili_con_vestiti_chat(tmp_path):
     c = _app(tmp_path)
     cid1 = c.post("/api/conversazioni", json={"modo": "vuln_scanner"}).json()["id"]

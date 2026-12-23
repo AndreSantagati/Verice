@@ -462,6 +462,7 @@ def test_allegati_ui_chip_invio_rollback_e_layout_responsive(pagina):
         assert trabocco is False, f"trabocco orizzontale a {larghezza}px"
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_ai_pentester_v2_selettori_dal_manifest_senza_trabocco_errori_ne_gergo(pagina):
     """AI Pentester v2 nella Modalità standard: i quattro bottoni della suite e i due del giudice escono dal
     manifest, si premono, non fanno traboccare la pagina a 1280/900/520 px; nessun errore in console (pagina
@@ -539,6 +540,7 @@ def test_ai_pentester_v2_selettori_dal_manifest_senza_trabocco_errori_ne_gergo(p
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_download_sequenziale_artefatti_md_e_json_subito_dopo_fine_senza_refresh(pagina, tmp_path, monkeypatch):
     from verice.vestiti.ai_pentester import pentester as P
 
@@ -739,6 +741,7 @@ def test_progetti_dalla_barra_pannello_file_azioni_chat_senza_trabocco_errori_ne
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_guida_dal_manifest_esempio_nel_messaggio_senza_trabocco_ne_gergo(pagina):
     errori = _ricarica_con_errori(pagina)
     esito = json.loads(pagina.valuta("""(async () => {
@@ -870,7 +873,9 @@ def test_catalogo_online_spento_di_default_solo_in_avanzata_senza_rete_ne_gergo(
       return JSON.stringify({ ricerca: !!document.querySelector("#cerca-hf, .badge-dove"),
                               impostazioni: await api("/api/impostazioni") });
     })()"""))
-    assert esito == {"ricerca": False, "impostazioni": {"aggiornamenti_catalogo_attivi": False}}
+    assert esito == {"ricerca": False, "impostazioni": {
+        "aggiornamenti_catalogo_attivi": False, "pacchetto_sviluppo_attivo": False,
+        "pacchetto_sicurezza_attivo": False, "avviso_pacchetti_visto": False}}
     pagina.valuta("impostaAvanzata(false)")
     assert errori == [], errori
 
@@ -981,6 +986,7 @@ def test_guida_escape_focus_mutua_esclusione_computer_e_doppio_clic_progetto(pag
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_banner_in_progetto_si_aggiorna_su_vestito_escluso(pagina):
     esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
       await api("/api/progetti", { method: "POST", body: JSON.stringify({ nome: "Alfa" }) });
@@ -1056,6 +1062,7 @@ def test_titolo_residuo_non_distrugge_rinomina_e_si_abortisce_su_secondo_invio(p
 
 # ── Programmatore v2: «Analisi repo», guida con PATH: e analisi dalla pagina ─────────────────
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_programmatore_analisi_repo_selettore_guida_e_risposta_senza_trabocco_errori_ne_gergo(pagina, tmp_path,
                                                                                             monkeypatch):
     """Il terzo valore «Analisi repo» esce dal manifest e si preme; la guida di Programmatore mostra le tre
@@ -1243,6 +1250,7 @@ def test_progetto_cartella_locale_nel_modale_senza_gergo_ne_trabocco(pagina, tmp
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_barra_senza_documenti_e_vecchia_conversazione_documenti_in_chat(pagina):
     from verice.conversazioni import Archivio
 
@@ -1292,6 +1300,7 @@ def test_barra_senza_documenti_e_vecchia_conversazione_documenti_in_chat(pagina)
 
 # ── Rifiniture di Chat per v0.1: «Ragionamento» e immagini per i modelli che vedono ─────────────
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_ragionamento_interruttore_solo_in_chat_blocco_chiuso_escapato_e_ricaricato(pagina, monkeypatch):
     """L'interruttore c'è solo in Chat, spento di default e ricordato; il ragionamento arriva in un
     <details class="pensiero"> chiuso sopra la risposta, escapato, e torna uguale riaprendo la chat."""
@@ -1348,6 +1357,7 @@ def test_ragionamento_interruttore_solo_in_chat_blocco_chiuso_escapato_e_ricaric
 PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_immagini_chip_miniatura_rimozione_incolla_invio_e_badge_senza_errori(pagina, monkeypatch):
     """Due immagini e un file camuffato: due chip con miniatura, il falso rifiutato con una nota; × ne toglie
     una; un incolla aggiunge uno screenshot; l'invio manda le immagini, la bolla mostra solo nome e
@@ -1473,6 +1483,7 @@ def test_ragionamento_chiusura_orfana_sposta_il_testo_nel_blocco(pagina, monkeyp
 
 # ── Giro 2 UX: benvenuto del vestito, tema Chiaro/Scuro/Sistema, layout nei due temi ──────────────
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_benvenuto_carte_dal_manifest_compilano_senza_inviare_e_spariscono_dopo_invio(pagina):
     """Schermata vuota: titolo, descrizione e carte di avvio rapido prese da guida.esempi del vestito
     attivo; un clic scrive l'esempio nella casella con il fuoco pronto, senza inviare; cambiando
@@ -2761,6 +2772,7 @@ def _senza_trabocchi_nei_due_temi(pagina, selettori: str):
         pagina.valuta("impostaTema('sistema')")
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_rivedi_solo_gli_ambigui_appare_si_preme_e_sparisce_a_revisione_finita(pentester_finto, pagina):
     """AI Pentester in Modalità standard: con una prova «da rivedere» la bolla offre «Rivedi solo gli
     ambigui (1)»; il clic avvia la revisione (pulsante disabilitato, una sola riga di avanzamento) e al
@@ -2818,6 +2830,7 @@ def test_rivedi_solo_gli_ambigui_appare_si_preme_e_sparisce_a_revisione_finita(p
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_riprova_in_approfondita_dopo_una_rapida_senza_test_superati(docker_acceso, pagina):
     """Programmatore · Rapida che finisce con 0 test superati: la bolla offre «Riprova in Approfondita»
     a un clic; premerlo sposta il selettore su Approfondita e rimanda la stessa richiesta, e la nuova
@@ -2872,6 +2885,7 @@ def test_riprova_in_approfondita_dopo_una_rapida_senza_test_superati(docker_acce
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_riprova_con_automatico_solo_se_il_modello_era_forzato(docker_acceso, pagina):
     """Modalità avanzata con un modello scelto a mano diverso dallo specialista: accanto a «Riprova in
     Approfondita» compare «Riprova con Automatico», e premerlo riporta il selettore su Automatico e
@@ -3172,6 +3186,7 @@ def test_primo_avvio_standard_tre_opzioni_senza_gergo_ne_trabocchi(pc_nuovo, pag
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_console_grafo_sicurezza_filtri_ricevute_xss_avanzata_e_layout(pagina, monkeypatch):
     """Fase 3A: modulo verice_grafo_sicurezza.js senza errori console, apertura pannello «Esplora grafo
     sicurezza» (live e dopo ricarica), filtri severità e multi-motore, espansione ricevute, catene
@@ -3403,6 +3418,7 @@ def test_audit_llm_solo_avanzata_xss_dialog_svuota_e_layout(pagina, verice):
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_grafo_sicurezza_console_pentester_e_ai_pentester_xss_e_layout(pagina, verice, monkeypatch):
     """Suite Cybersecurity unificata: la console «Esplora grafo sicurezza» si apre e rende
     senza errori console, XSS-safe e senza trabocchi (1280/900/520 px, Chiaro e Scuro) sui

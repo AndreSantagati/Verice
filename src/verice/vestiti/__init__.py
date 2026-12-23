@@ -68,6 +68,10 @@ NUM_CTX_MIN, NUM_CTX_MAX = 2048, 131072
 CATEGORIA_DEFAULT = "Altro"
 CATEGORIA_CHAT = "Generale"
 MAX_CATEGORIA = 24
+# Pacchetti: «documenti» è sempre acceso, gli altri si accendono dalle impostazioni
+# (`pacchetto_<id>_attivo`, vedi ContestoApp.attivo). Il nome è quello che legge l'utente.
+PACCHETTI = {"documenti": "Documenti", "sviluppo": "Sviluppo", "sicurezza": "Sicurezza"}
+PACCHETTI_OPZIONALI = ("sviluppo", "sicurezza")
 MAX_BYTE_MANIFEST = 64 * 1024
 # Scelte per messaggio dichiarate nel manifest (selettori compatti accanto all'invio).
 MAX_OPZIONI_MESSAGGIO = 4
@@ -335,6 +339,8 @@ def valida_manifest(dati, nome_cartella: str) -> dict:
         c = dati["categoria"]
         if not isinstance(c, str) or not c.strip() or len(c) > MAX_CATEGORIA or c != c.strip():
             raise ErroreManifest(f"«categoria» dev'essere un testo di 1-{MAX_CATEGORIA} caratteri senza spazi ai bordi")
+    if "pacchetto" in dati and (not isinstance(dati["pacchetto"], str) or dati["pacchetto"] not in PACCHETTI):
+        raise ErroreManifest(f"«pacchetto» fra {', '.join(PACCHETTI)}")
     if "num_ctx" in dati:
         n = dati["num_ctx"]
         if not isinstance(n, int) or isinstance(n, bool) or not NUM_CTX_MIN <= n <= NUM_CTX_MAX:
@@ -457,6 +463,9 @@ def _importa(cartella: Path, vid: str, interno: bool):
 
 def _carica_uno(cartella: Path, origine: str, ambiente_app, interno: bool) -> Vestito:
     manifest = leggi_manifest(cartella)
+    # Un vestito esterno senza pacchetto resta visibile: l'utente l'ha già acceso con VERICE_VESTITI_ESTERNI=1.
+    if origine == "interno" and "pacchetto" not in manifest:
+        raise ErroreManifest(f"manca «pacchetto»: un vestito interno ne dichiara uno fra {', '.join(PACCHETTI)}")
     if not (cartella / "plugin.py").is_file():
         raise ErroreManifest("manca plugin.py")
     modulo = _importa(cartella, manifest["id"], interno)

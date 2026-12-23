@@ -88,6 +88,11 @@ class Archivio:
             return json.loads(p.read_text(encoding="utf-8"))
 
     def elenco(self) -> list[dict]:
+        return [{k: x for k, x in v.items() if k != "modi_messaggi"} for v in self.elenco_con_modi()]
+
+    def elenco_con_modi(self) -> list[dict]:
+        """Le voci di elenco() con in più «modi_messaggi»: gli strumenti che hanno scritto i messaggi, che
+        possono essere diversi da quello con cui la conversazione è nata."""
         voci = []
         with self._lock:
             file = list(self.cartella.glob("*.json"))
@@ -103,7 +108,10 @@ class Archivio:
                         continue
                     c = json.loads(p.read_text(encoding="utf-8"))
                     pid = c.get("progetto_id")
+                    messaggi = c.get("messaggi") if isinstance(c.get("messaggi"), list) else []
+                    modi = {m["modo"] for m in messaggi if isinstance(m, dict) and isinstance(m.get("modo"), str)}
                     voce = {"id": c["id"], "titolo": c.get("titolo", ""), "modo": c.get("modo", "chat"),
+                            "modi_messaggi": sorted(modi),
                             "aggiornata": c.get("aggiornata", ""),
                             "progetto_id": pid if isinstance(pid, str) and _ID_VALIDO.fullmatch(pid) else None,
                             "titolo_manuale": bool(c.get("titolo_manuale"))}

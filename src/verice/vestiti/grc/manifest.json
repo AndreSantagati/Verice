@@ -1,5 +1,6 @@
 {
   "id": "grc",
+  "pacchetto": "documenti",
   "categoria": "Compliance",
   "nome": "Rapporto di rischio",
   "descrizione": "Valutazione del rischio sui tuoi documenti (NIST SP 800-30, ISO/IEC 27005, OWASP, DO-326A o una tua metodologia), da creare o da rivedere, con citazioni letterali",

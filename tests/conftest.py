@@ -14,12 +14,21 @@ if _SRC not in sys.path:
 
 import pytest
 
-from verice import sottofondo
+from verice import impostazioni, sottofondo
 
 # Le prove in sottofondo partono dopo un minuto senza chiamate: in una suite che dura di più partirebbero
 # davvero, verso l'Ollama della macchina. Qui e non in una fixture: vale anche per le app create da fixture di
 # modulo. I test del sottofondo passano la loro attesa.
 sottofondo.ATTESA = float("inf")
+
+
+@pytest.fixture
+def pacchetti_attivi(monkeypatch):
+    """Sviluppo e Sicurezza accesi, come dopo i due interruttori di «Pacchetti»: per le prove dei loro strumenti.
+    Le altre girano con i predefiniti veri, cioè spenti. Vale anche per le app già create da fixture di modulo:
+    le impostazioni si rileggono a ogni richiesta."""
+    for p in ("sviluppo", "sicurezza"):
+        monkeypatch.setitem(impostazioni.PREDEFINITE, f"pacchetto_{p}_attivo", True)
 
 
 @pytest.fixture(autouse=True)

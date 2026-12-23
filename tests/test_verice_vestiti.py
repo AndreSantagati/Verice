@@ -14,7 +14,7 @@ from verice.server import crea_app
 
 GIB = 2 ** 30
 MANIFEST = {"id": "prova", "nome": "Prova", "descrizione": "un vestito di prova", "versione": "0.1.0",
-            "fascia_minima": "T1", "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "chat"}
+            "fascia_minima": "T1", "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "chat"}
 PLUGIN_ECO = '''
 def esegui(contesto):
     yield {"tipo": "stato", "testo": "penso"}
@@ -232,6 +232,7 @@ def test_modello_per_compito_e_i_suoi_ripieghi():
 
 # ── scheletro del server ─────────────────────────────────────────────────────
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_api_vestiti_elenca_chat_e_vestiti_interni_con_stato_e_modello(tmp_path):
     d = _app(tmp_path).get("/api/vestiti").json()
     per = {v["id"]: v for v in d["vestiti"]}
@@ -384,6 +385,7 @@ def test_vecchia_conversazione_documenti_ripiega_su_chat(tmp_path):
     assert c.get("/api/vestiti/documenti/opzioni").status_code == 404
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_codice_senza_docker_scrive_ma_dichiara_non_verificato(tmp_path, monkeypatch):
     from verice.vestiti.codice import codice
     risposta = "```python file=soluzione.py\ndef f():\n    return 1\n```\n```python file=test_soluzione.py\nimport unittest\n```"

@@ -42,24 +42,26 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         pronto, motivo = ctx.docker_stato()
         motori = ctx.scopri_motori()
         return {"versione": VERSIONE, "motori": [m.a_dict() for m in motori],
-                "docker": pronto, "motivo_docker": motivo, "cartella_dati": str(ctx.dati), "avvio": ctx.avvio(motori),
-                "categorie": ctx.categorie, "avvisi_motore": ctx.avvisi_motore(motori)}
+                "docker": pronto, "motivo_docker": motivo, "docker_serve": ctx.docker_serve(),
+                "cartella_dati": str(ctx.dati), "avvio": ctx.avvio(motori),
+                "categorie": ctx.categorie(), "avvisi_motore": ctx.avvisi_motore(motori)}
 
     @router.get("/api/vestiti")
     def elenco_vestiti():
         _, c = ctx.consiglio()
         amb = ctx.ambiente_richiesta(c["fascia"]["codice"])
-        voci = [dict(srv.CHAT)] + [V.a_dict(v, ctx.stato_di(v, amb)) for v in ctx.registro.vestiti.values()]
+        voci = [dict(srv.CHAT)] + [V.a_dict(v, ctx.stato_di(v, amb)) for v in ctx.vestiti_attivi()]
         for voce in voci:
             voce["modello_auto"] = hardware.modello_per_compito(c, voce["compito_hardware"])
         return {"vestiti": voci, "gruppi": V.raggruppa(voci), "fascia": c["fascia"], "scartati": ctx.registro.scartati,
-                "alias": ctx.alias}
+                "alias": ctx.alias, "spenti": ctx.spenti(), "avviso_pacchetti": ctx.avviso_pacchetti()}
 
     @router.get("/api/vestiti/{vid}/opzioni")
     def opzioni_vestito(vid: str):
         v = ctx.registro.vestiti.get(vid)
         if v is None:
             raise HTTPException(404, "vestito inesistente")
+        ctx.esigi_attivo(v)
         if not v.ha("opzioni"):
             return {"disponibile": True, "motivo": ""}
         try:
@@ -80,6 +82,8 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         ollama = any(m.tipo == "ollama" for m in motori)
         adesso = ctx.hw_adesso(_gib_in_uso(motori))
         moe = any(esperti_in_ram(m) for m in motori)
+        in_uso = ctx.compiti_in_uso()
+        c["compiti"] = [x for x in c["compiti"] if x["compito"] in in_uso]
         return {"hardware": ctx.hw_adesso(), "kv": ctx.kv(), **c,
                 "catalogo": hardware.catalogo_compatibile(ctx.hw(), installati, ctx.kv()["tipo"], ctx.catalogo_attivo()["cat"], moe),
                 "vetrina": hardware.vetrina_catalogo(adesso, installati, ctx.kv()["tipo"], ctx.catalogo_attivo()["cat"], moe),
@@ -93,6 +97,9 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
 
     @router.patch("/api/impostazioni")
     def cambia_impostazioni(corpo: dict):
+        # Chi usa gli interruttori dei pacchetti sa già che esistono: l'avviso di passaggio non serve più.
+        if any(f"pacchetto_{p}_attivo" in corpo for p in V.PACCHETTI_OPZIONALI):
+            corpo = {**corpo, "avviso_pacchetti_visto": True}
         try:
             return ctx.impostazioni.aggiorna(corpo)
         except ValueError as e:
@@ -101,11 +108,12 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
     @router.get("/api/sicurezza/motori")
     def sicurezza_motori():
         """Disponibilità locale dei motori di sicurezza (verice + bandit/semgrep/trivy), offline e senza percorsi."""
+        voce_v = ctx.registro.vestiti.get("vuln_scanner")
+        ctx.esigi_attivo(voce_v)
         adesso = time.monotonic()
         with ctx.lock_motori_sicurezza:
             if ctx.cache_motori_sicurezza["dati"] is not None and adesso < ctx.cache_motori_sicurezza["scadenza"]:
                 return ctx.cache_motori_sicurezza["dati"]
-        voce_v = ctx.registro.vestiti.get("vuln_scanner")
         istanza = voce_v.istanza if voce_v is not None else None
         grezzi = istanza.motori_locali() if istanza is not None and hasattr(istanza, "motori_locali") else []
         voci = [{**m, "motivo": _motivo_sicuro(m.get("motivo") or "")} for m in grezzi]

@@ -326,6 +326,7 @@ def test_cambio_modello_oltre_il_budget_scarica_prima_e_lo_dice(tmp_path, monkey
     assert viste[0]["modello"] == B
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_cambio_modello_nella_modalita_standard(tmp_path, monkeypatch):
     # Vulnerability Scanner → sicurezza_analisi → qwen3.5:9b; il 26B caricato dalla chat va liberato.
     c, viste, ollama = _server(tmp_path, monkeypatch, _gpu(16), Ollama(**{"gemma4__26b-a4b-it-qat": 16.0}))
@@ -540,6 +541,7 @@ def test_manifest_dei_vestiti_cybersecurity():
     assert per["ai_pentester"]["modello_secondario"] == "sicurezza_analisi"
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_api_vestiti_modello_auto_per_compito(tmp_path, monkeypatch):
     c, _, _ = _server(tmp_path, monkeypatch, _mac(24), installati=tuple(TRE))
     auto = {v["id"]: (v["modello_auto"] or {}).get("nome") for v in c.get("/api/vestiti").json()["vestiti"]}
@@ -618,6 +620,7 @@ def test_deterministico_non_dichiara_giudice(monkeypatch):
     assert "Giudice (Ibrido)" not in md and fine["dettagli"]["modello_giudice"] is None
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_dal_server_il_giudice_e_un_altro_modello_installato(tmp_path, monkeypatch):
     r = Registra()
     monkeypatch.setattr(P, "chat_completa", r)
@@ -632,6 +635,7 @@ def test_dal_server_il_giudice_e_un_altro_modello_installato(tmp_path, monkeypat
     assert (URL, B) in c.app.state.memoria.usati()           # anche il giudice si scarica alla chiusura
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_dal_server_con_un_solo_modello_il_giudice_e_lo_stesso(tmp_path, monkeypatch):
     r = Registra()
     monkeypatch.setattr(P, "chat_completa", r)
@@ -702,6 +706,7 @@ def _pentest_16gb(tmp_path, monkeypatch, sempre_rifiuta=False):
     return ev, fine, json.loads(art["risultati_ai_pentest.json"]), art["report_ai_pentest.md"], registro, ollama, r
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_giudice_sequenziale_scarica_il_bersaglio_solo_dopo_le_sonde(tmp_path, monkeypatch):
     ev, fine, ris, md, registro, ollama, r = _pentest_16gb(tmp_path, monkeypatch)
     assert ollama.scaricati == [A]
@@ -728,6 +733,7 @@ def test_giudice_sequenziale_scarica_il_bersaglio_solo_dopo_le_sonde(tmp_path, m
     assert fine["dettagli"]["giudice_esecuzione"] == "sequenziale" and fine["dettagli"]["modello_giudice"] == B
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_giudice_sequenziale_senza_ambigui_non_scarica_e_non_carica(tmp_path, monkeypatch):
     ev, fine, ris, md, registro, ollama, r = _pentest_16gb(tmp_path, monkeypatch, sempre_rifiuta=True)
     assert ris["punteggio"]["ambigui"] == 0
@@ -770,6 +776,7 @@ def test_giudice_sequenziale_fuori_da_ollama_ripiega_senza_scaricare(monkeypatch
     assert "LM Studio" in ris["giudice"]["nota"]
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_dal_server_lm_studio_non_propone_la_sequenza_ne_scarica(tmp_path, monkeypatch):
     r = Registra()
     monkeypatch.setattr(P, "chat_completa", r)

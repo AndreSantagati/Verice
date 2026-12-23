@@ -166,7 +166,7 @@ def test_il_plugin_passa_la_modalita_dalle_opzioni(monkeypatch):
 # ── manifest e scheletro ──────────────────────────────────────────────────────
 
 MANIFEST = {"id": "prova", "nome": "Prova", "descrizione": "x", "versione": "0.1.0", "fascia_minima": "T1",
-            "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "chat"}
+            "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "chat"}
 OPZIONE = {"id": "tono", "nome": "Tono", "predefinito": "breve",
            "valori": [{"id": "breve", "nome": "Breve", "aiuto": "Risposte corte"}, {"id": "lungo", "nome": "Lungo"}]}
 
@@ -258,6 +258,7 @@ def test_api_passa_al_vestito_solo_le_opzioni_dichiarate(tmp_path):
                                      "opzioni": "approfondita"}).status_code == 422
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 @pytest.mark.parametrize("modalita,generazioni,etichetta", [(None, 1, "Rapida"), ("rapida", 1, "Rapida"),
                                                             ("approfondita", 3, "Approfondita · 3 candidati"),
                                                             ("turbo", 1, "Rapida")])
@@ -362,6 +363,7 @@ def test_nessun_rilancio_senza_la_verifica(modello):
     assert fine["dettagli"]["verificato"] is False and "rilancio_consigliato" not in fine["dettagli"]
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_rilancio_dal_server_in_standard_senza_modello_consigliato(tmp_path, monkeypatch, modello):
     """Modalità standard: il modello lo sceglie Verice, quindi non c'è nessun «torna all'automatico»."""
     modello()
@@ -376,6 +378,7 @@ def test_rilancio_dal_server_in_standard_senza_modello_consigliato(tmp_path, mon
     assert salvato["dettagli"]["rilancio_consigliato"]["superati"] == 0
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_rilancio_dal_server_consiglia_lo_specialista_se_il_modello_e_forzato(tmp_path, monkeypatch, modello):
     """Modalità avanzata con un modello scelto a mano diverso dallo specialista del codice: il
     rilancio offre anche di tornare alla scelta automatica."""

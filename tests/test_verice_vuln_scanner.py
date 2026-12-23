@@ -547,6 +547,7 @@ def _eventi(r):
     return [json.loads(x[5:]) for x in r.text.split("\n\n") if x.startswith("data:")]
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 @pytest.mark.parametrize("opzioni,etichetta,chiamate", [(None, "Auto · Solo regole", False),
                                                          ({"analisi": "con_ia", "ambito": "codice"}, "Codice · Con IA", True),
                                                          ({"analisi": "tutto", "ambito": "x"}, "Auto · Solo regole", False)])
@@ -916,6 +917,7 @@ def test_percorso_relativo_inesistente_mai_falso_esito_pulito(tmp_path, libreria
     assert not any("Nessun problema trovato" in (e.get("testo") or "") for e in ev) and not m.chiamate
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_percorso_relativo_dal_server_titolo_e_file_letto(tmp_path, monkeypatch):
     _cartella_vulnerabile(tmp_path / "src" / "verice")
     (tmp_path / "src" / "verice" / "app.py").rename(tmp_path / "src" / "verice" / "locale.py")

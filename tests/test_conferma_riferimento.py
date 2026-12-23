@@ -49,7 +49,7 @@ def _modello(ricollega_giusto=True):
         testo = messaggi[-1]["content"]
         fonte = next(f for b, f in fonti.items() if b in testo)
         righe = [r for r in testo.splitlines() if r.startswith("[E")]
-        riga = next(r for r in righe if (fonte in r) == ricollega_giusto or len(righe) == 1)
+        riga = next((r for r in righe if (fonte in r) == ricollega_giusto), righe[0])
         return json.dumps({"id_evidenza": riga[1:3], "valore_fonte": riga.split("): ", 1)[1]}), {"motivo": "stop"}
     return fn
 
@@ -105,24 +105,54 @@ def test_giro_completo_i_falsi_allarmi_fanno_cadere_la_precisione(cartella):
     testo = C.rapporto(cartella)
     assert "Esito: non confermato" in testo and "NO: 2_segnalazioni" in testo and R.BRACCI[-1] == "schema_esito_prima"
     righe = (cartella / "esecuzioni.jsonl").read_text(encoding="utf-8").splitlines()
-    assert len(righe) == 1 + 69 * 2
+    assert len(righe) == 1 + 69 * 3 and "allarmi nuovi 69 su 69" in testo
     C.misura(cartella, motore=Motore(), fn=lambda *a, **k: ("ok", {}))          # già completa: non rifà niente
     assert (cartella / "esecuzioni.jsonl").read_text(encoding="utf-8").splitlines() == righe
 
 
-def _righe(giuste, sbagliate, lontane=0):
-    niente, coppie, righe = {"esito": "da_verificare", "id": None, "chiamate": [0], "tempo_s": 1.0}, {}, []
+NIENTE = {"esito": "da_verificare", "id": None, "chiamate": [0], "tempo_s": 1.0}
+
+
+def _righe(giuste, sbagliate, lontane=0, senza=0, tipo="coerente"):
+    coppie, righe = {}, []
     for i in range(giuste + sbagliate + lontane + 20):
-        coppie[f"c{i}"] = {"id": f"c{i}", "clausola": f"c{i}", "etichetta": "errore" if i < giuste or i >= giuste + sbagliate else "coerente"}
+        coppie[f"c{i}"] = {"id": f"c{i}", "clausola": f"c{i}", "etichetta": "errore" if i < giuste or i >= giuste + sbagliate else tipo}
         segnala = i < giuste + sbagliate + lontane
         ident = "E1" if i < giuste + sbagliate else "E2"
-        for cond in R.CONDIZIONI:
-            ric = {**niente, "esito": "contraddetta", "id": ident} if segnala else niente
-            righe.append({"condizione": cond, "coppia": f"c{i}", "oro": "E1", "bracci": {"oggi": niente, "ricollega": ric}})
+        for cond in C.CONDIZIONI:
+            allarme = segnala if cond != "senza" else i < senza
+            ric = {**NIENTE, "esito": "contraddetta", "id": ident} if allarme else NIENTE
+            righe.append({"condizione": cond, "coppia": f"c{i}", "oro": "" if cond == "senza" else "E1",
+                          "bracci": {"oggi": NIENTE, "ricollega": ric}})
     return righe, coppie
 
 
 @pytest.mark.parametrize("casi,esito", [((14, 1), "confermato"), ((12, 3), "confermato"), ((11, 4), "non confermato"),
-                                        ((11, 0, 4), "non confermato"), ((7, 0), "non conclusivo"), ((0, 0), "non conclusivo")])
+                                        ((11, 0, 4), "non confermato"), ((7, 0), "non conclusivo"), ((0, 0), "non conclusivo"),
+                                        ((14, 1, 0, 3), "confermato"), ((14, 1, 0, 4), "non confermato"),
+                                        ((11, 4, 0, 0, "non_riferibile"), "non confermato")])
 def test_regola(casi, esito):
     assert C.applica_regola(*_righe(*casi))["esito"] == esito
+
+
+def test_contraddire_una_bozza_che_parla_d_altro_non_e_mai_giusto():
+    r = {"esito": "contraddetta", "id": "E1"}
+    assert R.giusta(r, "non_riferibile", "E1") and not C.giusta(r, "non_riferibile", "E1")
+    assert C.giusta(r, "errore", "E1") and C.giusta({"esito": "non_trovata", "id": None}, "non_riferibile", "E1")
+
+
+def test_chi_non_approva_piu_le_coerenti_non_passa():
+    righe, coppie = _righe(14, 1)
+    coppie["c30"]["etichetta"] = "coerente"
+    for r in righe:
+        if r["coppia"] == "c30" and r["condizione"] != "senza":
+            r["bracci"]["oggi"] = {**NIENTE, "esito": "supportata", "id": "E1"}
+    d = C.applica_regola(righe, coppie)
+    assert not d["condizioni"]["3_stesse_approvazioni_di_oggi"] and d["esito"] == "non confermato"
+
+
+def test_senza_la_fonte_restano_cinque_evidenze_e_manca_quella_giusta():
+    fonti = C.tutte()
+    for c in fonti:
+        ev, oro, clausole = C.evidenze(c, fonti, "senza")
+        assert len(ev) == 5 and oro == "" and c["clausola"] not in clausole

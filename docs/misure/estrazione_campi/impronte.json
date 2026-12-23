@@ -1,0 +1,11 @@
+{
+ "versione": 1,
+ "congelata_il": "2026-12-23",
+ "algoritmo": "SHA-256 dei byte del file, UTF-8 con fine riga LF",
+ "file": {
+  "README.md": "9ffb2b0414a412d0f4f2c6f03619fb64d39f4bfbc2dada249394bfd573fe7782",
+  "coppie.json": "d5aadc20c35f312cd8ac78235fc00bcb6246fa15e1864315793a2a1496bd673d",
+  "sviluppo.json": "3a3c52470f99f3ac7426c99b922d6297807ad349274acef3d97ddfe4f33b83e6",
+  "controllo_cieco.md": "61825c7a0956e5e3a3dfa43d0030633796d8fe556a65cac885b40cec656d33f9"
+ }
+}

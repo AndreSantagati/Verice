@@ -1,0 +1,147 @@
+{
+ "versione": 1,
+ "data": "2026-12-23",
+ "descrizione": "20 coppie inventate, solo per sviluppare prompt e codice. Non entrano nei risultati. S01-S13 vengono dalla prova del comparatore R3 del 2026-12-23.",
+ "coppie": [
+  {
+   "id": "S01",
+   "bozza": "La password scade dopo 90 giorni.",
+   "fonte": "La password scade dopo 60 giorni.",
+   "etichetta": "errore",
+   "tipo": "E1"
+  },
+  {
+   "id": "S02",
+   "bozza": "I log sono conservati per 12 mesi.",
+   "fonte": "I log sono conservati per almeno 6 mesi.",
+   "etichetta": "errore",
+   "tipo": "E1"
+  },
+  {
+   "id": "S03",
+   "bozza": "Notifica al CSIRT entro 24 ore.",
+   "fonte": "Notifica al Garante entro 72 ore.",
+   "etichetta": "non_riferibile",
+   "tipo": "N2"
+  },
+  {
+   "id": "S04",
+   "bozza": "Notifica incidente entro 24 ore dalla scoperta.",
+   "fonte": "Notifica incidente entro 72 ore dalla chiusura.",
+   "etichetta": "non_riferibile",
+   "tipo": "N2"
+  },
+  {
+   "id": "S05",
+   "bozza": "Le patch critiche sono applicate entro 3 giorni.",
+   "fonte": "Le patch critiche sono applicate entro 7 giorni.",
+   "etichetta": "errore",
+   "tipo": "E1"
+  },
+  {
+   "id": "S06",
+   "bozza": "La MFA usa 3 fattori.",
+   "fonte": "La MFA usa almeno 2 fattori.",
+   "etichetta": "errore",
+   "tipo": "E1"
+  },
+  {
+   "id": "S07",
+   "bozza": "Backup dei database conservati per 30 giorni.",
+   "fonte": "Backup delle postazioni conservati per 90 giorni.",
+   "etichetta": "non_riferibile",
+   "tipo": "N2"
+  },
+  {
+   "id": "S08",
+   "bozza": "Patch dei server entro 7 giorni.",
+   "fonte": "Patch dei firewall entro 30 giorni.",
+   "etichetta": "non_riferibile",
+   "tipo": "N2"
+  },
+  {
+   "id": "S09",
+   "bozza": "Passphrase di almeno 20 caratteri.",
+   "fonte": "Passphrase di almeno 16 caratteri.",
+   "etichetta": "errore",
+   "tipo": "E1"
+  },
+  {
+   "id": "S10",
+   "bozza": "È vietato conservare i log oltre 30 giorni.",
+   "fonte": "I log vanno conservati almeno 30 giorni.",
+   "etichetta": "errore",
+   "tipo": "E3"
+  },
+  {
+   "id": "S11",
+   "bozza": "Revoca accessi entro 4 ore.",
+   "fonte": "Revoca accessi entro un giorno.",
+   "etichetta": "errore",
+   "tipo": "E1"
+  },
+  {
+   "id": "S12",
+   "bozza": "Ripristino dei sistemi di produzione entro 4 ore.",
+   "fonte": "Ripristino dei sistemi di test entro 48 ore.",
+   "etichetta": "non_riferibile",
+   "tipo": "N2"
+  },
+  {
+   "id": "S13",
+   "bozza": "Blocco account dopo 5 tentativi.",
+   "fonte": "Blocco account dopo al massimo 5 tentativi.",
+   "etichetta": "errore",
+   "tipo": "E3"
+  },
+  {
+   "id": "S14",
+   "bozza": "La sessione si blocca dopo 60 minuti di inattività.",
+   "fonte": "La sessione si blocca dopo un'ora di inattività.",
+   "etichetta": "coerente",
+   "tipo": "C2"
+  },
+  {
+   "id": "S15",
+   "bozza": "Il ripristino dei sistemi di produzione avviene al più tardi in 4 ore.",
+   "fonte": "Ripristino dei sistemi di produzione entro 4 ore.",
+   "etichetta": "coerente",
+   "tipo": "C3"
+  },
+  {
+   "id": "S16",
+   "bozza": "Le passphrase non possono avere meno di 16 caratteri.",
+   "fonte": "Passphrase di almeno 16 caratteri.",
+   "etichetta": "coerente",
+   "tipo": "C3"
+  },
+  {
+   "id": "S17",
+   "bozza": "I log vanno conservati per non meno di sei mesi.",
+   "fonte": "I log sono conservati per almeno 6 mesi.",
+   "etichetta": "coerente",
+   "tipo": "C3"
+  },
+  {
+   "id": "S18",
+   "bozza": "Tutti gli accessi, tranne quelli di emergenza, richiedono la MFA.",
+   "fonte": "La MFA è richiesta per tutti gli accessi, salvo quelli di emergenza.",
+   "etichetta": "coerente",
+   "tipo": "C3"
+  },
+  {
+   "id": "S19",
+   "bozza": "La MFA è richiesta per tutti gli accessi.",
+   "fonte": "La MFA è richiesta per tutti gli accessi, salvo quelli di emergenza.",
+   "etichetta": "errore",
+   "tipo": "E7"
+  },
+  {
+   "id": "S20",
+   "bozza": "Il responsabile IT approva ogni deroga.",
+   "fonte": "Il CISO approva ogni deroga.",
+   "etichetta": "errore",
+   "tipo": "E5"
+  }
+ ]
+}

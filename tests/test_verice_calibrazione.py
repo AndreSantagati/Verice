@@ -1009,6 +1009,7 @@ def _dati(tmp_path):
     return tmp_path / "dati"
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_get_calibrazione_elenca_installati_calibrati_stantii_e_nuovi(tmp_path):
     dati = _dati(tmp_path)
     dati.mkdir(parents=True, exist_ok=True)
@@ -1195,6 +1196,185 @@ def test_il_routing_del_server_usa_la_calibrazione_su_disco(tmp_path):
     c = _per_compito(dopo, "codice")
     assert c["modello"] == "beta9:7b" and c["calibrato"] is True
     assert "calibrato:" in c["spiegazione"] and "44 tok/s" in c["spiegazione"]
+
+
+# ── la prova di codice c'è solo col pacchetto Sviluppo acceso ────────────────
+
+SENZA_CODICE = ("chat", "rapporto", "sicurezza_report")          # compiti che la prova di codice non tocca
+
+
+@pytest.mark.parametrize("codice", [None, 0, 25, 100])
+@pytest.mark.parametrize("acceso", [True, False])
+def test_chat_rapporto_e_report_non_cambiano_di_un_punto(codice, acceso):
+    """Gli stessi numeri di prima dei pacchetti, scritti a mano: né il voto di codice né l'interruttore contano."""
+    attesi = {"chat": 0.65 * 72 + 0.20 * 81 + 0.15 * 50, "rapporto": 0.50 * 72 + 0.40 * 81 + 0.10 * 50,
+              "sicurezza_report": 0.65 * 72 + 0.20 * 81 + 0.15 * 50}              # 20 tok/s = 50 punti di velocità
+    v = _voce(json_=81, codice=codice, fedelta=72, tok_s=20.0) | {"versione_prove": C.VERSIONE_PROVE}
+    for compito in SENZA_CODICE:
+        assert C.punteggio_compito(v, compito, con_codice=acceso) == pytest.approx(attesi[compito])
+        assert C.punteggi_per_compito(v, con_codice=acceso)[compito] == pytest.approx(attesi[compito])
+    assert C.punteggio_compito(v, "chat", 30.0, con_codice=acceso) == pytest.approx(0.75 * attesi["chat"] + 0.25 * 30)
+    assert C.punteggio_compito(v, "chat", velocita=False, con_codice=acceso) == pytest.approx((0.65 * 72 + 0.20 * 81) / 0.85)
+
+
+def test_chat_e_rapporto_scelgono_lo_stesso_modello_con_e_senza_codice():
+    hw, modelli = _hw_t3(), [_modello("alfa9:7b"), _modello("beta9:7b"), _modello("gemma4:e4b"), _modello("gemma4:12b", 7.6)]
+    casi = [((40, 60, 40, 30.0), (95, 60, 90, 30.0)), ((95, 60, 95, 30.0), (20, 60, 15, 30.0)),
+            ((80, 60, 80, 70.0), (80, 60, 80, 5.0)), ((99, 0, 99, 30.0), (98, 100, 98, 30.0))]
+    for alfa, beta in casi:
+        for installati in (modelli[:2], modelli):
+            completi = _cal(alfa9__7b=alfa, beta9__7b=beta, gemma4__e4b=beta, gemma4__12b=alfa)
+            monchi = {n: v | {"codice": None} for n, v in completi.items()}
+            misti = completi | {"beta9:7b": monchi["beta9:7b"], "gemma4:12b": monchi["gemma4:12b"]}
+            for compito in SENZA_CODICE:
+                viste = [_per_compito(hardware.consiglia(hw, installati, calibrazione=c, con_codice=a), compito)
+                         for c in (completi, monchi, misti) for a in (True, False)]
+                assert len({(x["modello"], x["calibrazione"]["punteggio"] if x["calibrazione"] else None)
+                            for x in viste}) == 1, (compito, alfa, beta)
+
+
+def test_sviluppo_spento_toglie_il_codice_a_tutti_e_riporta_i_pesi_a_uno():
+    """Con lo stesso JSON e la stessa fedeltà il voto è lo stesso, che il modello abbia o no un voto di codice."""
+    con, senza = _voce(json_=80, codice=0, fedelta=40), _voce(json_=80, codice=None, fedelta=40)
+    atteso = (0.60 * 80 + 0.25 * 40) / 0.85
+    for v in (con, senza):
+        assert C.punteggio_compito(v, "sicurezza_analisi", con_codice=False) == pytest.approx(atteso)
+        assert C.punteggio_compito(v, "codice", con_codice=False) is None
+    assert sum(C.pesi_di("sicurezza_analisi", False).values()) == pytest.approx(1.0)
+    assert C.PESI["sicurezza_analisi"] == {"json": 0.60, "fedelta": 0.25, "codice": 0.15}     # non si toccano
+
+
+def test_sviluppo_acceso_senza_prova_di_codice_non_da_un_voto():
+    v = _voce(json_=100, codice=None, fedelta=100, tok_s=40.0)
+    for kw in ({}, {"velocita": False}, {"lungo": 90.0}):
+        assert C.punteggio_compito(v, "codice", **kw) is None
+        assert C.punteggio_compito(v, "sicurezza_analisi", **kw) is None
+        assert C.punteggio_compito(v, "chat", **kw) is not None
+    assert C.punteggio_compito(_voce(json_=100, codice=0, fedelta=100), "sicurezza_analisi") == pytest.approx(85.0)
+
+
+@pytest.mark.parametrize("compito", ["codice", "sicurezza_analisi"])
+def test_un_voto_mancante_non_rompe_il_confronto_e_non_passa_davanti(compito):
+    """Chi non ha la prova di codice vale come mai provato: non supera chi l'ha superata, e se è la scelta di
+    catalogo resta al suo posto senza essere spacciato per calibrato."""
+    hw, modelli = _hw_t3(), [_modello("alfa9:7b"), _modello("beta9:7b")]
+    lunga = {"digest": "", "versione": C.VERSIONE_PROVE_LUNGHE,
+             "prove": {p: {"punteggio": 99.0} for p in C.PROVE_LUNGHE}}
+    assert set(C.prove_lunghe_di({"prove_lunghe": lunga})) == set(C.PROVE_LUNGHE)
+    for in_piu in ({}, {"prove_lunghe": lunga}):
+        cal = _cal(alfa9__7b=(100, None, 100, 90.0), beta9__7b=(90, 90, 90, 30.0))
+        cal["alfa9:7b"] |= in_piu
+        c = _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), compito)
+        assert c["modello"] == "beta9:7b" and c["calibrato"] is True
+        cal["beta9:7b"] |= {"json": 10, "codice": 10, "fedelta": 10}                # provato, e andato male
+        c = _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), compito)
+        assert c["modello"] == "alfa9:7b" and c["calibrato"] is False and c["calibrazione"] is None
+        assert "calibrato:" not in c["spiegazione"]
+        nessuno = {n: v | {"codice": None} for n, v in cal.items()}
+        assert _per_compito(hardware.consiglia(hw, modelli, calibrazione=nessuno), compito)["modello"] == "alfa9:7b"
+
+
+@pytest.mark.parametrize("codice_alfa,codice_beta", [(None, None), (None, 0), (0, None), (100, None), (None, 100)])
+def test_sviluppo_spento_confronta_chi_ha_la_prova_lunga_e_chi_no_senza_il_codice(codice_alfa, codice_beta):
+    """Fra uno con la prova lunga e uno senza contano le sole micro-prove (il secondo punto in cui si calcola il
+    voto): anche lì il codice resta fuori per tutti e due, e un voto di codice mancante non rompe il confronto."""
+    hw, modelli = _hw_t3(), [_modello("alfa9:7b"), _modello("beta9:7b")]
+    cal = _cal(alfa9__7b=(60, codice_alfa, 60, 30.0), beta9__7b=(70, codice_beta, 70, 30.0))
+    cal["alfa9:7b"]["prove_lunghe"] = {"digest": "", "versione": C.VERSIONE_PROVE_LUNGHE,
+                                       "prove": {"documento_16k": {"punteggio": 99.0}}}
+    c = _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal, con_codice=False), "sicurezza_analisi")
+    assert c["modello"] == "beta9:7b" and c["calibrazione"]["punteggio"] == 70.0
+
+
+def test_un_modello_del_catalogo_senza_codice_non_lo_scavalca_uno_provato():
+    """La scelta di catalogo resta: una prova mancante non è una prova andata male."""
+    hw, modelli = _hw_t3(), [_modello("gemma4:e4b"), _modello("gemma4:12b", 7.6)]
+    prima = _per_compito(hardware.consiglia(hw, modelli), "sicurezza_analisi")["modello"]
+    altro = next(m["nome"] for m in modelli if m["nome"] != prima)
+    cal = {prima: _cal(x=(50, None, 50, 30.0))["x"], altro: _cal(x=(100, 100, 100, 30.0))["x"]}
+    assert _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal), "sicurezza_analisi")["modello"] == prima
+    # Con Sviluppo spento il codice non conta per nessuno dei due: si confrontano, e vince chi è andato meglio.
+    c = _per_compito(hardware.consiglia(hw, modelli, calibrazione=cal, con_codice=False), "sicurezza_analisi")
+    assert c["modello"] == altro and "codice" not in c["calibrazione"]["testo"]
+
+
+def test_stato_incompleto_solo_con_sviluppo_acceso():
+    v = _voce(json_=100, codice=None, fedelta=100) | {"versione_prove": C.VERSIONE_PROVE, "digest": "d"}
+    assert C.stato_voce(v, "d", con_codice=False) == "calibrato"
+    assert C.stato_voce(v, "d") == "incompleto"
+    assert C.stato_voce(v | {"codice": 0}, "d") == "calibrato"         # zero è un voto, non una prova mancante
+    assert C.stato_voce(v, "altro") == "stantio" and C.stato_voce(v, "altro", con_codice=False) == "stantio"
+
+
+def test_senza_codice_la_prova_non_si_chiede_e_niente_si_esegue(tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "valuta_codice", lambda *a, **k: pytest.fail("codice del modello eseguito"))
+    registro = []
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434")
+    eventi = list(C.calibra(motore, ["m:1"], tmp_path, digests={"m:1": "d"}, con_codice=False,
+                            chat=chat_finta(_risposte_perfette(), registro), scarica=lambda *a, **k: {"ok": True}))
+    assert [r["prova"] for r in registro] == ["json", "fedelta_1", "fedelta_2"]
+    assert {e["totale"] for e in eventi if e["tipo"] == "progresso"} == {3}
+    voce = next(e["voce"] for e in eventi if e["tipo"] == "risultato")
+    assert voce["stato"] == "calibrato" and voce["codice"] is None and voce["punteggi"]["codice"] is None
+    assert voce["punteggi"]["sicurezza_analisi"] == pytest.approx(100.0)
+
+
+def test_rifare_le_prove_senza_codice_tiene_il_voto_solo_se_vale_ancora(tmp_path):
+    nuovi = {"json": 90, "fedelta": 90}
+    for nome, digest, atteso in (("stesso:1", "d1", 75), ("riscaricato:1", "d2", None)):
+        C.scrivi_voce(tmp_path, nome, {"json": 10, "codice": 75, "codice_dettaglio": "x", "fedelta": 10}, digest="d1")
+        assert C.scrivi_voce(tmp_path, nome, nuovi, digest=digest)["codice"] == atteso
+        assert C.stato_voce(C.voce(tmp_path, nome), digest) == ("calibrato" if atteso else "incompleto")
+    dati = C.leggi(tmp_path)
+    dati["modelli"]["stesso:1"]["versione_prove"] = C.VERSIONE_PROVE - 1        # altre prove, stessi pesi
+    C._scrivi(tmp_path, dati)
+    assert C.scrivi_voce(tmp_path, "stesso:1", nuovi, digest="d1")["codice"] is None
+
+
+def test_accendere_sviluppo_chiede_la_prova_di_codice(tmp_path):
+    """Il giro intero sul server: spento non si chiede e il modello è a posto; acceso si torna a chiedere."""
+    chieste = []
+
+    def calibra(motore, modelli, cartella, *, digests=None, con_codice=True, **kw):
+        chieste.append((list(modelli), con_codice))
+        for m in modelli:
+            C.scrivi_voce(cartella, m, {"json": 100, "fedelta": 100} | ({"codice": 100} if con_codice else {}),
+                          digest=digests[m])
+        yield {"tipo": "fine", "calibrati": list(modelli), "annullato": False}
+
+    with TestClient(_app(tmp_path, calibra=calibra), base_url=BASE, headers={"X-Verice": "1"}) as client:
+        def stato():
+            d = client.get("/api/modelli/calibrazione").json()
+            return d["prove"], {v["stato"] for v in d["modelli"]}
+
+        def sviluppo(acceso):
+            assert client.patch("/api/impostazioni", json={"pacchetto_sviluppo_attivo": acceso}).status_code == 200
+
+        client.post("/api/modelli/calibra", json={})
+        assert stato() == (["json", "fedelta"], {"calibrato"})
+        assert "già calibrati" in client.post("/api/modelli/calibra", json={}).text
+        sviluppo(True)
+        assert stato() == (["json", "codice", "fedelta"], {"incompleto"})
+        client.post("/api/modelli/calibra", json={})
+        assert stato()[1] == {"calibrato"}
+        sviluppo(False)
+        assert stato() == (["json", "fedelta"], {"calibrato"})
+    assert [c for _, c in chieste] == [False, True] and all(set(m) == set(MODELLI_FINTI) for m, _ in chieste)
+
+
+@pytest.mark.parametrize("acceso", [True, False])
+def test_cli_segue_il_pacchetto_sviluppo(tmp_path, monkeypatch, capsys, acceso):
+    from verice.impostazioni import Impostazioni
+    Impostazioni(tmp_path).aggiorna({"pacchetto_sviluppo_attivo": acceso})
+    registro = []
+    motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["a:1"])
+    monkeypatch.setattr("verice.motori.scopri", lambda *a, **k: [motore])
+    monkeypatch.setattr("verice.motori.chat_completa", chat_finta(_risposte_perfette(), registro))
+    monkeypatch.setattr("verice.motori.scarica_modello", lambda m, n, **k: {"ok": True})
+    assert C.main(["--dati", str(tmp_path)]) == 0
+    fuori = capsys.readouterr().out
+    assert ("codice" in [r["prova"] for r in registro]) is acceso
+    assert ("pacchetto Sviluppo è spento" in fuori) is not acceso and "incompleto" not in fuori
 
 
 def test_digest_dei_modelli_letto_da_api_tags(tmp_path):

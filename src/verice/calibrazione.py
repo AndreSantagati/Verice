@@ -43,6 +43,10 @@ ma con digest e versione propri: cambiarle non fa scadere le micro-prove, e vice
 
 Uso da riga di comando: `python -m verice.calibrazione` stampa una tabella leggibile (modello,
 JSON, Codice, Fedeltà, tok/s, verdetto per compito); `--lunghe` esegue anche le prove lunghe.
+
+La prova di codice esegue codice scritto dal modello: si fa solo col pacchetto Sviluppo acceso. Il
+parametro `con_codice` di queste funzioni è quell'interruttore, e vale per tutti i modelli insieme: un
+modello col voto di codice non si confronta mai con uno senza (vedi `pesi_di`).
 """
 from __future__ import annotations
 
@@ -203,9 +207,10 @@ def _aggiorna(cartella, modello, cambi, digest: str | None) -> dict:
     with _lock:
         dati = leggi(cartella)
         v = dict(dati["modelli"].get(chiave) or {"digest": digest or ""})
+        nuovi = cambi(v) if callable(cambi) else cambi         # prima del digest: `cambi` vede la voce com'era
         if digest is not None:
             v["digest"] = digest
-        v.update(cambi(v) if callable(cambi) else cambi)
+        v.update(nuovi)
         v.setdefault("digest", "")
         dati["modelli"][chiave] = v
         _scrivi(cartella, dati)
@@ -214,9 +219,14 @@ def _aggiorna(cartella, modello, cambi, digest: str | None) -> dict:
 
 def scrivi_voce(cartella, modello, punteggi: dict, digest: str | None = None) -> dict:
     """Registra l'esito delle micro-prove di `modello` (chiavi fra PROVE, più i dettagli).
-    La voce porta sempre la versione delle prove con cui è stata presa (VERSIONE_PROVE)."""
-    return _aggiorna(cartella, modello,
-                     {**punteggi, "versione_prove": VERSIONE_PROVE, "aggiornato": _ora()}, digest)
+    La voce porta sempre la versione delle prove con cui è stata presa (VERSIONE_PROVE). Senza un voto di
+    codice nuovo, quello vecchio resta solo se è ancora valido: preso su altri pesi o con altre prove, con la
+    voce rinnovata sembrerebbe di oggi."""
+    def cambi(v):
+        scaduto = {"codice": None, "codice_dettaglio": ""} if e_stantia(v, digest) else {}
+        return {**scaduto, **punteggi, "versione_prove": VERSIONE_PROVE, "aggiornato": _ora()}
+
+    return _aggiorna(cartella, modello, cambi, digest)
 
 
 def registra_velocita(cartella, modello, eval_count, eval_duration_ns, digest: str | None = None) -> dict | None:
@@ -290,12 +300,19 @@ def ha_prove(v) -> bool:
                                        for p in PROVE)
 
 
-def stato_voce(v, digest) -> str:
-    """«calibrato», «stantio» (digest cambiato o micro-prove di una versione diversa: si
-    ricalibra) o «non_calibrato»."""
+def ha_codice(v) -> bool:
+    x = v.get("codice") if isinstance(v, dict) else None
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def stato_voce(v, digest, con_codice: bool = True) -> str:
+    """«calibrato», «stantio» (digest cambiato o micro-prove di una versione diversa: si ricalibra),
+    «incompleto» (manca la prova di codice, e il pacchetto Sviluppo è acceso) o «non_calibrato»."""
     if not ha_prove(v):
         return "non_calibrato"
-    return "stantio" if e_stantia(v, digest) else "calibrato"
+    if e_stantia(v, digest):
+        return "stantio"
+    return "incompleto" if con_codice and not ha_codice(v) else "calibrato"
 
 
 # ---------- prova di avvio (prova_avvio.py) ----------
@@ -439,7 +456,21 @@ def _prova(v, nome: str) -> float:
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0.0
 
 
-def punteggio_compito(v, compito: str, lungo: float | None = None, velocita: bool = True) -> float | None:
+def pesi_di(compito: str, con_codice: bool = True) -> dict | None:
+    """I pesi delle prove per `compito`. Senza la prova di codice gli altri pesi si riportano a 1, per ogni
+    modello allo stesso modo; None per il compito «codice», che senza quella prova non si giudica."""
+    pesi = PESI.get(compito) or PESI["chat"]
+    if con_codice or "codice" not in pesi:
+        return pesi
+    if compito == "codice":
+        return None
+    resto = {n: p for n, p in pesi.items() if n != "codice"}
+    totale = sum(resto.values())
+    return {n: p / totale for n, p in resto.items()}
+
+
+def punteggio_compito(v, compito: str, lungo: float | None = None, velocita: bool = True,
+                      con_codice: bool = True) -> float | None:
     """0-100 per `compito` dai pesi di PESI; None se la voce non ha nessuna micro-prova (i soli
     `tok/s` non sono una calibrazione). Una prova mancante vale 0, i `tok/s` mai misurati valgono
     neutri (VELOCITA_NEUTRA). Un compito sconosciuto (il vestito di domani) vale «chat», come in
@@ -447,10 +478,15 @@ def punteggio_compito(v, compito: str, lungo: float | None = None, velocita: boo
 
     `lungo`: il voto della prova lunga (voto_lungo), che prende la quota di PESI_LUNGHI. `velocita` falso:
     contano solo le micro-prove, senza tok/s né malus; serve a confrontare un modello che ha le prove lunghe
-    con uno che non le ha (hardware._scelta_calibrata)."""
+    con uno che non le ha (hardware._scelta_calibrata).
+
+    None anche quando la prova di codice serve al compito e il modello non l'ha fatta, o quando `con_codice` è
+    falso e il compito è «codice»: chi legge lo tratta come un modello non calibrato per quel compito."""
     if not ha_prove(v):
         return None
-    pesi = PESI.get(compito) or PESI["chat"]
+    pesi = pesi_di(compito, con_codice)
+    if pesi is None or ("codice" in pesi and not ha_codice(v)):
+        return None
     if not velocita:
         pesi = {n: p for n, p in pesi.items() if n != "velocita"}
         totale = sum(pesi.values())
@@ -473,10 +509,10 @@ def punteggio_compito(v, compito: str, lungo: float | None = None, velocita: boo
     return (1 - quota) * punti + quota * lungo
 
 
-def punteggi_per_compito(v, digest: str = "") -> dict:
+def punteggi_per_compito(v, digest: str = "", con_codice: bool = True) -> dict:
     """Il punteggio di ogni compito, con le prove lunghe quando ci sono e sono di questi pesi."""
     lunghe = prove_lunghe_di(v, digest)
-    return {c: punteggio_compito(v, c, voto_lungo(lunghe, c)) for c in PESI}
+    return {c: punteggio_compito(v, c, voto_lungo(lunghe, c), con_codice=con_codice) for c in PESI}
 
 
 # ---------- prova (a) v2: JSON annidato, ordinato, con conteggio, soglia e virgolette ----------
@@ -961,9 +997,9 @@ def valuta_fedelta(risposte) -> dict:
 
 # ---------- esecuzione della calibrazione ----------
 
-def prove() -> list[dict]:
-    """Le micro-prove nell'ordine in cui si eseguono (4 chiamate: json, codice, fedelta ×2)."""
-    return [prova_json(), prova_codice(), *prove_fedelta()]
+def prove(con_codice: bool = True) -> list[dict]:
+    """Le micro-prove nell'ordine in cui si eseguono (4 chiamate: json, codice, fedelta ×2; 3 senza codice)."""
+    return [prova_json(), *([prova_codice()] if con_codice else []), *prove_fedelta()]
 
 
 class Annullata(RuntimeError):
@@ -977,8 +1013,8 @@ def _annullato(annulla) -> bool:
 
 
 def calibra_modello(motore, modello: str, *, digest: str = "", cartella=None, annulla=None,
-                    chat=None, timeout_codice: float = 20.0):
-    """Esegue le tre micro-prove su `modello` e restituisce eventi:
+                    chat=None, timeout_codice: float = 20.0, con_codice: bool = True):
+    """Esegue le micro-prove su `modello` (senza quella di codice se `con_codice` è falso) e restituisce eventi:
 
     {"tipo": "progresso", "modello", "prova", "fatte", "totale", "testo"} …
     poi {"tipo": "risultato", "modello", "voce"} oppure {"tipo": "annullato"} / {"tipo": "errore"}.
@@ -990,7 +1026,7 @@ def calibra_modello(motore, modello: str, *, digest: str = "", cartella=None, an
     from .motori import chat_completa
 
     chat = chat or chat_completa
-    elenco = prove()
+    elenco = prove(con_codice)
     punteggi: dict = {}
     risposte_fedelta: list[str] = []
     for i, p in enumerate(elenco):
@@ -1028,17 +1064,17 @@ def calibra_modello(motore, modello: str, *, digest: str = "", cartella=None, an
         v = scrivi_voce(cartella, modello, punteggi, digest=digest)
     else:
         v = {**punteggi, "digest": digest, "versione_prove": VERSIONE_PROVE, "aggiornato": _ora()}
-    yield {"tipo": "risultato", "modello": modello, "voce": _voce_pubblica(modello, v, digest)}
+    yield {"tipo": "risultato", "modello": modello, "voce": _voce_pubblica(modello, v, digest, con_codice)}
 
 
 ETICHETTE = {"json": "JSON", "codice": "Codice", "fedelta_1": "Fedeltà (1 di 2)",
              "fedelta_2": "Fedeltà (2 di 2)"}
 
 
-def _voce_pubblica(modello: str, v: dict, digest: str = "") -> dict:
+def _voce_pubblica(modello: str, v: dict, digest: str = "", con_codice: bool = True) -> dict:
     """La voce come la leggono la pagina e la tabella: punteggi, tok/s, stato e verdetti."""
     v = v or {}
-    return {"nome": modello, "digest": v.get("digest") or "", "stato": stato_voce(v, digest),
+    return {"nome": modello, "digest": v.get("digest") or "", "stato": stato_voce(v, digest, con_codice),
             "versione_prove": versione_prove_di(v) if ha_prove(v) else VERSIONE_PROVE,
             "json": v.get("json"), "codice": v.get("codice"), "fedelta": v.get("fedelta"),
             "tok_s": v.get("tok_s"), "tok_s_ultimo": v.get("tok_s_ultimo"),
@@ -1049,11 +1085,11 @@ def _voce_pubblica(modello: str, v: dict, digest: str = "") -> dict:
                                                  "token_letti", "aggiornato")}
                        for p, e in prove_lunghe_di(v, digest).items()},
             "lunghe_in_attesa": lunghe_in_attesa(v, digest),
-            "punteggi": punteggi_per_compito(v, digest)}
+            "punteggi": punteggi_per_compito(v, digest, con_codice)}
 
 
 def calibra(motore, modelli, cartella, *, annulla=None, chat=None, scarica=None, digests=None,
-            timeout_codice: float = 20.0):
+            timeout_codice: float = 20.0, con_codice: bool = True):
     """Calibra `modelli` uno dopo l'altro sullo stesso motore, in ordine.
 
     Gestione ordinata della memoria: su Ollama, prima di caricare il modello successivo si scarica
@@ -1078,7 +1114,7 @@ def calibra(motore, modelli, cartella, *, annulla=None, chat=None, scarica=None,
                              exc_info=True)
         annullato = False
         for ev in calibra_modello(motore, modello, digest=digests.get(modello, ""), cartella=cartella,
-                                  annulla=annulla, chat=chat, timeout_codice=timeout_codice):
+                                  annulla=annulla, chat=chat, timeout_codice=timeout_codice, con_codice=con_codice):
             if ev["tipo"] == "risultato":
                 fatti.append(modello)
             if ev["tipo"] == "annullato":
@@ -1096,13 +1132,13 @@ def calibra(motore, modelli, cartella, *, annulla=None, chat=None, scarica=None,
     yield {"tipo": "fine", "calibrati": fatti, "annullato": False}
 
 
-def stato_modelli(cartella, modelli) -> list[dict]:
+def stato_modelli(cartella, modelli, con_codice: bool = True) -> list[dict]:
     """Lo stato di calibrazione dei modelli installati: `modelli` = [(nome, digest)] o [nome]."""
     dati = leggi(cartella)["modelli"]
     fuori = []
     for m in modelli:
         nome, digest = m if isinstance(m, (tuple, list)) else (m, "")
-        fuori.append(_voce_pubblica(nome, dati.get(normalizza(nome)) or {}, digest or ""))
+        fuori.append(_voce_pubblica(nome, dati.get(normalizza(nome)) or {}, digest or "", con_codice))
     return fuori
 
 
@@ -1160,6 +1196,7 @@ def main(argv=None) -> int:
     chiesti) e stampa la tabella. `--stato` mostra soltanto quello che c'è già."""
     import argparse
 
+    from .impostazioni import Impostazioni
     from .locale import cartella_dati
     from .motori import scopri
 
@@ -1181,8 +1218,15 @@ def main(argv=None) -> int:
     motore = motori[0]
     digests = dict(getattr(motore, "digests", {}) or {})
     installati = list(motore.modelli)
+    con_codice = Impostazioni(cartella).pacchetto_attivo("sviluppo")
+
+    def stati() -> list[dict]:
+        return stato_modelli(cartella, [(n, digests.get(n, "")) for n in installati], con_codice)
+
+    if not con_codice:
+        print("La prova di codice non si fa: il pacchetto Sviluppo è spento.")
     if a.stato:
-        print(tabella(stato_modelli(cartella, [(n, digests.get(n, "")) for n in installati])))
+        print(tabella(stati()))
         return 0
     if a.modelli:
         ignoti = [m for m in a.modelli if m not in installati]
@@ -1191,14 +1235,14 @@ def main(argv=None) -> int:
             return 2
         da_fare = list(a.modelli)
     else:
-        voci = {v["nome"]: v for v in stato_modelli(cartella, [(n, digests.get(n, "")) for n in installati])}
+        voci = {v["nome"]: v for v in stati()}
         da_fare = [n for n in installati if a.tutti or voci[n]["stato"] != "calibrato"]
     if not da_fare and not a.lunghe:
         print("Tutti i modelli installati sono già calibrati (--tutti per rifarli).")
-        print(tabella(stato_modelli(cartella, [(n, digests.get(n, "")) for n in installati])))
+        print(tabella(stati()))
         return 0
     inizio = time.monotonic()
-    for ev in calibra(motore, da_fare, cartella, digests=digests):
+    for ev in calibra(motore, da_fare, cartella, digests=digests, con_codice=con_codice):
         if ev["tipo"] == "progresso":
             print(ev["testo"], flush=True)
         elif ev["tipo"] == "errore":
@@ -1207,7 +1251,7 @@ def main(argv=None) -> int:
             print(f"Calibrati {len(ev['calibrati'])} modelli in {time.monotonic() - inizio:.0f} s.\n")
     if a.lunghe:
         _lunghe_da_riga(motore, a.modelli or installati, cartella, digests, rifai=a.tutti)
-    print(tabella(stato_modelli(cartella, [(n, digests.get(n, "")) for n in installati])))
+    print(tabella(stati()))
     return 0
 
 

@@ -209,6 +209,10 @@ class ContestoApp:
             quante += bool(suoi)
         return {"pacchetti": [p for p in V.PACCHETTI_OPZIONALI if p in pacchetti], "conversazioni": quante} if quante else None
 
+    def con_codice(self) -> bool:
+        """La prova di codice della calibrazione esegue codice scritto dal modello: solo con Sviluppo acceso."""
+        return self.impostazioni.pacchetto_attivo("sviluppo")
+
     def docker_serve(self) -> bool:
         return any(v.manifest["richiede_docker"] for v in self.vestiti_attivi())
 
@@ -353,7 +357,7 @@ class ContestoApp:
 
     def prove_da_fare(self, modello: str, digest: str) -> bool:
         v = calibrazione.voce(self.dati, modello) or {}
-        return calibrazione.stato_voce(v, digest) != "calibrato" or \
+        return calibrazione.stato_voce(v, digest, self.con_codice()) != "calibrato" or \
             len(calibrazione.prove_lunghe_di(v, digest)) < len(calibrazione.PROVE_LUNGHE)
 
     def accoda_prove(self, motore: Motore, modelli: list[str], da_capo: bool = False) -> None:
@@ -411,9 +415,11 @@ class ContestoApp:
         self.prepara_memoria(pulito, modello, "rapporto", max(finestre))
         eventi = []
         voce = calibrazione.voce(self.dati, modello) or {}
-        if calibrazione.stato_voce(voce, digest) != "calibrato":
+        con_codice = self.con_codice()
+        if calibrazione.stato_voce(voce, digest, con_codice) != "calibrato":
             eventi.append(calibrazione.calibra_modello(pulito, modello, digest=digest, cartella=self.dati,
-                                                       annulla=controllo.annullato, chat=chat))
+                                                       annulla=controllo.annullato, chat=chat,
+                                                       con_codice=con_codice))
         eventi.append(prove_lunghe.esegui(pulito, modello, finestre, digest=digest,
                                           versione=getattr(motore, "versione", ""), cartella=self.dati, controllo=controllo,
                                           chat=chat, gia=tuple(calibrazione.prove_lunghe_di(voce, digest)),
@@ -462,7 +468,7 @@ class ContestoApp:
                 with self.lock_cache:
                     self.cache["modelli"][(m.url, n)] = modelli[-1]
         return motori, hardware.consiglia(self.hw(), modelli, self.kv()["tipo"], self.catalogo_attivo()["cat"],
-                                          calibrazione=voci)
+                                          calibrazione=voci, con_codice=self.con_codice())
 
     def ambiente_richiesta(self, fascia: str | None = None) -> dict:
         if fascia is None:

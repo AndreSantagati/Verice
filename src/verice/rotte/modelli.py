@@ -239,7 +239,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             digests = getattr(m, "digests", {}) or {}
             gestibile = True
             salvate = calibrazione.leggi(ctx.dati)["modelli"]
-            for v in calibrazione.stato_modelli(ctx.dati, [(n, digests.get(n, "")) for n in m.modelli]):
+            for v in calibrazione.stato_modelli(ctx.dati, [(n, digests.get(n, "")) for n in m.modelli], ctx.con_codice()):
                 conf = ctx.configurazione_prova(m.tipo, digests.get(v["nome"], ""), getattr(m, "versione", ""))
                 prova = calibrazione.prova_avvio_di(salvate.get(calibrazione.normalizza(v["nome"])), conf)
                 voci.append({**v, "motore_url": m.url, "motore_nome": m.nome, "motore_tipo": m.tipo,
@@ -253,7 +253,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             in_corso = list(calibrazione_stato["modelli"] or ()) if calibrazione_stato["corrente"] else None
         return {"modelli": voci, "gestibile": gestibile, "in_corso": in_corso,
                 "soglia_lento": calibrazione.VELOCITA_LENTA, "velocita_piena": calibrazione.VELOCITA_PIENA,
-                "prove": list(calibrazione.PROVE), "sottofondo": ctx.sottofondo.stato()}
+                "prove": [p for p in calibrazione.PROVE if p != "codice" or ctx.con_codice()], "sottofondo": ctx.sottofondo.stato()}
 
     @router.post("/api/modelli/prove-lunghe")
     def avvia_prove_lunghe(r: RichiestaCalibrazione):
@@ -286,6 +286,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
     @router.post("/api/modelli/calibra")
     def avvia_calibrazione(r: RichiestaCalibrazione):
         motore, digests = _ollama_per_calibrare(r.motore_url)
+        con_codice = ctx.con_codice()
         if r.modello is not None:
             if not nome_modello_valido(r.modello):
                 raise HTTPException(400, "nome di modello non valido")
@@ -294,7 +295,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             da_fare = [r.modello]
         else:
             voci = {v["nome"]: v for v in calibrazione.stato_modelli(
-                ctx.dati, [(n, digests.get(n, "")) for n in motore.modelli])}
+                ctx.dati, [(n, digests.get(n, "")) for n in motore.modelli], con_codice)}
             da_fare = [n for n in motore.modelli if voci[n]["stato"] != "calibrato"]
         ferma = threading.Event()
         with calibrazione_stato["lock"]:
@@ -316,7 +317,8 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
 
         def eventi():
             try:
-                for ev in ctx.calibra(motore, da_fare, ctx.dati, annulla=ferma, digests=digests):
+                for ev in ctx.calibra(motore, da_fare, ctx.dati, annulla=ferma, digests=digests,
+                                      con_codice=con_codice):
                     yield srv._sse(ev)
                     if ferma.is_set() and ev.get("tipo") == "fine":
                         return

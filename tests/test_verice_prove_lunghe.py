@@ -657,6 +657,7 @@ def _eventi(r):
     return [json.loads(x[5:]) for x in r.text.split("\n\n") if x.startswith("data:")]
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_dopo_il_download_seguono_prove_brevi_e_lunghe(tmp_path, monkeypatch):
     client, s, scaricati = _app(tmp_path, monkeypatch)
     ev = _eventi(client.post("/api/modelli/prova", json={"modello": "alfa9:7b", "dopo_download": True}))[-1]
@@ -670,6 +671,21 @@ def test_dopo_il_download_seguono_prove_brevi_e_lunghe(tmp_path, monkeypatch):
     # Una volta sola: un'altra prova di avvio dopo un download non le rimette in coda.
     ev = _eventi(client.post("/api/modelli/prova", json={"modello": "alfa9:7b", "dopo_download": True}))[-1]
     assert "seguito" not in ev and s.stato() is None
+
+
+def test_dopo_il_download_con_sviluppo_spento_niente_prova_di_codice(tmp_path, monkeypatch):
+    """Le prove automatiche non eseguono codice del modello; accendendo Sviluppo il modello è da completare."""
+    monkeypatch.setattr(C, "valuta_codice", lambda *a, **k: pytest.fail("codice del modello eseguito"))
+    client, s, _ = _app(tmp_path, monkeypatch)
+    client.post("/api/modelli/prova", json={"modello": "alfa9:7b", "dopo_download": True})
+    _avvia_subito(s)
+    v = C.voce(tmp_path, "alfa9:7b")
+    assert "codice" not in v and C.stato_voce(v, "d-alfa", con_codice=False) == "calibrato"
+    assert set(C.prove_lunghe_di(v, "d-alfa")) == set(P.PROVE)
+    client.post("/api/modelli/prove-lunghe", json={})
+    assert s.stato() is None                                          # non manca niente
+    client.patch("/api/impostazioni", json={"pacchetto_sviluppo_attivo": True})
+    assert client.post("/api/modelli/prove-lunghe", json={}).json()["sottofondo"]["modello"] == "alfa9:7b"
 
 
 def test_la_prova_chiesta_a_mano_non_fa_partire_altro(tmp_path, monkeypatch):

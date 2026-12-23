@@ -1484,7 +1484,7 @@ def _spiegazione(scelta: dict | None, voce: tuple | None, ignoti: dict[str, dict
 
 
 def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | None = None,
-              calibrazione: dict | None = None) -> dict:
+              calibrazione: dict | None = None, con_codice: bool = True) -> dict:
     """modelli: [{"nome", "dimensione", "info", "esperti_in_ram"?, "prova"?}] dai server locali (info =
     model_info di Ollama; esperti_in_ram = motori.esperti_in_ram, assente vale falso; prova =
     calibrazione.prova_avvio_di, già filtrata: un modello che lì è andato male per un compito si
@@ -1507,7 +1507,8 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
     `calibrazione` (facoltativo, retrocompatibile): le voci di calibrazione.leggi()["modelli"].
     Riordina solo dentro lo stesso livello di memoria e solo fra modelli davvero provati su questa
     macchina; senza, o per i modelli non calibrati, il consiglio è identico a prima (vedi
-    _scelta_calibrata)."""
+    _scelta_calibrata). `con_codice`: il pacchetto Sviluppo è acceso, quindi conta la prova di codice
+    (calibrazione.pesi_di)."""
     cat = _cat(cat)
     tua = fascia(hw)
     valutati, esatte_32k = _valuta_con_esatta(modelli, hw, FINESTRA_STIMA, kv_type)
@@ -1519,7 +1520,7 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
     ignoti = {n: a for n, a in generativi.items()
               if not any(_prefisso_corrisponde(n, p) for p in prefissi)}
     budget_comodo = budget_unificata_interattivo(hw) if hw.get("memoria_unificata") else None
-    calibrati = _calibrati(modelli, calibrazione)
+    calibrati = _calibrati(modelli, calibrazione, con_codice)
     # Capacità dei modelli per il tie-breaker della calibrazione (vedi _scelta_calibrata).
     taglie = {m["nome"]: taglia_utile(m, analisi.get(m["nome"])) for m in modelli}
     compiti = []
@@ -1569,7 +1570,7 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
                 if calibrati:
                     scelta, voce_scelta = _scelta_calibrata(candidati, scelta, voce_scelta, compito,
                                                             calibrati, ignoti, cat["personalizzati"],
-                                                            taglie)
+                                                            taglie, con_codice)
                 break
         prove = [e for e in EVIDENZE if e["compito"] == compito and scelta and e.get("prova") != "banco"
                  and scelta["nome"].startswith(e["modello"].split("-it-")[0])]
@@ -1578,11 +1579,12 @@ def consiglia(hw: dict, modelli: list[dict], kv_type: str = "f16", cat: dict | N
         fuori = bool(voce_scelta and voce_scelta[0] == "nome" and voce_scelta[1] in ignoti)
         tarato = calibrati.get(scelta["nome"]) if scelta else None
         dettaglio_cal = None
-        if tarato is not None:
-            dettaglio_cal = {"punteggio": round(tarato[0][compito], 1) if tarato[0].get(compito) is not None else None,
+        # Senza voto per questo compito (manca la prova di codice) il modello qui vale come non calibrato.
+        if tarato is not None and tarato[0].get(compito) is not None:
+            dettaglio_cal = {"punteggio": round(tarato[0][compito], 1),
                              "tok_s": tarato[1], "json": tarato[2].get("json"), "codice": tarato[2].get("codice"),
                              "fedelta": tarato[2].get("fedelta"),
-                             "testo": _testo_calibrazione(compito, tarato[2], tarato[1], tarato[3]),
+                             "testo": _testo_calibrazione(compito, tarato[2], tarato[1], tarato[3], con_codice),
                              "lungo": _voto_lungo(tarato[3], compito),
                              "decisiva": bool(voce_scelta and voce_scelta[2] == "calibrato")}
         spiegazione = _spiegazione(scelta, voce_scelta, {**ripieghi, **ignoti})
@@ -1656,7 +1658,7 @@ def digest_installato(m: dict) -> str:
     return d if isinstance(d, str) else ""
 
 
-def _calibrati(modelli: list[dict], calibrazione: dict | None) -> dict:
+def _calibrati(modelli: list[dict], calibrazione: dict | None, con_codice: bool = True) -> dict:
     """{nome installato: (punteggi per compito, tok/s, voce, prove lunghe valide)} per i soli modelli con una
     calibrazione valida: una voce stantia (digest cambiato, cioè pesi diversi da quelli provati) non conta."""
     if not calibrazione:
@@ -1669,17 +1671,18 @@ def _calibrati(modelli: list[dict], calibrazione: dict | None) -> dict:
             continue
         tok = v.get("tok_s")
         digest = digest_installato(m)
-        fuori[m["nome"]] = (cal.punteggi_per_compito(v, digest),
+        fuori[m["nome"]] = (cal.punteggi_per_compito(v, digest, con_codice),
                             tok if isinstance(tok, (int, float)) and not isinstance(tok, bool) else None, v,
                             cal.prove_lunghe_di(v, digest))
     return fuori
 
 
-def _testo_calibrazione(compito: str, voce: dict, tok_s: float | None, lunghe: dict | None = None) -> str:
+def _testo_calibrazione(compito: str, voce: dict, tok_s: float | None, lunghe: dict | None = None,
+                        con_codice: bool = True) -> str:
     """La riga leggibile della Modalità avanzata: «calibrato: codice 100%, JSON 100%, 44 tok/s».
     Nomina le prove che pesano davvero su QUESTO compito, dalla più importante."""
     from . import calibrazione as cal
-    pesi = cal.PESI.get(compito) or cal.PESI["chat"]
+    pesi = cal.pesi_di(compito, con_codice) or {}
     parti = []
     for nome, _peso in sorted(pesi.items(), key=lambda x: -x[1]):
         if nome == "velocita":
@@ -1747,7 +1750,8 @@ def _batte_senza_velocita(a: dict, b: dict) -> bool:
 
 
 def _scelta_calibrata(candidati: list[tuple], scelta: dict, voce_scelta: tuple, compito: str,
-                      calibrati: dict, ignoti: dict, personalizzati, taglie: dict | None = None) -> tuple[dict, tuple]:
+                      calibrati: dict, ignoti: dict, personalizzati, taglie: dict | None = None,
+                      con_codice: bool = True) -> tuple[dict, tuple]:
     """(scelta, voce) dopo la calibrazione locale. `candidati` = [(indice nell'ordine, voce,
     valutazione)] ammessi allo stesso passo di memoria. `taglie`: nome → `taglia_utile`.
 
@@ -1781,7 +1785,7 @@ def _scelta_calibrata(candidati: list[tuple], scelta: dict, voce_scelta: tuple, 
             continue
         voci.append({"punteggio": punteggio, "tok": dati[1], "taglia": taglie.get(v["nome"]) or 0.0,
                      "i": i, "voce": voce, "v": v, "cal": dati[2], "lunghe": dati[3],
-                     "breve": cal.punteggio_compito(dati[2], compito, velocita=False)})
+                     "breve": cal.punteggio_compito(dati[2], compito, velocita=False, con_codice=con_codice)})
     if not voci:
         return scelta, voce_scelta
     # La prova a 32K conta solo se ce l'hanno tutti quelli che hanno una prova lunga: voti presi su testi
@@ -1790,7 +1794,7 @@ def _scelta_calibrata(candidati: list[tuple], scelta: dict, voce_scelta: tuple, 
                   for x in voci if cal.voto_lungo(x["lunghe"], compito) is not None)
     for x in voci:
         x["lungo"] = cal.voto_lungo(x["lunghe"], compito, con_32k)
-        x["punteggio"] = cal.punteggio_compito(x["cal"], compito, x["lungo"])
+        x["punteggio"] = cal.punteggio_compito(x["cal"], compito, x["lungo"], con_codice=con_codice)
     gruppi = [g for g in ([x for x in voci if x["lungo"] is not None], [x for x in voci if x["lungo"] is None]) if g]
     primi = [_in_ordine(g)[0] for g in gruppi]
     if len(primi) == 2 and _batte_senza_velocita(primi[1], primi[0]):

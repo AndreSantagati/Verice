@@ -160,6 +160,7 @@ def torneo_sintesi(
     max_token: int = 2048,
     finestra: int | None = None,
     timeout: float = 180,
+    seed_base: int = 3000,
 ) -> dict:
     """Sintesi R3 con Fast-Path anti-regressione → Fan-Out Parallelo su prefisso condiviso → 1-Round RSA.
 
@@ -454,6 +455,7 @@ def torneo_repo_patch(
     max_token: int = 2048,
     finestra: int | None = None,
     timeout: float = 180,
+    seed_base: int = 3000,
 ) -> dict:
     """Torneo R3 per patch multi-file (Suite B):
     1. Sintetizza e valida un test riproduttore Fail-Before-Fix (deve fallire sul repo originale);
@@ -481,6 +483,7 @@ def torneo_repo_patch(
         msg_rip = motori.ordina_prefisso_canonico(PROMPT_RIPRODUTTORE, contesto_repo, f"RICHIESTA:\n{richiesta}")
         try:
             testo_rip, _ = fn_chat(motore, modello, msg_rip, temperatura=0.0, max_token=1024, timeout=timeout,
+                                   seed=seed_base,
                                    **({"finestra": finestra} if finestra is not None else {}))
             chiamate_llm += 1
             cod_rip = _estrai_test_riproduttore(testo_rip)
@@ -505,7 +508,7 @@ def torneo_repo_patch(
     )
     prefisso_patch = motori.ordina_prefisso_canonico(sistema_patch, contesto_repo, f"RICHIESTA:\n{richiesta}{extra_rip}")
     temps = [0.0] + [TEMPERATURE_TORNEO[i % len(TEMPERATURE_TORNEO)] for i in range(max(0, k - 1))]
-    semi = [3000 + i for i in range(k)]
+    semi = [seed_base + i for i in range(k)]
     ris_par = motori.chat_parallela(
         motore, modello, prefisso_patch, n=k, max_concorrenza=k,
         temperature=temps, semi=semi, max_token=max_token, timeout=timeout,
@@ -557,6 +560,7 @@ def torneo_repo_patch(
             )
             try:
                 testo_rsa, _ = fn_chat(motore, modello, msg_rsa, temperatura=0.1, max_token=max_token, timeout=timeout,
+                                       seed=seed_base + 50,
                                        **({"finestra": finestra} if finestra is not None else {}))
                 chiamate_llm += 1
                 v_rsa = _valuta_risposta_patch(len(valutati), testo_rsa)

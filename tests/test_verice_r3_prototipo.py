@@ -242,6 +242,36 @@ def test_confronta_identificativi_rileva_omoglifi_e_refusi():
     assert v["affermato"] == "BF-1HTJO" and v["fonte"] == "BF-1HTJ0"
     assert R3G.confronta_identificativi("Codice BF-1HTJ0 confermato.", "Codice BF-1HTJ0.") is None
     assert R3G.confronta_identificativi("Controllo CT-014.", "Asset AS-014.") is None
+    # Differenze di caratteri reali (non omoglifi) → astensione obbligatoria.
+    assert R3G.confronta_identificativi("Controllo CT-014 attivo.", "Controllo CT-015 attivo.") is None
+    assert R3G.confronta_identificativi("Pratica BF-1HTJA approvata.", "Pratica BF-1HTJB approvata.") is None
+
+
+def test_grc_astensione_lavorativi_negazione_soggetti_e_12mesi_1anno():
+    # 12 mesi == 1 anno (equivalenza esatta di calendario).
+    v_anno = R3G.valuta_vincolo_comparativo("CT-05: conservazione log per 12 mesi.", "CT-05: conservazione log per 1 anno.")
+    assert v_anno is not None and v_anno["esito"] == "supportata"
+    v_entro_anno = R3G.valuta_vincolo_comparativo("CT-05: revisione entro 12 mesi.", "CT-05: revisione entro 1 anno.")
+    assert v_entro_anno is not None and v_entro_anno["esito"] == "supportata"
+
+    # Giorni lavorativi vs giorni di calendario/solari → astensione.
+    assert R3G.valuta_vincolo_comparativo("Notifica entro 5 giorni lavorativi.", "Notifica entro 5 giorni.") is None
+    assert R3G.valuta_vincolo_comparativo("Notifica entro 5 giorni lavorativi.", "Notifica entro 5 giorni di calendario.") is None
+    assert R3G.valuta_vincolo_comparativo("Response within 3 business days.", "Response within 72 hours.") is None
+    # Entrambi lavorativi: confronta correttamente.
+    v_lav = R3G.valuta_vincolo_comparativo("Notifica entro 5 giorni lavorativi.", "Notifica entro 3 giorni lavorativi.")
+    assert v_lav is not None and v_lav["esito"] == "contraddetta"
+
+    # Negazione / eccezioni → astensione.
+    assert R3G.valuta_vincolo_comparativo("CT-01 non prevede notifica entro 72 ore.", "CT-01: notifica entro 72 ore.") is None
+    assert R3G.valuta_vincolo_comparativo("CT-01: notifica entro 72 ore salvo deroghe.", "CT-01: notifica entro 72 ore.") is None
+    assert R3G.valuta_vincolo_comparativo("Nessun limite di 72 ore per la notifica.", "Notifica entro 72 ore.") is None
+
+    # Soggetti diversi → astensione.
+    assert R3G.valuta_vincolo_comparativo("CT-01: notifica entro 72 ore.", "CT-02: notifica entro 24 ore.") is None
+    assert R3G.valuta_vincolo_comparativo("Password amministratori di almeno 14 caratteri.", "Password utenti standard di almeno 8 caratteri.") is None
+    assert R3G.valuta_vincolo_comparativo("Backup giornalieri conservati per 30 giorni.", "Backup mensili conservati per 90 giorni.") is None
+    assert R3G.valuta_vincolo_comparativo("Notifica incidenti entro 72 ore.", "Ripristino backup entro 24 ore.") is None
 
 
 def test_verifica_affermazione_r3_simbolica_senza_chiamare_llm():

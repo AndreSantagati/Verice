@@ -1,0 +1,271 @@
+{
+  "versione": 1,
+  "descrizione": "20 nuovi repository multi-file Python (sbn01..sbn20) non usati nello sviluppo R2/R3, per benchmark Suite B a 3 bracci (R3, R3 senza Fail-Before-Fix, bare stesso budget e stesso lettore patch).",
+  "suite_b_nuovi": [
+    {
+      "id": "sbn01_src_sconti_cumulabili",
+      "titolo": "Carrello con coupon percentuale + fisso e clamp a zero",
+      "richiesta": "Correggi i bug in `src/negozio/carrello.py`:\n1. `totale_scontato(voci, sconto_pct, buono_fisso)` applica prima il buono fisso e poi la percentuale invece di applicare prima `sconto_pct` sul subtotale e poi sottrarre `buono_fisso`, e può restituire un totale negativo (deve essere `>= 0.0`).\n2. Se `sconto_pct < 0`, `sconto_pct > 100` o `buono_fisso < 0`, solleva `ValueError`.",
+      "file": {
+        "src/negozio/__init__.py": "from .voci import Voce\nfrom .carrello import totale_scontato\n",
+        "src/negozio/voci.py": "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass Voce:\n    nome: str\n    prezzo: float\n    quantita: int = 1\n",
+        "src/negozio/carrello.py": "from .voci import Voce\n\ndef totale_scontato(voci: list[Voce], sconto_pct: float = 0.0, buono_fisso: float = 0.0) -> float:\n    sub = sum(v.prezzo * v.quantita for v in voci)\n    dopo_buono = sub - buono_fisso\n    return round(dopo_buono * (1.0 - sconto_pct / 100.0), 2)\n",
+        "tests/test_carrello.py": "import unittest\nfrom negozio import Voce, totale_scontato\n\nclass TestCarrelloBase(unittest.TestCase):\n    def test_solo_percentuale(self):\n        self.assertAlmostEqual(totale_scontato([Voce('a', 50.0, 2)], sconto_pct=10.0), 90.0)\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_carrello.py": "import unittest\nfrom negozio import Voce, totale_scontato\n\nclass TestCarrelloFix(unittest.TestCase):\n    def test_ordine_percentuale_poi_buono_e_clamp(self):\n        # sub=100 -> -20% = 80 -> -10 = 70 (non (100-10)*0.8=72)\n        self.assertAlmostEqual(totale_scontato([Voce('x', 100.0)], sconto_pct=20.0, buono_fisso=10.0), 70.0)\n        self.assertEqual(totale_scontato([Voce('x', 20.0)], sconto_pct=50.0, buono_fisso=25.0), 0.0)\n    def test_validazione_parametri(self):\n        with self.assertRaises(ValueError):\n            totale_scontato([], sconto_pct=-5.0)\n        with self.assertRaises(ValueError):\n            totale_scontato([], sconto_pct=120.0)\n        with self.assertRaises(ValueError):\n            totale_scontato([], buono_fisso=-1.0)\n"
+      }
+    },
+    {
+      "id": "sbn02_src_cache_scadenza_lazy",
+      "titolo": "Cache con scadenza pigra: len() e chiavi() purgano gli scaduti",
+      "richiesta": "Correggi i bug in `src/memoria/archivio.py`:\n1. `__len__()` e `chiavi()` contano anche le voci già scadute (`clock() >= scadenza`) invece di purgarle prima.\n2. `leggi(k)` controlla `>` invece di `>=` sulla scadenza esatta (una voce con `scadenza == clock()` deve risultare scaduta e rimossa).",
+      "file": {
+        "src/memoria/__init__.py": "from .clock import Orologio\nfrom .archivio import ArchivioTTL\n",
+        "src/memoria/clock.py": "class Orologio:\n    def __init__(self, t: float = 0.0):\n        self.t = float(t)\n    def __call__(self) -> float:\n        return self.t\n    def avanza(self, dt: float) -> None:\n        self.t += dt\n",
+        "src/memoria/archivio.py": "class ArchivioTTL:\n    def __init__(self, clock):\n        self.clock = clock\n        self._dati: dict[str, tuple[object, float]] = {}\n\n    def scrivi(self, chiave: str, valore, ttl: float) -> None:\n        self._dati[chiave] = (valore, self.clock() + float(ttl))\n\n    def leggi(self, chiave: str, default=None):\n        voce = self._dati.get(chiave)\n        if voce is None:\n            return default\n        valore, scad = voce\n        if self.clock() > scad:\n            del self._dati[chiave]\n            return default\n        return valore\n\n    def chiavi(self) -> list[str]:\n        return sorted(self._dati)\n\n    def __len__(self) -> int:\n        return len(self._dati)\n",
+        "tests/test_archivio.py": "import unittest\nfrom memoria import Orologio, ArchivioTTL\n\nclass TestArchivioBase(unittest.TestCase):\n    def test_scrivi_e_leggi(self):\n        c = Orologio(0.0)\n        a = ArchivioTTL(c)\n        a.scrivi('k1', 42, ttl=10.0)\n        self.assertEqual(a.leggi('k1'), 42)\n        self.assertEqual(len(a), 1)\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_archivio.py": "import unittest\nfrom memoria import Orologio, ArchivioTTL\n\nclass TestArchivioFix(unittest.TestCase):\n    def test_scadenza_esatta_e_purga(self):\n        c = Orologio(5.0)\n        a = ArchivioTTL(c)\n        a.scrivi('a', 1, ttl=5.0)\n        a.scrivi('b', 2, ttl=10.0)\n        c.avanza(5.0)  # t=10.0 -> 'a' scaduta sul bordo\n        self.assertEqual(len(a), 1)\n        self.assertEqual(a.chiavi(), ['b'])\n        self.assertIsNone(a.leggi('a'))\n        self.assertEqual(a.leggi('b'), 2)\n"
+      }
+    },
+    {
+      "id": "sbn03_csv_export_escaping",
+      "titolo": "Esportatore CSV sicuro: raddoppio virgolette e protezione formule",
+      "richiesta": "Correggi i bug in `formato.py`:\n1. `formatta_cella(valore)` non raddoppia le virgolette interne `\"` in `\"\"` quando racchiude una cella con virgole, virgolette o newline.\n2. Le celle stringa che iniziano (anche dopo spazi iniziali ignorati? no, primo carattere della stringa) con `=`, `+`, `-` o `@` devono essere prefissate con un apice singolo `'` (protezione CSV formula injection) PRIMA dell'eventuale quoting.",
+      "file": {
+        "formato.py": "def formatta_cella(valore) -> str:\n    s = '' if valore is None else str(valore)\n    if any(c in s for c in ',\"\\n\\r'):\n        return '\"' + s + '\"'\n    return s\n",
+        "esporta.py": "from formato import formatta_cella\n\ndef esporta_csv(righe: list[list]) -> str:\n    return '\\n'.join(','.join(formatta_cella(c) for c in r) for r in righe)\n",
+        "test_esporta.py": "import unittest\nfrom esporta import esporta_csv\n\nclass TestEsportaBase(unittest.TestCase):\n    def test_semplice(self):\n        self.assertEqual(esporta_csv([['nome', 'val'], ['alice', 10]]), 'nome,val\\nalice,10')\n"
+      },
+      "test_nascosti": {
+        "test_nascosti_esporta.py": "import unittest\nfrom esporta import esporta_csv\n\nclass TestEsportaFix(unittest.TestCase):\n    def test_virgolette_e_formule(self):\n        out = esporta_csv([['a\"b', '=SUM(A1:A2)', '+1,2', '@cmd', '-2']])\n        self.assertEqual(out, '\"a\"\"b\",\\'=SUM(A1:A2),\"\\'+1,2\",\\'@cmd,\\'-2')\n"
+      }
+    },
+    {
+      "id": "sbn04_src_router_precedenza",
+      "titolo": "Router HTTP: precedenza rotte statiche sui parametri e slash finale",
+      "richiesta": "Correggi i bug in `src/web/router.py`:\n1. `risolvi(percorso)` restituisce la prima rotta in ordine di registrazione, quindi una rotta parametrica `/utenti/{id}` registrata prima di `/utenti/me` oscura la rotta statica. Le rotte statiche (senza `{...}`) devono sempre avere precedenza sulle rotte parametriche a parità di match.\n2. Uno slash finale facoltativo (`/utenti/me/` vs `/utenti/me`, eccetto `/`) deve combaciare allo stesso modo.",
+      "file": {
+        "src/web/__init__.py": "from .rotta import Rotta\nfrom .router import Router\n",
+        "src/web/rotta.py": "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass Rotta:\n    modello: str\n    nome: str\n",
+        "src/web/router.py": "from .rotta import Rotta\n\nclass Router:\n    def __init__(self):\n        self._rotte: list[Rotta] = []\n\n    def aggiungi(self, modello: str, nome: str) -> None:\n        self._rotte.append(Rotta(modello, nome))\n\n    def _combacia(self, modello: str, percorso: str) -> dict[str, str] | None:\n        p_mod = modello.strip('/').split('/')\n        p_per = percorso.strip('/').split('/')\n        if len(p_mod) != len(p_per):\n            return None\n        parametri = {}\n        for a, b in zip(p_mod, p_per):\n            if a.startswith('{') and a.endswith('}'):\n                if not b:\n                    return None\n                parametri[a[1:-1]] = b\n            elif a != b:\n                return None\n        return parametri\n\n    def risolvi(self, percorso: str) -> tuple[str, dict[str, str]] | None:\n        for r in self._rotte:\n            m = self._combacia(r.modello, percorso)\n            if m is not None:\n                return r.nome, m\n        return None\n",
+        "tests/test_router.py": "import unittest\nfrom web import Router\n\nclass TestRouterBase(unittest.TestCase):\n    def test_base(self):\n        rt = Router()\n        rt.aggiungi('/saluta/{nome}', 'saluta')\n        self.assertEqual(rt.risolvi('/saluta/ada'), ('saluta', {'nome': 'ada'}))\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_router.py": "import unittest\nfrom web import Router\n\nclass TestRouterFix(unittest.TestCase):\n    def test_statica_vince_e_slash_finale(self):\n        rt = Router()\n        rt.aggiungi('/utenti/{id}', 'dettaglio')\n        rt.aggiungi('/utenti/me', 'profilo')\n        self.assertEqual(rt.risolvi('/utenti/me'), ('profilo', {}))\n        self.assertEqual(rt.risolvi('/utenti/me/'), ('profilo', {}))\n        self.assertEqual(rt.risolvi('/utenti/42/'), ('dettaglio', {'id': '42'}))\n"
+      }
+    },
+    {
+      "id": "sbn05_inventario_prenotazioni",
+      "titolo": "Prenotazioni magazzino atomiche con rollback e validazione quantità",
+      "richiesta": "Correggi i bug in `ordini.py` e `magazzino.py`:\n1. In `ordini.py`, `prenota_ordine(mag, righe)` scala gli articoli uno per uno senza rollback: se il secondo articolo non ha scorte sufficienti, il primo resta scalato! La prenotazione deve essere atomica (o scala tutti o nessuno, restituendo `False`).\n2. Se una quantità in `righe` è `<= 0` solleva `ValueError` (senza modificare le scorte).",
+      "file": {
+        "magazzino.py": "class Magazzino:\n    def __init__(self, scorte: dict[str, int]):\n        self.scorte = dict(scorte)\n\n    def disponibile(self, sku: str) -> int:\n        return self.scorte.get(sku, 0)\n\n    def scala(self, sku: str, qty: int) -> bool:\n        if self.disponibile(sku) < qty:\n            return False\n        self.scorte[sku] -= qty\n        return True\n",
+        "ordini.py": "from magazzino import Magazzino\n\ndef prenota_ordine(mag: Magazzino, righe: list[tuple[str, int]]) -> bool:\n    for sku, qty in righe:\n        if not mag.scala(sku, qty):\n            return False\n    return True\n",
+        "test_ordini.py": "import unittest\nfrom magazzino import Magazzino\nfrom ordini import prenota_ordine\n\nclass TestOrdiniBase(unittest.TestCase):\n    def test_prenota_ok(self):\n        m = Magazzino({'A': 5, 'B': 3})\n        self.assertTrue(prenota_ordine(m, [('A', 2), ('B', 1)]))\n        self.assertEqual(m.scorte, {'A': 3, 'B': 2})\n"
+      },
+      "test_nascosti": {
+        "test_nascosti_ordini.py": "import unittest\nfrom magazzino import Magazzino\nfrom ordini import prenota_ordine\n\nclass TestOrdiniFix(unittest.TestCase):\n    def test_atomico_con_duplicati_e_invalidi(self):\n        m = Magazzino({'A': 5, 'B': 1})\n        self.assertFalse(prenota_ordine(m, [('A', 3), ('B', 2)]))\n        self.assertEqual(m.scorte, {'A': 5, 'B': 1})\n        # Stesso SKU ripetuto due volte nella stessa richiesta (3+3 > 5)\n        self.assertFalse(prenota_ordine(m, [('A', 3), ('A', 3)]))\n        self.assertEqual(m.scorte, {'A': 5, 'B': 1})\n        with self.assertRaises(ValueError):\n            prenota_ordine(m, [('A', 2), ('B', 0)])\n        self.assertEqual(m.scorte, {'A': 5, 'B': 1})\n"
+      }
+    },
+    {
+      "id": "sbn06_src_permessi_ereditati",
+      "titolo": "ACL gerarchico su path: prefisso wildcard e precedenza DENY",
+      "richiesta": "Correggi i bug in `src/accessi/motore.py`:\n1. `combacia_risorsa(pattern, risorsa)` accetta `docs/*` con `startswith('docs/')`, ma matcha falsamente `docs_old/a` se manca lo slash o non supporta esatto + sottopercorsi; inoltre `autorizza(risorsa)` si ferma al primo `ALLOW` senza controllare eventuali `DENY` che hanno sempre precedenza assoluta.",
+      "file": {
+        "src/accessi/__init__.py": "from .regole import RegolaACL\nfrom .motore import MotoreACL\n",
+        "src/accessi/regole.py": "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass RegolaACL:\n    pattern: str\n    effetto: str  # 'ALLOW' o 'DENY'\n",
+        "src/accessi/motore.py": "from .regole import RegolaACL\n\ndef combacia_risorsa(pattern: str, risorsa: str) -> bool:\n    if pattern.endswith('*'):\n        return risorsa.startswith(pattern[:-1])\n    return risorsa == pattern\n\nclass MotoreACL:\n    def __init__(self, regole: list[RegolaACL]):\n        self.regole = list(regole)\n\n    def autorizza(self, risorsa: str) -> bool:\n        for r in self.regole:\n            if combacia_risorsa(r.pattern, risorsa):\n                return r.effetto == 'ALLOW'\n        return False\n",
+        "tests/test_acl.py": "import unittest\nfrom accessi import RegolaACL, MotoreACL\n\nclass TestAclBase(unittest.TestCase):\n    def test_allow_semplice(self):\n        m = MotoreACL([RegolaACL('docs/*', 'ALLOW')])\n        self.assertTrue(m.autorizza('docs/guida.md'))\n        self.assertFalse(m.autorizza('segreti/x.txt'))\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_acl.py": "import unittest\nfrom accessi import RegolaACL, MotoreACL\n\nclass TestAclFix(unittest.TestCase):\n    def test_deny_vince_e_confine_segmento(self):\n        m = MotoreACL([\n            RegolaACL('docs/*', 'ALLOW'),\n            RegolaACL('docs/privati/*', 'DENY'),\n        ])\n        self.assertTrue(m.autorizza('docs/pubblici/a.txt'))\n        self.assertFalse(m.autorizza('docs/privati/b.txt'))\n        self.assertFalse(m.autorizza('docs_backup/a.txt'))\n"
+      }
+    },
+    {
+      "id": "sbn07_parser_env_quote",
+      "titolo": "Parser .env: commenti inline solo fuori dalle virgolette",
+      "richiesta": "Correggi i bug in `lettore.py`:\n1. `parsa_env(testo)` fa `val.split('#', 1)[0]` ciecamente, troncando valori fra virgolette che contengono `#` (es. `URL=\"https://x.it/#sezione\"` o `COLOR='#ff00aa'`).\n2. Deve rimuovere i commenti `# ...` solo se fuori da virgolette singole o doppie e poi togliere la coppia di virgolette esterne.",
+      "file": {
+        "lettore.py": "def _pulisci_valore(val: str) -> str:\n    val = val.split('#', 1)[0].strip()\n    if len(val) >= 2 and val[0] == val[-1] and val[0] in ('\"', \"'\"):\n        return val[1:-1]\n    return val\n\ndef parsa_env(testo: str) -> dict[str, str]:\n    out = {}\n    for riga in testo.splitlines():\n        r = riga.strip()\n        if not r or r.startswith('#') or '=' not in r:\n            continue\n        k, v = r.split('=', 1)\n        out[k.strip()] = _pulisci_valore(v.strip())\n    return out\n",
+        "espandi.py": "from lettore import parsa_env\n\ndef carica_config(testo: str, default: dict[str, str] | None = None) -> dict[str, str]:\n    res = dict(default or {})\n    res.update(parsa_env(testo))\n    return res\n",
+        "test_env.py": "import unittest\nfrom espandi import carica_config\n\nclass TestEnvBase(unittest.TestCase):\n    def test_base(self):\n        c = carica_config('HOST=localhost\\nPORT=8080 # porta\\n')\n        self.assertEqual(c, {'HOST': 'localhost', 'PORT': '8080'})\n"
+      },
+      "test_nascosti": {
+        "test_nascosti_env.py": "import unittest\nfrom espandi import carica_config\n\nclass TestEnvFix(unittest.TestCase):\n    def test_hash_dentro_virgolette_e_commento_fuori(self):\n        src = 'URL=\"https://esempio.local/#ancora\" # link\\nCOLORE=\\'#ff00aa\\'\\nRAW=abc # nota\\n'\n        c = carica_config(src)\n        self.assertEqual(c['URL'], 'https://esempio.local/#ancora')\n        self.assertEqual(c['COLORE'], '#ff00aa')\n        self.assertEqual(c['RAW'], 'abc')\n"
+      }
+    },
+    {
+      "id": "sbn08_src_retry_backoff",
+      "titolo": "Politica di retry con cap max_delay e filtro eccezioni",
+      "richiesta": "Correggi i bug in `src/rete/riprova.py`:\n1. `calcola_attesa(tentativo, base_s, max_s)` non applica il tetto `max_s` (`min(max_s, base_s * 2**tentativo)`).\n2. `esegui_con_retry(fn, max_tentativi, base_s, max_s, retry_su, sleep)` riprova su QUALSIASI `Exception` invece di riprovare solo sulle eccezioni in `retry_su` (le altre devono propagarsi subito al primo errore senza chiamare `sleep`).",
+      "file": {
+        "src/rete/__init__.py": "from .riprova import calcola_attesa, esegui_con_retry\n",
+        "src/rete/riprova.py": "def calcola_attesa(tentativo: int, base_s: float, max_s: float) -> float:\n    return base_s * (2 ** tentativo)\n\ndef esegui_con_retry(fn, max_tentativi: int = 3, base_s: float = 0.5, max_s: float = 5.0,\n                     retry_su: tuple = (TimeoutError,), sleep=None):\n    sleep = sleep or (lambda s: None)\n    for i in range(max_tentativi):\n        try:\n            return fn()\n        except Exception:\n            if i == max_tentativi - 1:\n                raise\n            sleep(calcola_attesa(i, base_s, max_s))\n",
+        "tests/test_riprova.py": "import unittest\nfrom rete import esegui_con_retry\n\nclass TestRiprovaBase(unittest.TestCase):\n    def test_riprova_su_timeout(self):\n        n = [0]\n        def f():\n            n[0] += 1\n            if n[0] < 2:\n                raise TimeoutError('t')\n            return 'ok'\n        self.assertEqual(esegui_con_retry(f, max_tentativi=3), 'ok')\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_riprova.py": "import unittest\nfrom rete import calcola_attesa, esegui_con_retry\n\nclass TestRiprovaFix(unittest.TestCase):\n    def test_cap_e_non_riprova_eccezione_estranea(self):\n        self.assertEqual(calcola_attesa(5, 1.0, 10.0), 10.0)\n        attese = []\n        def fail_val():\n            raise ValueError('bad')\n        with self.assertRaises(ValueError):\n            esegui_con_retry(fail_val, max_tentativi=4, base_s=1.0, max_s=3.0, retry_su=(TimeoutError,), sleep=attese.append)\n        self.assertEqual(attese, [])\n        def fail_to():\n            raise TimeoutError('t')\n        with self.assertRaises(TimeoutError):\n            esegui_con_retry(fail_to, max_tentativi=4, base_s=2.0, max_s=5.0, retry_su=(TimeoutError,), sleep=attese.append)\n        self.assertEqual(attese, [2.0, 4.0, 5.0])\n"
+      }
+    },
+    {
+      "id": "sbn09_bilancio_movimenti",
+      "titolo": "Libro mastro con Decimal e trasferimenti atomici",
+      "richiesta": "Correggi i bug in `conti.py` e `registro.py`:\n1. `Conto` usa `float` causando errori di precisione (es. `0.1 + 0.2 != 0.3`): converti i saldi interni in `Decimal` e restituisci `Decimal` (o stringa esatta dove richiesto: `saldo()` deve restituire `Decimal`).\n2. In `registro.py`, `trasferisci(da, a, importo)` non rifiuta importi `<= 0` e lascia il conto sorgente in negativo se il saldo è insufficiente (deve sollevare `ValueError` senza modificare né `da` né `a`).",
+      "file": {
+        "conti.py": "from decimal import Decimal\n\nclass Conto:\n    def __init__(self, nome: str, saldo_iniziale: str | int | float | Decimal = '0.00'):\n        self.nome = nome\n        self._saldo = float(saldo_iniziale)\n\n    def deposita(self, importo) -> None:\n        self._saldo += float(importo)\n\n    def preleva(self, importo) -> None:\n        self._saldo -= float(importo)\n\n    def saldo(self) -> Decimal:\n        return Decimal(str(self._saldo))\n",
+        "registro.py": "from conti import Conto\n\ndef trasferisci(da: Conto, a: Conto, importo) -> None:\n    da.preleva(importo)\n    a.deposita(importo)\n",
+        "test_registro.py": "import unittest\nfrom decimal import Decimal\nfrom conti import Conto\nfrom registro import trasferisci\n\nclass TestRegistroBase(unittest.TestCase):\n    def test_trasferimento_semplice(self):\n        c1, c2 = Conto('A', '100'), Conto('B', '20')\n        trasferisci(c1, c2, '30')\n        self.assertEqual(c1.saldo(), Decimal('70'))\n        self.assertEqual(c2.saldo(), Decimal('50'))\n"
+      },
+      "test_nascosti": {
+        "test_nascosti_registro.py": "import unittest\nfrom decimal import Decimal\nfrom conti import Conto\nfrom registro import trasferisci\n\nclass TestRegistroFix(unittest.TestCase):\n    def test_precisione_decimal_e_rifiuto_scoperti(self):\n        c1, c2 = Conto('A', '0.30'), Conto('B', '0.00')\n        trasferisci(c1, c2, '0.10')\n        trasferisci(c1, c2, '0.20')\n        self.assertEqual(c1.saldo(), Decimal('0.00'))\n        self.assertEqual(c2.saldo(), Decimal('0.30'))\n        with self.assertRaises(ValueError):\n            trasferisci(c1, c2, '0.01')\n        self.assertEqual(c1.saldo(), Decimal('0.00'))\n        self.assertEqual(c2.saldo(), Decimal('0.30'))\n        with self.assertRaises(ValueError):\n            trasferisci(c2, c1, '-0.10')\n"
+      }
+    },
+    {
+      "id": "sbn10_src_filtro_date_fuso",
+      "titolo": "Filtro eventi ISO con normalizzazione UTC e finestra semiaperta",
+      "richiesta": "Correggi i bug in `src/eventi/filtro.py`:\n1. `filtra_eventi(eventi, da_iso, a_iso)` va in `TypeError` se un evento ha fuso orario (`+02:00` o `Z`) e gli estremi sono naive (o viceversa): normalizza i timestamp naive come UTC e confronta in UTC.\n2. La finestra deve essere semiaperta `[da_iso, a_iso)` (escludendo `ts == a_iso`).",
+      "file": {
+        "src/eventi/__init__.py": "from .filtro import filtra_eventi\n",
+        "src/eventi/filtro.py": "from datetime import datetime\n\ndef _parsa(iso: str) -> datetime:\n    return datetime.fromisoformat(iso)\n\ndef filtra_eventi(eventi: list[dict], da_iso: str, a_iso: str) -> list[dict]:\n    da, a = _parsa(da_iso), _parsa(a_iso)\n    return [e for e in eventi if da <= _parsa(e['ts']) <= a]\n",
+        "tests/test_filtro.py": "import unittest\nfrom eventi import filtra_eventi\n\nclass TestFiltroBase(unittest.TestCase):\n    def test_naive(self):\n        ev = [{'id': 1, 'ts': '2026-05-01T10:00:00'}, {'id': 2, 'ts': '2026-05-01T12:00:00'}]\n        res = filtra_eventi(ev, '2026-05-01T09:00:00', '2026-05-01T11:00:00')\n        self.assertEqual([e['id'] for e in res], [1])\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_filtro.py": "import unittest\nfrom eventi import filtra_eventi\n\nclass TestFiltroFix(unittest.TestCase):\n    def test_fuso_utc_e_semiaperta(self):\n        ev = [\n            {'id': 1, 'ts': '2026-05-01T12:00:00+02:00'},  # 10:00 UTC -> incluso\n            {'id': 2, 'ts': '2026-05-01T11:00:00Z'},       # 11:00 UTC -> bordo escluso\n            {'id': 3, 'ts': '2026-05-01T10:30:00'},        # naive = 10:30 UTC -> incluso\n        ]\n        res = filtra_eventi(ev, '2026-05-01T10:00:00Z', '2026-05-01T11:00:00')\n        self.assertEqual([e['id'] for e in res], [1, 3])\n"
+      }
+    },
+    {
+      "id": "sbn11_grafo_ciclo_costi",
+      "titolo": "Distinta base (BOM): rilevamento cicli e moltiplicazione quantità",
+      "richiesta": "Correggi i bug in `costi.py`:\n1. `costo_totale(bom, nodo)` va in `RecursionError` su distinte cicliche (`A -> B -> A`): deve rilevare il ciclo e sollevare `ValueError`.\n2. Non moltiplica il costo del sotto-componente per la sua quantità (`qty`), sommandolo sempre 1 volta sola.",
+      "file": {
+        "nodi.py": "from dataclasses import dataclass, field\n\n@dataclass\nclass Parte:\n    nome: str\n    costo_base: float = 0.0\n    componenti: list[tuple[str, int]] = field(default_factory=list)\n",
+        "costi.py": "from nodi import Parte\n\ndef costo_totale(bom: dict[str, Parte], nome: str) -> float:\n    p = bom[nome]\n    tot = p.costo_base\n    for sub, qty in p.componenti:\n        tot += costo_totale(bom, sub)\n    return tot\n",
+        "test_costi.py": "import unittest\nfrom nodi import Parte\nfrom costi import costo_totale\n\nclass TestCostiBase(unittest.TestCase):\n    def test_singolo(self):\n        bom = {'vite': Parte('vite', 0.5), 'kit': Parte('kit', 1.0, [('vite', 1)])}\n        self.assertAlmostEqual(costo_totale(bom, 'kit'), 1.5)\n"
+      },
+      "test_nascosti": {
+        "test_nascosti_costi.py": "import unittest\nfrom nodi import Parte\nfrom costi import costo_totale\n\nclass TestCostiFix(unittest.TestCase):\n    def test_quantita_e_ciclo(self):\n        bom = {\n            'vite': Parte('vite', 0.5),\n            'telaio': Parte('telaio', 10.0, [('vite', 4)]),\n            'bici': Parte('bici', 5.0, [('telaio', 2), ('vite', 2)]),\n        }\n        self.assertAlmostEqual(costo_totale(bom, 'bici'), 5.0 + 2 * (10.0 + 2.0) + 1.0)\n        ciclo = {'a': Parte('a', 1.0, [('b', 1)]), 'b': Parte('b', 1.0, [('a', 1)])}\n        with self.assertRaises(ValueError):\n            costo_totale(ciclo, 'a')\n"
+      }
+    },
+    {
+      "id": "sbn12_src_coda_dedup",
+      "titolo": "Coda FIFO con deduplicazione solo sugli elementi attivamente in coda",
+      "richiesta": "Correggi il bug in `src/coda/dedup.py`:\n1. `estrai()` non rimuove l'elemento da `self._presenti`, impedendo di reinserire in coda lo stesso elemento dopo che è già stato consumato.\n2. `estrai()` su coda vuota deve restituire `None` invece di sollevare `IndexError`.",
+      "file": {
+        "src/coda/__init__.py": "from .dedup import CodaUnica\n",
+        "src/coda/dedup.py": "from collections import deque\n\nclass CodaUnica:\n    def __init__(self):\n        self._q = deque()\n        self._presenti = set()\n\n    def aggiungi(self, item) -> bool:\n        if item in self._presenti:\n            return False\n        self._q.append(item)\n        self._presenti.add(item)\n        return True\n\n    def estrai(self):\n        return self._q.popleft()\n\n    def __len__(self) -> int:\n        return len(self._q)\n",
+        "tests/test_coda.py": "import unittest\nfrom coda import CodaUnica\n\nclass TestCodaBase(unittest.TestCase):\n    def test_dedup_in_coda(self):\n        q = CodaUnica()\n        self.assertTrue(q.aggiungi('a'))\n        self.assertFalse(q.aggiungi('a'))\n        self.assertEqual(q.estrai(), 'a')\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_coda.py": "import unittest\nfrom coda import CodaUnica\n\nclass TestCodaFix(unittest.TestCase):\n    def test_reinserimento_dopo_estrazione_e_vuota(self):\n        q = CodaUnica()\n        self.assertIsNone(q.estrai())\n        self.assertTrue(q.aggiungi('x'))\n        self.assertEqual(q.estrai(), 'x')\n        self.assertIsNone(q.estrai())\n        self.assertTrue(q.aggiungi('x'))\n        self.assertEqual(len(q), 1)\n"
+      }
+    },
+    {
+      "id": "sbn13_template_sostituzione",
+      "titolo": "Motore template HTML: escape obbligatorio anche sui default",
+      "richiesta": "Correggi i bug in `render.py`:\n1. `rendi_html(modello, valori)` fa `html.escape` solo sui valori trovati in `valori`, ma NON sul testo di default dopo `|` (`{{nome|<ospite>}}`), aprendo un XSS sui default.\n2. Se una chiave manca e non ha default deve sollevare `KeyError` (non lasciare il segnaposto `{{chiave}}` grezzo).",
+      "file": {
+        "parser.py": "import re\n\nRE_SEGNA = re.compile(r'\\{\\{\\s*([A-Za-z_][A-Za-z0-9_]*)(?:\\|([^}]*))?\\s*\\}\\}')\n",
+        "render.py": "import html\nfrom parser import RE_SEGNA\n\ndef rendi_html(modello: str, valori: dict[str, str]) -> str:\n    def _sost(m):\n        chiave, default = m.group(1), m.group(2)\n        if chiave in valori:\n            return html.escape(str(valori[chiave]), quote=True)\n        if default is not None:\n            return default\n        return m.group(0)\n    return RE_SEGNA.sub(_sost, modello)\n",
+        "test_render.py": "import unittest\nfrom render import rendi_html\n\nclass TestRenderBase(unittest.TestCase):\n    def test_escape_valore(self):\n        self.assertEqual(rendi_html('<p>{{x}}</p>', {'x': '<b>ok</b>'}), '<p>&lt;b&gt;ok&lt;/b&gt;</p>')\n"
+      },
+      "test_nascosti": {
+        "test_nascosti_render.py": "import unittest\nfrom render import rendi_html\n\nclass TestRenderFix(unittest.TestCase):\n    def test_default_escaped_e_chiave_mancante(self):\n        self.assertEqual(rendi_html('{{u|<script>}}', {}), '&lt;script&gt;')\n        with self.assertRaises(KeyError):\n            rendi_html('ciao {{mancante}}', {})\n"
+      }
+    },
+    {
+      "id": "sbn14_src_merge_intervalli",
+      "titolo": "Fusione finestre di manutenzione: ordinamento e intervalli adiacenti",
+      "richiesta": "Correggi i bug in `src/finestre/fusione.py`:\n1. `unisci_finestre(intervalli)` assume che gli intervalli siano già ordinati (fallisce su input non ordinato).\n2. Controlla `inizio < cur_fine` invece di `inizio <= cur_fine`, lasciando separati intervalli adiacenti `[1, 3]` e `[3, 5]`. Se un intervallo ha `inizio > fine` solleva `ValueError`.",
+      "file": {
+        "src/finestre/__init__.py": "from .fusione import unisci_finestre\n",
+        "src/finestre/fusione.py": "def unisci_finestre(intervalli: list[tuple[int, int]]) -> list[tuple[int, int]]:\n    if not intervalli:\n        return []\n    out = [intervalli[0]]\n    for inizio, fine in intervalli[1:]:\n        cur_i, cur_f = out[-1]\n        if inizio < cur_f:\n            out[-1] = (cur_i, max(cur_f, fine))\n        else:\n            out.append((inizio, fine))\n    return out\n",
+        "tests/test_fusione.py": "import unittest\nfrom finestre import unisci_finestre\n\nclass TestFusioneBase(unittest.TestCase):\n    def test_sovrapposti_ordinati(self):\n        self.assertEqual(unisci_finestre([(1, 4), (2, 6), (8, 10)]), [(1, 6), (8, 10)])\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_fusione.py": "import unittest\nfrom finestre import unisci_finestre\n\nclass TestFusioneFix(unittest.TestCase):\n    def test_disordinati_adiacenti_e_invalidi(self):\n        self.assertEqual(unisci_finestre([(5, 7), (1, 3), (3, 5)]), [(1, 7)])\n        self.assertEqual(unisci_finestre([]), [])\n        with self.assertRaises(ValueError):\n            unisci_finestre([(10, 5)])\n"
+      }
+    },
+    {
+      "id": "sbn15_metriche_media_mobile",
+      "titolo": "Media mobile su finestra temporale: purga scaduti e finestra vuota",
+      "richiesta": "Correggi i bug in `statistiche.py` e `buffer.py`:\n1. `media(ora)` solleva `ZeroDivisionError` quando non ci sono campioni validi nella finestra (deve restituire `None`).\n2. `purga(ora)` elimina i campioni con `ora - ts > finestra` invece di `ora - ts >= finestra`, tenendo un campione già scaduto sul bordo esatto.",
+      "file": {
+        "buffer.py": "from collections import deque\n\nclass BufferTemporale:\n    def __init__(self, finestra_s: float):\n        self.finestra_s = float(finestra_s)\n        self._voci: deque[tuple[float, float]] = deque()\n\n    def aggiungi(self, ts: float, valore: float) -> None:\n        self._voci.append((float(ts), float(valore)))\n\n    def purga(self, ora: float) -> None:\n        while self._voci and (ora - self._voci[0][0]) > self.finestra_s:\n            self._voci.popleft()\n\n    def valori(self, ora: float) -> list[float]:\n        self.purga(ora)\n        return [v for _, v in self._voci]\n",
+        "statistiche.py": "from buffer import BufferTemporale\n\nclass MediaMobile:\n    def __init__(self, finestra_s: float):\n        self.buf = BufferTemporale(finestra_s)\n\n    def registra(self, ts: float, valore: float) -> None:\n        self.buf.aggiungi(ts, valore)\n\n    def media(self, ora: float) -> float | None:\n        vs = self.buf.valori(ora)\n        return sum(vs) / len(vs)\n",
+        "test_statistiche.py": "import unittest\nfrom statistiche import MediaMobile\n\nclass TestStatBase(unittest.TestCase):\n    def test_media_ok(self):\n        m = MediaMobile(10.0)\n        m.registra(1.0, 10.0)\n        m.registra(5.0, 20.0)\n        self.assertAlmostEqual(m.media(8.0), 15.0)\n"
+      },
+      "test_nascosti": {
+        "test_nascosti_statistiche.py": "import unittest\nfrom statistiche import MediaMobile\n\nclass TestStatFix(unittest.TestCase):\n    def test_bordo_e_vuota(self):\n        m = MediaMobile(10.0)\n        self.assertIsNone(m.media(0.0))\n        m.registra(0.0, 100.0)\n        m.registra(5.0, 20.0)\n        # A t=10.0 il campione t=0.0 è scaduto (10.0 - 0.0 >= 10.0)\n        self.assertAlmostEqual(m.media(10.0), 20.0)\n        self.assertIsNone(m.media(20.0))\n"
+      }
+    },
+    {
+      "id": "sbn16_src_validatore_schema",
+      "titolo": "Validatore dizionari: bool non è int e verifica campi annidati",
+      "richiesta": "Correggi i bug in `src/schema/validatore.py`:\n1. `valida(dato, spec)` usa `isinstance(val, int)`, accettando erroneamente `True`/`False` come interi!\n2. Se `spec` definisce un sottodizionario (`isinstance(tipo, dict)`), `valida` non scende ricorsivamente nel sottodizionario per verificare i campi richiesti annidati.",
+      "file": {
+        "src/schema/__init__.py": "from .validatore import valida\n",
+        "src/schema/validatore.py": "def valida(dato: dict, spec: dict) -> list[str]:\n    errori = []\n    if not isinstance(dato, dict):\n        return ['radice non è un dizionario']\n    for chiave, tipo in spec.items():\n        if chiave not in dato:\n            errori.append(f'manca {chiave}')\n            continue\n        val = dato[chiave]\n        if isinstance(tipo, type) and not isinstance(val, tipo):\n            errori.append(f'tipo errato per {chiave}')\n    return errori\n",
+        "tests/test_validatore.py": "import unittest\nfrom schema import valida\n\nclass TestValBase(unittest.TestCase):\n    def test_piatto(self):\n        self.assertEqual(valida({'nome': 'a', 'eta': 30}, {'nome': str, 'eta': int}), [])\n        self.assertTrue(valida({'nome': 'a'}, {'nome': str, 'eta': int}))\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_validatore.py": "import unittest\nfrom schema import valida\n\nclass TestValFix(unittest.TestCase):\n    def test_bool_non_int_e_annidati(self):\n        self.assertTrue(valida({'eta': True}, {'eta': int}))\n        spec = {'utente': {'id': int, 'attivo': bool}}\n        self.assertEqual(valida({'utente': {'id': 7, 'attivo': True}}, spec), [])\n        self.assertTrue(valida({'utente': {'id': True, 'attivo': True}}, spec))\n        self.assertTrue(valida({'utente': {'id': 7}}, spec))\n        self.assertTrue(valida({'utente': 'non_dict'}, spec))\n"
+      }
+    },
+    {
+      "id": "sbn17_indice_ricerca_stopword",
+      "titolo": "Indice invertito: normalizzazione case in query e rimozione pulita",
+      "richiesta": "Correggi i bug in `indice.py`:\n1. `cerca(query)` non normalizza in minuscolo i token della query tramite `tokenizza()`, fallendo su query con maiuscole.\n2. `rimuovi(doc_id)` cancella solo da `self._docs` ma lascia `doc_id` nelle liste invertite `self._inv`, restituendo risultati fantasma dopo la cancellazione.",
+      "file": {
+        "tokenizza.py": "import re\n\ndef tokenizza(testo: str) -> list[str]:\n    return re.findall(r'[a-z0-9]+', (testo or '').lower())\n",
+        "indice.py": "from tokenizza import tokenizza\n\nclass IndiceTesto:\n    def __init__(self):\n        self._docs: dict[str, str] = {}\n        self._inv: dict[str, set[str]] = {}\n\n    def indicizza(self, doc_id: str, testo: str) -> None:\n        self._docs[doc_id] = testo\n        for tok in tokenizza(testo):\n            self._inv.setdefault(tok, set()).add(doc_id)\n\n    def rimuovi(self, doc_id: str) -> None:\n        self._docs.pop(doc_id, None)\n\n    def cerca(self, query: str) -> list[str]:\n        termini = [t for t in query.split() if t]\n        if not termini:\n            return []\n        insiemi = [self._inv.get(t, set()) for t in termini]\n        return sorted(set.intersection(*insiemi))\n",
+        "test_indice.py": "import unittest\nfrom indice import IndiceTesto\n\nclass TestIndiceBase(unittest.TestCase):\n    def test_cerca_minuscolo(self):\n        idx = IndiceTesto()\n        idx.indicizza('d1', 'Audit sicurezza rete')\n        self.assertEqual(idx.cerca('audit rete'), ['d1'])\n"
+      },
+      "test_nascosti": {
+        "test_nascosti_indice.py": "import unittest\nfrom indice import IndiceTesto\n\nclass TestIndiceFix(unittest.TestCase):\n    def test_maiuscole_rimozione_e_reindicizzazione(self):\n        idx = IndiceTesto()\n        idx.indicizza('d1', 'Audit sicurezza rete')\n        idx.indicizza('d2', 'Audit cloud')\n        self.assertEqual(idx.cerca('AUDIT Rete!'), ['d1'])\n        idx.rimuovi('d1')\n        self.assertEqual(idx.cerca('audit'), ['d2'])\n        idx.indicizza('d2', 'Nuovo testo senza parola')\n        self.assertEqual(idx.cerca('audit'), [])\n"
+      }
+    },
+    {
+      "id": "sbn18_src_circuit_breaker",
+      "titolo": "Circuit breaker: transizione HALF_OPEN -> CLOSED / OPEN",
+      "richiesta": "Correggi i bug in `src/circuito/breaker.py`:\n1. Dopo `cooldown_s` in stato `OPEN`, il circuito deve passare a `HALF_OPEN` e consentire una sonda; se la sonda ha successo deve tornare `CLOSED` azzerando `errori`, mentre se fallisce deve tornare subito `OPEN` aggiornando `aperto_a`.\n2. Attualmente un successo in `HALF_OPEN` non azzera `self.errori` e un fallimento in `HALF_OPEN` non aggiorna `self._aperto_a`.",
+      "file": {
+        "src/circuito/__init__.py": "from .breaker import CircuitBreaker, CircuitoAperto\n",
+        "src/circuito/breaker.py": "class CircuitoAperto(RuntimeError):\n    pass\n\nclass CircuitBreaker:\n    def __init__(self, soglia_errori: int, cooldown_s: float, clock):\n        self.soglia = int(soglia_errori)\n        self.cooldown = float(cooldown_s)\n        self.clock = clock\n        self.stato = 'CLOSED'\n        self.errori = 0\n        self._aperto_a: float | None = None\n\n    def chiama(self, fn):\n        ora = self.clock()\n        if self.stato == 'OPEN':\n            if self._aperto_a is not None and (ora - self._aperto_a) >= self.cooldown:\n                self.stato = 'HALF_OPEN'\n            else:\n                raise CircuitoAperto('circuito aperto')\n        try:\n            ris = fn()\n        except Exception:\n            self.errori += 1\n            if self.errori >= self.soglia:\n                self.stato = 'OPEN'\n                if self._aperto_a is None:\n                    self._aperto_a = ora\n            raise\n        self.stato = 'CLOSED'\n        return ris\n",
+        "tests/test_breaker.py": "import unittest\nfrom circuito import CircuitBreaker, CircuitoAperto\n\nclass TestBreakerBase(unittest.TestCase):\n    def test_apre_dopo_soglia(self):\n        t = [0.0]\n        cb = CircuitBreaker(2, 10.0, lambda: t[0])\n        for _ in range(2):\n            with self.assertRaises(RuntimeError):\n                cb.chiama(lambda: (_ for _ in ()).throw(RuntimeError('x')))\n        self.assertEqual(cb.stato, 'OPEN')\n        with self.assertRaises(CircuitoAperto):\n            cb.chiama(lambda: 1)\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_breaker.py": "import unittest\nfrom circuito import CircuitBreaker, CircuitoAperto\n\nclass TestBreakerFix(unittest.TestCase):\n    def test_half_open_successo_e_fallimento(self):\n        t = [0.0]\n        cb = CircuitBreaker(2, 10.0, lambda: t[0])\n        def ko():\n            raise ValueError('ko')\n        for _ in range(2):\n            with self.assertRaises(ValueError):\n                cb.chiama(ko)\n        # Fallimento della sonda in HALF_OPEN a t=12 -> riapre con nuovo timestamp t=12\n        t[0] = 12.0\n        with self.assertRaises(ValueError):\n            cb.chiama(ko)\n        self.assertEqual(cb.stato, 'OPEN')\n        t[0] = 18.0  # solo 6s da 12 -> deve restare OPEN!\n        with self.assertRaises(CircuitoAperto):\n            cb.chiama(lambda: 'ok')\n        # Successo in HALF_OPEN a t=22 -> CLOSED ed errori azzerati (un errore successivo non deve aprire subito)\n        t[0] = 22.0\n        self.assertEqual(cb.chiama(lambda: 'ok'), 'ok')\n        self.assertEqual(cb.stato, 'CLOSED')\n        self.assertEqual(cb.errori, 0)\n        with self.assertRaises(ValueError):\n            cb.chiama(ko)\n        self.assertEqual(cb.stato, 'CLOSED')\n"
+      }
+    },
+    {
+      "id": "sbn19_split_pagamenti_cent",
+      "titolo": "Ripartizione spese al centesimo senza perdita del resto",
+      "richiesta": "Correggi i bug in `riparto.py`:\n1. `dividi_importo(totale_euro, n)` arrotonda ogni quota separatamente perdendo i centesimi di resto (es. `10.00 / 3` dà `[3.33, 3.33, 3.33]` la cui somma è `9.99 != 10.00`). Distribuisci i centesimi residui `+0.01` uno per ciascuna delle prime `resto` quote in modo deterministico, garantendo `sum(quote) == totale`.\n2. Se `n <= 0` o `totale < 0` solleva `ValueError`.",
+      "file": {
+        "valuta.py": "from decimal import Decimal, ROUND_DOWN\n\ndef a_centesimi(valore) -> int:\n    d = Decimal(str(valore)).quantize(Decimal('0.01'), rounding=ROUND_DOWN)\n    return int(d * 100)\n\ndef da_centesimi(cent: int) -> Decimal:\n    return (Decimal(cent) / Decimal(100)).quantize(Decimal('0.01'))\n",
+        "riparto.py": "from decimal import Decimal\nfrom valuta import a_centesimi, da_centesimi\n\ndef dividi_importo(totale, n: int) -> list[Decimal]:\n    cent = a_centesimi(totale)\n    base = cent // n\n    return [da_centesimi(base) for _ in range(n)]\n",
+        "test_riparto.py": "import unittest\nfrom decimal import Decimal\nfrom riparto import dividi_importo\n\nclass TestRipartoBase(unittest.TestCase):\n    def test_esatto(self):\n        self.assertEqual(dividi_importo('10.00', 2), [Decimal('5.00'), Decimal('5.00')])\n"
+      },
+      "test_nascosti": {
+        "test_nascosti_riparto.py": "import unittest\nfrom decimal import Decimal\nfrom riparto import dividi_importo\n\nclass TestRipartoFix(unittest.TestCase):\n    def test_resto_centesimi_e_validazioni(self):\n        q = dividi_importo('10.00', 3)\n        self.assertEqual(q, [Decimal('3.34'), Decimal('3.33'), Decimal('3.33')])\n        self.assertEqual(sum(q), Decimal('10.00'))\n        q2 = dividi_importo('0.05', 3)\n        self.assertEqual(q2, [Decimal('0.02'), Decimal('0.02'), Decimal('0.01')])\n        with self.assertRaises(ValueError):\n            dividi_importo('10.00', 0)\n        with self.assertRaises(ValueError):\n            dividi_importo('-1.00', 2)\n"
+      }
+    },
+    {
+      "id": "sbn20_src_manifest_semver_lock",
+      "titolo": "Verifica lockfile dipendenze: prerelease escluse e vincolo esatto",
+      "richiesta": "Correggi i bug in `src/pacchetti/controllo.py`:\n1. `soddisfa(versione, vincolo)` ignora il suffisso prerelease (`2.0.0-alpha`), facendolo passare su `>=1.0.0` (una prerelease NON deve soddisfare `>=` o `>` di una release stabile; può soddisfare solo un pin esatto `==` identico).\n2. Il vincolo `==X.Y.Z` non controlla la corrispondenza esatta (attualmente accetta qualsiasi versione con lo stesso major/minor/patch anche se ha prerelease).",
+      "file": {
+        "src/pacchetti/__init__.py": "from .versione import parsa_versione\nfrom .controllo import soddisfa, verifica_lock\n",
+        "src/pacchetti/versione.py": "def parsa_versione(v: str) -> tuple[int, int, int, str]:\n    base, _, pre = v.strip().partition('-')\n    a, b, c = (int(x) for x in base.split('.'))\n    return (a, b, c, pre)\n",
+        "src/pacchetti/controllo.py": "from .versione import parsa_versione\n\ndef soddisfa(versione: str, vincolo: str) -> bool:\n    va, vb, vc, vpre = parsa_versione(versione)\n    if vincolo.startswith('>='):\n        ra, rb, rc, _ = parsa_versione(vincolo[2:])\n        return (va, vb, vc) >= (ra, rb, rc)\n    if vincolo.startswith('=='):\n        ra, rb, rc, _ = parsa_versione(vincolo[2:])\n        return (va, vb, vc) == (ra, rb, rc)\n    return False\n\ndef verifica_lock(richiesti: dict[str, str], installati: dict[str, str]) -> list[str]:\n    problemi = []\n    for pkg, vincolo in sorted(richiesti.items()):\n        if pkg not in installati or not soddisfa(installati[pkg], vincolo):\n            problemi.append(pkg)\n    return problemi\n",
+        "tests/test_controllo.py": "import unittest\nfrom pacchetti import verifica_lock\n\nclass TestControlloBase(unittest.TestCase):\n    def test_stabili(self):\n        self.assertEqual(verifica_lock({'a': '>=1.2.0', 'b': '==2.0.0'}, {'a': '1.3.0', 'b': '2.0.0'}), [])\n"
+      },
+      "test_nascosti": {
+        "tests/test_nascosti_controllo.py": "import unittest\nfrom pacchetti import soddisfa, verifica_lock\n\nclass TestControlloFix(unittest.TestCase):\n    def test_prerelease_escluse_da_range_e_pin_esatto(self):\n        self.assertFalse(soddisfa('2.0.0-alpha', '>=1.0.0'))\n        self.assertFalse(soddisfa('2.0.0-rc1', '==2.0.0'))\n        self.assertTrue(soddisfa('2.0.0-rc1', '==2.0.0-rc1'))\n        self.assertEqual(verifica_lock({'a': '>=1.0.0', 'b': '==2.0.0'}, {'a': '2.0.0-beta', 'b': '2.0.0-rc1'}), ['a', 'b'])\n"
+      }
+    }
+  ]
+}

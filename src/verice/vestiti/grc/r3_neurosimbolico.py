@@ -25,8 +25,8 @@ from . import verifica_affermazioni as VA
 
 # ---------- 1. Risolutore simbolico di vincoli comparativi e unità ----------
 
-# Moltiplicatori verso secondi per durate canoniche (mese commerciale 30g, anno 365g).
-_UNITA_DURATA: dict[str, Decimal] = {
+# Durate esatte convertibili in secondi (nessuna conversione approssimata mesi/anni <-> giorni).
+_UNITA_DURATA_ESATTA: dict[str, Decimal] = {
     "s": Decimal(1), "sec": Decimal(1), "secondo": Decimal(1), "secondi": Decimal(1),
     "second": Decimal(1), "seconds": Decimal(1),
     "min": Decimal(60), "minuto": Decimal(60), "minuti": Decimal(60),
@@ -37,10 +37,12 @@ _UNITA_DURATA: dict[str, Decimal] = {
     "day": Decimal(86400), "days": Decimal(86400),
     "settimana": Decimal(604800), "settimane": Decimal(604800),
     "week": Decimal(604800), "weeks": Decimal(604800),
-    "mese": Decimal(2592000), "mesi": Decimal(2592000),
-    "month": Decimal(2592000), "months": Decimal(2592000),
-    "anno": Decimal(31536000), "anni": Decimal(31536000),
-    "year": Decimal(31536000), "years": Decimal(31536000),
+}
+
+# Durate di calendario esatte in mesi: 1 anno == 12 mesi (esatto).
+_UNITA_DURATA_MESI: dict[str, Decimal] = {
+    "mese": Decimal(1), "mesi": Decimal(1), "month": Decimal(1), "months": Decimal(1),
+    "anno": Decimal(12), "anni": Decimal(12), "year": Decimal(12), "years": Decimal(12),
 }
 
 _UNITA_CONTEGGIO = {
@@ -57,10 +59,61 @@ _RE_OP_VAL = re.compile(
     r"at\s+most|no\s+more\s+than|within|up\s+to|at\s+least|minimum|less\s+than|more\s+than|"
     r"<=|>=|≤|≥|<|>)\s*)?"
     r"(?P<num>\d+(?:[.,]\d+)?)\s*"
+    r"(?P<pref_tipo>(?:working|business|calendar)\s+)?"
     r"(?P<unita>%|percento|second[oi]|seconds?|sec|minut[oi]|minutes?|min|or[ae]|hours?|"
-    r"giorn[oi]|days?|gg|settiman[ae]|weeks?|mes[ei]|months?|ann[oi]|years?|"
-    r"caratter[ei]|characters?|chars|bits?|bytes?|tentativ[oi]|attempts?|fattor[ei]|factors?|[hgs])(?![a-z])",
+    r"workdays?|giorn[oi]|days?|gg|settiman[ae]|weeks?|mes[ei]|months?|ann[oi]|years?|"
+    r"caratter[ei]|characters?|chars|bits?|bytes?|tentativ[oi]|attempts?|fattor[ei]|factors?|[hgs])"
+    r"(?P<suff_tipo>\s+(?:lavorativ[oi]|ferial[ei]|util[ei]|di\s+calendario|solari?|natural[ei]))?(?![a-z])",
     re.I,
+)
+
+# Negazioni o eccezioni residue (valutate DOPO aver rimosso il vincolo con eventuali «non oltre»/«non meno di»).
+_RE_NEGAZIONE_RESIDUA = re.compile(
+    r"\b(?:non|nessun\w*|senza|mai|neppure|nemmeno|neanche|not|no|never|without|"
+    r"esclus\w*|eccett\w*|salvo|tranne|except\w*|unless|fuorch[eé]|derog\w*)\b",
+    re.I,
+)
+_RE_LAVORATIVI_TESTO = re.compile(r"\b(?:lavorativ[oi]|ferial[ei]|working\s+days?|business\s+days?|workdays?)\b", re.I)
+
+# Assi di soggetti/qualificatori mutualmente incompatibili: se bozza e fonte cadono su classi diverse → astensione.
+_ASSI_SOGGETTO = (
+    ("ruolo", (
+        ("admin", re.compile(r"\b(?:amministrator\w*|admin\w*|privilegiat\w*|privileged|root|superuser)\b", re.I)),
+        ("utente", re.compile(r"\b(?:utent\w*|dipendent\w*|standard|ordinar\w*|users?|employees?)\b", re.I)),
+        ("esterno", re.compile(r"\b(?:estern\w*|fornitor\w*|terz[ie]|third[- ]part\w*|vendors?|contractors?)\b", re.I)),
+    )),
+    ("cadenza_soggetto", (
+        ("giornaliero", re.compile(r"\b(?:giornalier\w*|quotidian\w*|daily)\b", re.I)),
+        ("settimanale", re.compile(r"\b(?:settimanal\w*|weekly)\b", re.I)),
+        ("mensile", re.compile(r"\b(?:mensil\w*|monthly)\b", re.I)),
+        ("trimestrale", re.compile(r"\b(?:trimestral\w*|quarterly)\b", re.I)),
+        ("annuale", re.compile(r"\b(?:annual\w*|yearly)\b", re.I)),
+    )),
+    ("criticita", (
+        ("critico", re.compile(r"\b(?:critic\w*|alta\s+criticit\w*|tier[- ]?1|high[- ]?criticality)\b", re.I)),
+        ("medio", re.compile(r"\b(?:media\s+criticit\w*|tier[- ]?2|medium[- ]?criticality)\b", re.I)),
+        ("basso", re.compile(r"\b(?:bassa\s+criticit\w*|non[- ]?critic\w*|tier[- ]?3|low[- ]?criticality)\b", re.I)),
+    )),
+    ("ambito_oggetto", (
+        ("backup", re.compile(r"\b(?:backup\w*|copi[ae]\s+di\s+sicurezza)\b", re.I)),
+        ("log", re.compile(r"\b(?:log\w*|audit\s+trail|registri\s+di\s+accesso)\b", re.I)),
+        ("notifica", re.compile(r"\b(?:notific\w*|segnalazion\w*|comunicazion\w*|reporting)\b", re.I)),
+        ("ripristino", re.compile(r"\b(?:ripristin\w*|recovery|rto|rpo)\b", re.I)),
+        ("password", re.compile(r"\b(?:password\w*|passphrase\w*|credenzial\w*)\b", re.I)),
+        ("patch", re.compile(r"\b(?:patch\w*|aggiornament\w*\s+di\s+sicurezza|remediation)\b", re.I)),
+        ("sessione", re.compile(r"\b(?:session\w*|timeout\s+inattivit\w*|blocco\s+schermo)\b", re.I)),
+        ("chiavi", re.compile(r"\b(?:chiav\w*|certificat\w*|rotazione\s+chiav\w*|keys?)\b", re.I)),
+    )),
+)
+
+_STOP_SOGGETTO = frozenset(
+    "che con dal dallo dalla dai dagli dalle del dello della dei degli delle nel nello nella nei negli nelle "
+    "sul sullo sulla sui sugli sulle per tra fra gli una uno sono essere viene vengono hanno deve devono "
+    "prevede previsto prevista previsti previste richiede richiesto richiesta richiesti richieste impone "
+    "fissa fissato fissata stabilisce stabilito stabilita indica riporta definisce risulta pari valore "
+    "soglia limite policy politica controllo controlli requisito misura documento documenti bozza fonte "
+    "the and for with from that this are has have must requires required sets set limit threshold value "
+    "policy control requirement document standard vigente vigore approvato approvata".split()
 )
 
 
@@ -81,136 +134,260 @@ def _normalizza_operatore(op_grezzo: str | None) -> str:
 
 
 def estrai_vincolo_numerico(testo: str) -> list[dict]:
-    """Estrae vincoli `(op, valore_canonico, dimensione, raw)` da una frase o cella di policy."""
+    """Estrae vincoli `(op, valore, dimensione, raw)` da una frase o cella di policy.
+
+    Distingue rigorosamente:
+    - `durata_lavorativa_g`: giorni lavorativi/feriali/business/working days (mai equiparati a solari);
+    - `durata_mesi`: mesi e anni di calendario (`1 anno == 12 mesi` esatto);
+    - `durata_s`: secondi, minuti, ore, giorni di calendario/solari, settimane."""
     out = []
     for m in _RE_OP_VAL.finditer(testo or ""):
         unita_raw = (m.group("unita") or "").lower().strip()
+        pref = " ".join((m.group("pref_tipo") or "").lower().split())
+        suff = " ".join((m.group("suff_tipo") or "").lower().split())
         num_s = m.group("num").replace(",", ".")
         try:
             num = Decimal(num_s)
         except InvalidOperation:
             continue
-        if unita_raw in _UNITA_DURATA:
-            dim, val = "durata_s", num * _UNITA_DURATA[unita_raw]
+
+        e_lavorativo = (
+            unita_raw in ("workday", "workdays")
+            or pref in ("working", "business")
+            or any(suff.startswith(k) for k in ("lavorativ", "ferial", "util"))
+        )
+        if e_lavorativo:
+            if unita_raw not in ("workday", "workdays", "giorno", "giorni", "day", "days", "gg", "g"):
+                continue
+            dim, val = "durata_lavorativa_g", num
+        elif unita_raw in _UNITA_DURATA_MESI:
+            dim, val = "durata_mesi", num * _UNITA_DURATA_MESI[unita_raw]
+        elif unita_raw in _UNITA_DURATA_ESATTA:
+            dim, val = "durata_s", num * _UNITA_DURATA_ESATTA[unita_raw]
         elif unita_raw in _UNITA_CONTEGGIO:
             dim, val = _UNITA_CONTEGGIO[unita_raw], num
         else:
             continue
         op = _normalizza_operatore(m.group("op"))
-        out.append({"op": op, "valore": val, "dimensione": dim, "raw": m.group(0).strip()})
+        out.append({"op": op, "valore": val, "dimensione": dim, "raw": m.group(0).strip(),
+                    "span": (m.start(), m.end())})
     return out
+
+
+def _testo_senza_vincolo(testo: str, vincolo: dict) -> str:
+    s, e = vincolo["span"]
+    return f"{testo[:s]} {testo[e:]}"
+
+
+def _intervallo_giorni_mesi(mesi: Decimal) -> tuple[Decimal, Decimal]:
+    """Intervallo conservativo in giorni di calendario per `mesi` mesi (12k mesi → [365k, 366k])."""
+    anni_interi = int(mesi // 12)
+    resto_mesi = mesi - Decimal(anni_interi * 12)
+    min_g = Decimal(anni_interi * 365) + resto_mesi * Decimal(28)
+    max_g = Decimal(anni_interi * 366) + resto_mesi * Decimal(31)
+    return min_g, max_g
+
+
+def _soggetti_compatibili(testo_b: str, vincolo_b: dict, testo_f: str, vincolo_f: dict) -> bool:
+    """True se bozza e fonte parlano dello stesso soggetto (nessun conflitto su ID, ruoli,
+    cadenze, criticità o oggetto di dominio). Nel dubbio restituisce False (astensione)."""
+    # 1. Sigle / ID strutturati: se presenti su entrambi i lati devono coincidere (almeno intersecare e non divergere).
+    sig_b = {m.group(1).upper() for m in VA._RE_SIGLA.finditer(testo_b or "")}
+    sig_f = {m.group(1).upper() for m in VA._RE_SIGLA.finditer(testo_f or "")}
+    if sig_b and sig_f and sig_b != sig_f:
+        return False
+
+    res_b = _testo_senza_vincolo(testo_b or "", vincolo_b)
+    res_f = _testo_senza_vincolo(testo_f or "", vincolo_f)
+
+    # 2. Assi semantici incompatibili (es. admin vs utente, giornaliero vs mensile, backup vs log).
+    for _, classi in _ASSI_SOGGETTO:
+        trov_b = {nome for nome, rx in classi if rx.search(res_b)}
+        trov_f = {nome for nome, rx in classi if rx.search(res_f)}
+        if trov_b and trov_f and trov_b != trov_f:
+            return False
+
+    # 3. Parole di contenuto del soggetto (esclusi ID e stopword): se entrambi i lati nominano un
+    #    soggetto esplicito e non condividono né sigla né radice di soggetto → soggetti diversi.
+    def _radici(t: str) -> set[str]:
+        pulito = VA._RE_SIGLA.sub(" ", t)
+        parole = re.findall(r"[a-zàèéìòù]{3,}", pulito.lower())
+        return {p[:5] for p in parole if p not in _STOP_SOGGETTO}
+
+    rad_b, rad_f = _radici(res_b), _radici(res_f)
+    if rad_b and rad_f and not (rad_b & rad_f):
+        # Anche se condividono una sigla (es. CT-01), se i soggetti testuali sono del tutto disgiunti
+        # e abbastanza ricchi (>=2 parole ciascuno) meglio astenersi.
+        if not sig_b or (len(rad_b) >= 2 and len(rad_f) >= 2):
+            return False
+    return True
+
+
+def _confronta_valori_ordinati(op_b: str, op_f: str, cmp_esito: int, raw_b: str, raw_f: str) -> dict | None:
+    """Tabella di verità esatta dato `cmp_esito` in {-1 (<), 0 (==), +1 (>)} fra val_b e val_f."""
+    if op_b == op_f and cmp_esito == 0:
+        return {
+            "esito": "supportata",
+            "motivazione": f"Vincolo equivalente ({raw_b} ≡ {raw_f}).",
+            "affermato": raw_b,
+            "fonte": raw_f,
+        }
+    if (op_b in ("<=", "<") and op_f in (">=", ">")) or (op_b in (">=", ">") and op_f in ("<=", "<")):
+        return {
+            "esito": "contraddetta",
+            "motivazione": f"Direzione del vincolo invertita: la bozza dice '{raw_b}' ({op_b}), la fonte '{raw_f}' ({op_f}).",
+            "affermato": raw_b,
+            "fonte": raw_f,
+        }
+    if op_b in ("<=", "<") and op_f in ("<=", "<"):
+        if cmp_esito != 0 or op_b != op_f:
+            senso = "allenta" if cmp_esito > 0 else "altera"
+            return {
+                "esito": "contraddetta",
+                "motivazione": f"Limite superiore difforme ({senso} la soglia): la bozza afferma '{raw_b}', la fonte richiede '{raw_f}'.",
+                "affermato": raw_b,
+                "fonte": raw_f,
+            }
+    if op_b in (">=", ">") and op_f in (">=", ">"):
+        if cmp_esito != 0 or op_b != op_f:
+            senso = "indebolisce" if cmp_esito < 0 else "altera"
+            return {
+                "esito": "contraddetta",
+                "motivazione": f"Limite inferiore difforme ({senso} il minimo): la bozza afferma '{raw_b}', la fonte richiede '{raw_f}'.",
+                "affermato": raw_b,
+                "fonte": raw_f,
+            }
+    if op_b == "==" and op_f == "==" and cmp_esito != 0:
+        return {
+            "esito": "contraddetta",
+            "motivazione": f"Valore difforme: la bozza afferma '{raw_b}', la fonte riporta '{raw_f}'.",
+            "affermato": raw_b,
+            "fonte": raw_f,
+        }
+    if op_b == "==" and ((op_f == "<=" and cmp_esito > 0) or (op_f == "<" and cmp_esito >= 0)
+                         or (op_f == ">=" and cmp_esito < 0) or (op_f == ">" and cmp_esito <= 0)):
+        return {
+            "esito": "contraddetta",
+            "motivazione": f"Il valore '{raw_b}' viola il vincolo della fonte '{raw_f}'.",
+            "affermato": raw_b,
+            "fonte": raw_f,
+        }
+    return None
 
 
 def valuta_vincolo_comparativo(testo_bozza: str, testo_fonte: str) -> dict | None:
     """Confronto simbolico esatto tra un singolo vincolo nella bozza e un singolo vincolo nella fonte.
 
-    Restituisce `{"esito": "supportata"|"contraddetta", "motivazione", "affermato", "fonte"}`
-    oppure `None` se ci sono più vincoli ambigui, dimensioni incompatibili o casi dubbi."""
+    Si astiene (`None`) su:
+    - giorni lavorativi/business vs giorni di calendario/solari;
+    - negazioni o eccezioni residue (`non`, `senza`, `salvo`, `eccetto`, `deroga`…);
+    - soggetti o qualificatori diversi (es. admin vs utenti, backup vs log, CT-01 vs CT-02);
+    - più vincoli ambigui o dimensioni incompatibili.
+    Tratta `12 mesi` e `1 anno` come equivalenti esatti."""
     vb = estrai_vincolo_numerico(testo_bozza)
     vf = estrai_vincolo_numerico(testo_fonte)
     if len(vb) != 1 or len(vf) != 1:
         return None
     b, f = vb[0], vf[0]
-    if b["dimensione"] != f["dimensione"]:
+
+    # Guardia 1: negazioni o clausole di eccezione fuori dall'operatore del vincolo → astensione.
+    res_b = _testo_senza_vincolo(testo_bozza or "", b)
+    res_f = _testo_senza_vincolo(testo_fonte or "", f)
+    if _RE_NEGAZIONE_RESIDUA.search(res_b) or _RE_NEGAZIONE_RESIDUA.search(res_f):
         return None
-    # Se entrambi sono uguaglianze pure con unità diverse (es. «72 ore» vs «3 giorni») decide comunque!
-    op_b, val_b = b["op"], b["valore"]
-    op_f, val_f = f["op"], f["valore"]
 
-    # Caso 1: identici in operatore e valore canonico (anche con unità diverse: 72 ore == 3 giorni).
-    if op_b == op_f and val_b == val_f:
-        return {
-            "esito": "supportata",
-            "motivazione": f"Vincolo equivalente ({b['raw']} ≡ {f['raw']}).",
-            "affermato": b["raw"],
-            "fonte": f["raw"],
-        }
+    # Guardia 2: menzione asimmetrica di giorni lavorativi/business nel contesto → astensione.
+    lav_b = b["dimensione"] == "durata_lavorativa_g" or bool(_RE_LAVORATIVI_TESTO.search(testo_bozza or ""))
+    lav_f = f["dimensione"] == "durata_lavorativa_g" or bool(_RE_LAVORATIVI_TESTO.search(testo_fonte or ""))
+    if lav_b != lav_f:
+        return None
 
-    # Caso 2: direzioni opposte di disuguaglianza (es. <= vs >=) → contraddizione certa.
-    if (op_b in ("<=", "<") and op_f in (">=", ">")) or (op_b in (">=", ">") and op_f in ("<=", "<")):
-        return {
-            "esito": "contraddetta",
-            "motivazione": f"Direzione del vincolo invertita: la bozza dice '{b['raw']}' ({op_b}), la fonte '{f['raw']}' ({op_f}).",
-            "affermato": b["raw"],
-            "fonte": f["raw"],
-        }
+    # Guardia 3: verifica compatibilità del soggetto tra bozza e fonte → astensione su soggetti diversi.
+    if not _soggetti_compatibili(testo_bozza or "", b, testo_fonte or "", f):
+        return None
 
-    # Caso 3: stessa famiglia di limite superiore (<= / <) con valori diversi.
-    if op_b in ("<=", "<") and op_f in ("<=", "<"):
-        if val_b != val_f or op_b != op_f:
-            senso = "allenta" if val_b > val_f else "altera"
-            return {
-                "esito": "contraddetta",
-                "motivazione": f"Limite superiore difforme ({senso} la soglia): la bozza afferma '{b['raw']}', la fonte richiede '{f['raw']}'.",
-                "affermato": b["raw"],
-                "fonte": f["raw"],
-            }
+    # Confronto stessa dimensione (incluso `durata_mesi`: 12 mesi == 1 anno esatto).
+    if b["dimensione"] == f["dimensione"]:
+        val_b, val_f = b["valore"], f["valore"]
+        cmp_esito = 0 if val_b == val_f else (1 if val_b > val_f else -1)
+        return _confronta_valori_ordinati(b["op"], f["op"], cmp_esito, b["raw"], f["raw"])
 
-    # Caso 4: stessa famiglia di limite inferiore (>= / >) con valori diversi.
-    if op_b in (">=", ">") and op_f in (">=", ">"):
-        if val_b != val_f or op_b != op_f:
-            senso = "indebolisce" if val_b < val_f else "altera"
-            return {
-                "esito": "contraddetta",
-                "motivazione": f"Limite inferiore difforme ({senso} il minimo): la bozza afferma '{b['raw']}', la fonte richiede '{f['raw']}'.",
-                "affermato": b["raw"],
-                "fonte": f["raw"],
-            }
+    # Confronto cross-dimensione conservativo fra `durata_s` e `durata_mesi` via intervallo calendario:
+    # decide SOLO se gli intervalli sono strettamente disgiunti (mai su 30 giorni vs 1 mese o 365g vs 1 anno).
+    if {b["dimensione"], f["dimensione"]} == {"durata_s", "durata_mesi"}:
+        if b["dimensione"] == "durata_s":
+            g_b = b["valore"] / Decimal(86400)
+            min_f, max_f = _intervallo_giorni_mesi(f["valore"])
+            if g_b < min_f:
+                cmp_esito = -1
+            elif g_b > max_f:
+                cmp_esito = 1
+            else:
+                return None
+        else:
+            min_b, max_b = _intervallo_giorni_mesi(b["valore"])
+            g_f = f["valore"] / Decimal(86400)
+            if max_b < g_f:
+                cmp_esito = -1
+            elif min_b > g_f:
+                cmp_esito = 1
+            else:
+                return None
+        return _confronta_valori_ordinati(b["op"], f["op"], cmp_esito, b["raw"], f["raw"])
 
-    # Caso 5: uguaglianza esatta vs uguaglianza esatta con valore canonico diverso.
-    if op_b == "==" and op_f == "==" and val_b != val_f:
-        return {
-            "esito": "contraddetta",
-            "motivazione": f"Valore difforme: la bozza afferma '{b['raw']}', la fonte riporta '{f['raw']}'.",
-            "affermato": b["raw"],
-            "fonte": f["raw"],
-        }
-
-    # Caso 6: bozza afferma un valore puntuale che viola apertamente il limite della fonte.
-    if op_b == "==" and ((op_f == "<=" and val_b > val_f) or (op_f == "<" and val_b >= val_f)
-                         or (op_f == ">=" and val_b < val_f) or (op_f == ">" and val_b <= val_f)):
-        return {
-            "esito": "contraddetta",
-            "motivazione": f"Il valore '{b['raw']}' viola il vincolo della fonte '{f['raw']}'.",
-            "affermato": b["raw"],
-            "fonte": f["raw"],
-        }
     return None
 
 
 # ---------- 2. Verificatore deterministico di identificativi / omoglifi (Tableaux-style) ----------
 
 _RE_ID_STRUTTURATO = re.compile(r"\b[A-Z]{2,6}[-_][A-Z0-9]{2,12}(?:[-_][A-Z0-9]{1,8})?\b")
-_OMOGLIFI = str.maketrans({"O": "0", "I": "1", "L": "1", "S": "5", "B": "8"})
+# Solo coppie visivamente omoglife (cifra <-> lettera confondibile o I <-> L):
+# differenze fra caratteri reali diversi (es. CT-014 vs CT-015 o BF-1HTJA vs BF-1HTJB) NON scattano mai.
+_GRUPPI_OMOGLIFI = (
+    frozenset({"0", "O"}),
+    frozenset({"1", "I", "L"}),
+    frozenset({"5", "S"}),
+    frozenset({"8", "B"}),
+    frozenset({"2", "Z"}),
+)
 
 
-def _distanza_hamming(a: str, b: str) -> int:
-    if len(a) != len(b):
-        return 99
-    return sum(1 for x, y in zip(a, b) if x != y)
+def _e_coppia_omoglifa(a: str, b: str) -> bool:
+    return a != b and any(a in g and b in g for g in _GRUPPI_OMOGLIFI)
+
+
+def _differiscono_solo_per_omoglifi(a: str, b: str) -> bool:
+    if len(a) != len(b) or a == b:
+        return False
+    differenze = [(x, y) for x, y in zip(a, b) if x != y]
+    return bool(differenze) and all(_e_coppia_omoglifa(x, y) for x, y in differenze)
 
 
 def confronta_identificativi(testo_bozza: str, testo_fonte: str) -> dict | None:
-    """Rileva discrepanze sottili di identificativi strutturati (es. `BF-1HTJ0` vs `BF-1HTJO`),
-    che gli LLM piccoli spesso confondono. Restituisce una contraddizione deterministica solo
-    quando un ID nella bozza differisce da uno nella fonte per omoglifi o 1 singolo carattere."""
+    """Rileva discrepanze di identificativi dovute ESCLUSIVAMENTE a caratteri visivamente omoglifi
+    (es. `BF-1HTJ0` vs `BF-1HTJO`, `0`/`O`, `1`/`I`/`L`, `5`/`S`, `8`/`B`, `2`/`Z`).
+
+    Si astiene (`None`) quando gli ID differiscono per un carattere reale non omoglifo
+    (es. `CT-014` vs `CT-015`, `AS-101` vs `AS-102`, `BF-1HTJA` vs `BF-1HTJB`)."""
     id_b = _RE_ID_STRUTTURATO.findall(testo_bozza or "")
     id_f = _RE_ID_STRUTTURATO.findall(testo_fonte or "")
     if not id_b or not id_f:
         return None
-    set_f = set(id_f)
+    set_b, set_f = set(id_b), set(id_f)
     for ib in id_b:
         if ib in set_f:
             continue
         pref_b = ib.split("-")[0].split("_")[0]
         for ifo in id_f:
-            pref_f = ifo.split("-")[0].split("_")[0]
-            if pref_b != pref_f or len(ib) != len(ifo):
+            if ifo in set_b:
                 continue
-            if ib.translate(_OMOGLIFI) == ifo.translate(_OMOGLIFI) or _distanza_hamming(ib, ifo) == 1:
+            pref_f = ifo.split("-")[0].split("_")[0]
+            if pref_b != pref_f:
+                continue
+            if _differiscono_solo_per_omoglifi(ib, ifo):
                 return {
                     "esito": "contraddetta",
-                    "motivazione": f"Discrepanza nell'identificativo: la bozza riporta '{ib}', la fonte '{ifo}'.",
+                    "motivazione": f"Discrepanza omoglifa nell'identificativo: la bozza riporta '{ib}', la fonte '{ifo}'.",
                     "affermato": ib,
                     "fonte": ifo,
                 }

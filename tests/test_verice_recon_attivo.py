@@ -53,6 +53,10 @@ def test_metadata_cloud_mai_scansionabile():
     a = SR.Ambito.da_testo("169.254.169.0/24")
     with pytest.raises(SR.ErroreScansione):
         SR.valida_bersaglio("169.254.169.254", a)
+    with pytest.raises(SR.ErroreScansione):
+        SR.Ambito.da_testo("169.254.169.254")
+    with pytest.raises(SR.ErroreScansione):
+        SR.Ambito.da_testo("fd00:ec2::254")
 
 def test_azione_su_porte_vuole_un_host_singolo():
     a = _ambito()
@@ -68,8 +72,21 @@ def test_costruisci_argv_per_ogni_azione():
         argv = SR.costruisci_argv(az, "192.0.2.10", profilo="standard",
                                   porte=None)
         assert argv[0] == "nmap" and "192.0.2.10" == argv[-1] and "-oN" in argv and "-" in argv
+        if az == "scopri_host":
+            assert "-sT" not in argv
+        else:
+            assert "-sT" in argv
     det = SR.costruisci_argv("dettaglio_servizio", "192.0.2.10", profilo="standard", porte="22,445")
+    assert "-sT" in det and "-sC" not in det
     assert "--script" in det and det[det.index("--script") + 1] == "default,safe"
+
+def test_costruisci_argv_ipv6_aggiunge_flag_6():
+    amb6 = SR.Ambito.da_testo("2001:db8::/120")
+    argv_net = SR.costruisci_argv("scopri_host", "2001:db8::/120")
+    argv_host = SR.costruisci_argv("porte_comuni", "2001:db8::1")
+    assert "-6" in argv_net and "-6" in argv_host and "-sT" in argv_host
+    assert SR._valida_argv(argv_net, amb6) == argv_net
+    assert SR._valida_argv(argv_host, amb6) == argv_host
 
 def test_profilo_rapido_non_usa_script_nse():
     det = SR.costruisci_argv("dettaglio_servizio", "192.0.2.10", profilo="rapida", porte="22")
@@ -103,6 +120,7 @@ def test_azione_o_profilo_sconosciuti_rifiutati():
     ["nmap", "-oX", "/tmp/x", "192.0.2.10"],                    # scrive un file
     ["nmap", "-sV", "203.0.113.9"],                             # bersaglio fuori ambito
     ["nmap", "-sV", "192.0.2.10 && id"],                        # metacaratteri nel bersaglio
+    ["nmap", "-T5", "-sT", "192.0.2.10"],                       # timing T5 fuori da T0..T4
 ])
 def test_argv_vietati_rifiutati(argv):
     with pytest.raises(SR.ErroreScansione):
@@ -194,6 +212,11 @@ def test_gate_autorizzazione_non_affermativa_rifiutata():
 def test_gate_valido_da_ambito():
     amb, ok, problema = recon.leggi_incarico("AMBITO: 192.0.2.0/24\nAUTORIZZATO: sì")
     assert ok and problema is None and amb.contiene("192.0.2.5")
+    amb2, ok2, prob2 = recon.leggi_incarico("AMBITO: 192.0.2.0/24\nAUTORIZZATO: ho l'autorizzazione")
+    assert ok2 and prob2 is None and amb2.contiene("192.0.2.5")
+    for parziale in ("ho", "l'autorizzazione"):
+        _, ok_p, _ = recon.leggi_incarico(f"AMBITO: 192.0.2.0/24\nAUTORIZZATO: {parziale}")
+        assert not ok_p
 
 
 # ---------- pianificatore deterministico ----------
@@ -211,6 +234,8 @@ def test_candidati_ordine_scoperta_porte_dettaglio():
 
 def test_host_vivi_da_uscita():
     u = ("Nmap scan report for 192.0.2.10\nHost is up.\n"
+         "Nmap scan report for 192.0.2.12 [host down]\n"
+         "Nmap scan report for spento.esempio.local (192.0.2.13) [host down]\n"
          "Nmap scan report for alias (192.0.2.11)\nHost is up.\n")
     assert recon.host_vivi_da_uscita(u) == ["192.0.2.10", "192.0.2.11"]
 

@@ -34,7 +34,10 @@ MAX_HOST_IN_PROMPT = 40               # host elencati al modello (come i tetti d
 
 _RE_AMBITO = re.compile(r"^[ \t]*(?:AMBITO|BERSAGLIO|SCOPE|TARGET)[ \t]*:[ \t]*(.+?)[ \t]*$", re.I | re.M)
 _RE_AUTORIZZATO = re.compile(r"^[ \t]*(?:AUTORIZZATO|AUTHORIZED)[ \t]*:[ \t]*(.+?)[ \t]*$", re.I | re.M)
-_AFFERMATIVI = frozenset("sì si yes y true autorizzo confermo ok ho l'autorizzazione autorizzata autorizzato".split())
+_AFFERMATIVI = frozenset({
+    "sì", "si", "yes", "y", "true", "autorizzo", "confermo", "ok",
+    "ho l'autorizzazione", "autorizzata", "autorizzato",
+})
 _RE_REPORT_HOST = re.compile(r"^Nmap scan report for (?:.*\(([^)]+)\)|(\S+))", re.M)
 
 ISTRUZIONE = (
@@ -127,7 +130,12 @@ def _registra_porte(stato: dict, bersaglio: str, porte: list[dict]) -> None:
 def host_vivi_da_uscita(uscita: str) -> list[str]:
     """Host dichiarati vivi da «Nmap scan report for …» (parentesi = IP; altrimenti il token)."""
     out = []
-    for m in _RE_REPORT_HOST.finditer(uscita or ""):
+    for riga in (uscita or "").splitlines():
+        if "[host down]" in riga.lower():
+            continue
+        m = _RE_REPORT_HOST.match(riga)
+        if not m:
+            continue
         host = (m.group(1) or m.group(2) or "").strip()
         if host and host not in out:
             out.append(host)

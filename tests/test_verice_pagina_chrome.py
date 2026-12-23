@@ -342,7 +342,7 @@ def pagina(tmp_path, verice):
                     # Durante la navigazione il contesto JavaScript cambia: «Execution context was
                     # destroyed» è un passaggio normale, non un errore della pagina.
                     if p.valuta("document.readyState === 'complete' && typeof stato !== 'undefined' && "
-                                "stato.vestiti.length > 0"):
+                                "stato.caricati && stato.vestiti.length > 0"):
                         break
                 except AssertionError:
                     pass
@@ -2299,10 +2299,15 @@ SCARICA_E_OSSERVA_JS = """(async (tag) => {
       const w = barre[0] && barre[0].firstElementChild.style.width;
       if (w && !r.larghezze.includes(w)) r.larghezze.push(w);
       const s = td.querySelector(".dl-stato"); if (s) r.statoVisto = s.textContent;
-      // Lo stato lungo resta nel suo riquadro, troncato con «…» (riga HF e pannello dell'avviso).
+      // Lo stato lungo resta nel suo riquadro, troncato con «…» se supera la larghezza (riga HF e pannello dell'avviso).
       r.contenuti = [[s, td], [document.querySelector("#avviso-modello .dl-stato"), document.querySelector("#avviso-modello .download")]]
-        .map(([n, box]) => !!n && n.scrollWidth > n.clientWidth && n.getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5
-             && getComputedStyle(n).textOverflow === "ellipsis");
+        .map(([n, box]) => {
+          if (!n || !box) return false;
+          const st = getComputedStyle(n);
+          return n.getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5
+            && st.textOverflow === "ellipsis" && st.overflow === "hidden" && st.whiteSpace === "nowrap"
+            && (n.scrollWidth > n.clientWidth || n.scrollWidth <= box.clientWidth + 0.5);
+        });
       const p = td.querySelector(".dl-perc"); if (p) r.perc = p.textContent;
       r.tabulari = [...document.querySelectorAll("td.dl-catalogo .dl-perc, #avviso-modello .dl-quanto")]
         .map((n) => getComputedStyle(n).fontVariantNumeric);
@@ -2348,6 +2353,12 @@ def test_download_hf_sse_rapido_barra_stabile_senza_trabocchi_poi_installato_ed_
                 assert esito["contenuti"] == [True, True], esito
             assert esito["tabulari"] and set(esito["tabulari"]) == {"tabular-nums"}, esito
             assert esito["installato"] == "Installato" and esito["scaricaAttivi"] == 0 and esito["copia"] is True, esito
+            # Aspetta che scaricaModello lanci e completi la prova di avvio prima di togliere il modello.
+            pagina.valuta(ASPETTA_JS + """(async () => {
+              await aspetta(() => stato.prova || $("#nota").textContent.startsWith("Modello pronto")
+                || $("#nota").textContent.startsWith("Il modello funziona"), 10000);
+              await aspetta(() => !stato.prova || !stato.prova.corre, 10000);
+              stato.prova = null; return 1; })()""")
             # Per il giro successivo: il modello torna «non installato».
             MODELLI_IN_PIU.remove(TAG_HF)
             pagina.valuta("caricaStato().then(() => 1)")

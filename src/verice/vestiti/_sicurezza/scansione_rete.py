@@ -48,10 +48,10 @@ _PROFILO = {
 
 # Allowlist dei flag che `_valida_argv` accetta. I valori (porte, top-ports, host-timeout, script,
 # file d'uscita) sono vincolati a parte. I flag di timing «-T0..-T4» si trattano a parte.
-_FLAG_SENZA_VALORE = frozenset({"-sn", "-sV", "-sC", "-Pn", "-6", "-n"})
+_FLAG_SENZA_VALORE = frozenset({"-sn", "-sT", "-sV", "-sC", "-Pn", "-6", "-n"})
 _FLAG_CON_VALORE = frozenset({"-p", "--top-ports", "--host-timeout", "--script", "--max-retries", "-oN"})
 _SCRIPT_AMMESSI = frozenset({"default", "safe", "default,safe", "safe,default"})
-_RE_TIMING = re.compile(r"^-T[0-5]$")
+_RE_TIMING = re.compile(r"^-T[0-4]$")
 _RE_PORTE = re.compile(r"^(?:\d{1,5}(?:-\d{1,5})?)(?:,\d{1,5}(?:-\d{1,5})?)*$|^-$")
 _RE_TOP = re.compile(r"^\d{1,5}$")
 _RE_HOST_TIMEOUT = re.compile(r"^\d{1,6}(?:ms|s|m|h)?$")
@@ -88,6 +88,8 @@ class Ambito:
         for p in pezzi:
             rete = _come_rete(p)
             if rete is not None:
+                if rete.num_addresses == 1 and rete.network_address in VIETATI:
+                    raise ErroreScansione(f"indirizzo non scansionabile (metadata): {p[:80]}")
                 reti.append(rete)
             elif _RE_HOSTNAME.fullmatch(p):
                 host.append(p.lower())
@@ -149,19 +151,22 @@ def costruisci_argv(azione: str, bersaglio: str, *, profilo: str = "standard",
     pf = _PROFILO[profilo]
     base = [ESEGUIBILE, "-n", "-oN", "-", pf["timing"], "--max-retries", "2",
             "--host-timeout", f"{pf['host_timeout']}s"]
+    rete = _come_rete(bersaglio)
+    if rete is not None and rete.version == 6:
+        base.append("-6")
     if azione == "scopri_host":
         return [*base, "-sn", bersaglio]
     if azione == "porte_comuni":
-        return [*base, "-sV", "-Pn", "--top-ports", str(pf["top"]), bersaglio]
+        return [*base, "-sT", "-sV", "-Pn", "--top-ports", str(pf["top"]), bersaglio]
     if azione == "porte_tutte":
-        return [*base, "-sV", "-Pn", "-p", "-", bersaglio]
+        return [*base, "-sT", "-sV", "-Pn", "-p", "-", bersaglio]
     # dettaglio_servizio
     spec = (porte or "").strip()
     if not _RE_PORTE.fullmatch(spec) or spec == "-":
         raise ErroreScansione(f"porte non valide per il dettaglio: {spec[:80]}")
-    argv = [*base, "-sV", "-Pn", "-p", spec]
+    argv = [*base, "-sT", "-sV", "-Pn", "-p", spec]
     if pf["script"]:
-        argv += ["-sC", "--script", "default,safe"]
+        argv += ["--script", "default,safe"]
     return [*argv, bersaglio]
 
 

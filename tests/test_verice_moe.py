@@ -307,6 +307,8 @@ def test_gguf_conta_i_byte_per_gruppo(tmp_path):
     assert gguf.ripartizione(f) == {"esperti": 480, "ingresso": 0, "resto": 128}
     f.write_bytes(_gguf([("per_layer_token_embd.weight", 64), *TENSORI[:-1]]))
     assert gguf.ripartizione(f)["ingresso"] == 64
+    f.write_bytes(_gguf([("engram.weight", 128), ("blk.0.ngram.weight", 64), *TENSORI[:-1]]))
+    assert gguf.ripartizione(f) == {"esperti": 480, "ingresso": 192, "resto": 128}
 
 
 @pytest.mark.parametrize("contenuto", [

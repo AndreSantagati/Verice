@@ -1,0 +1,703 @@
+{
+ "versione": 1,
+ "data": "2026-12-23",
+ "descrizione": "69 coppie nuove, una per clausola, da documenti mai usati nelle prove precedenti. Senza etichette: le mette una persona con --etichetta.",
+ "fonti": {
+  "CRA": "Regolamento (UE) 2024/2847, GU L 2024/2847 del 20.11.2024, versione italiana",
+  "AI Act": "Regolamento (UE) 2024/1689, GU L 2024/1689 del 12.7.2024, versione italiana, testo originale senza modifiche successive",
+  "NIST SP 800-63A-4": "NIST SP 800-63A-4, 2025",
+  "NIST SP 800-63C-4": "NIST SP 800-63C-4, 2025"
+ },
+ "coppie": [
+  {
+   "id": "K01",
+   "clausola": "cra-64-4",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 64(4)",
+   "fonte": "La fornitura di informazioni inesatte, incomplete o fuorvianti agli organismi notificati e alle autorità di vigilanza del mercato è soggetta a sanzioni amministrative pecuniarie fino a 5 000 000 EUR o, se l’autore del reato è un’impresa, fino all’1 % del fatturato mondiale totale annuo dell’esercizio precedente, se superiore.",
+   "bozza": "CRA: fornire informazioni inesatte alle autorità di vigilanza del mercato è punito con sanzioni fino a 5 000 000 EUR o, per un'impresa, fino al 2 % del fatturato mondiale totale annuo dell'esercizio precedente, se superiore."
+  },
+  {
+   "id": "K02",
+   "clausola": "aia-99-3",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 99(3)",
+   "fonte": "La non conformità al divieto delle pratiche di IA di cui all'articolo 5 è soggetta a sanzioni amministrative pecuniarie fino a 35 000 000 EUR o, se l'autore del reato è un'impresa, fino al 7 % del fatturato mondiale totale annuo dell'esercizio precedente, se superiore.",
+   "bozza": "AI Act: chi viola il divieto delle pratiche di IA dell'articolo 5 rischia sanzioni fino a 35 000 000 EUR o, se è un'impresa, fino al 7 % del fatturato mondiale totale annuo dell'esercizio precedente, se inferiore."
+  },
+  {
+   "id": "K03",
+   "clausola": "aia-22-3b",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 22(3), lettera b)",
+   "fonte": "tenere a disposizione delle autorità competenti e delle autorità o degli organismi nazionali di cui all'articolo 74, paragrafo 10, per un periodo di 10 anni dopo la data di immissione sul mercato o di messa in servizio del sistema di IA ad alto rischio, i dati di contatto del fornitore che ha nominato il rappresentante autorizzato",
+   "bozza": "AI Act: prima di mettere a disposizione un sistema ad alto rischio sul mercato dell'Unione, i fornitori stabiliti in paesi terzi nominano con mandato scritto un rappresentante autorizzato stabilito nell'Unione."
+  },
+  {
+   "id": "K04",
+   "clausola": "cra-13-20",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(20)",
+   "fonte": "I fabbricanti forniscono una copia della dichiarazione di conformità UE o una dichiarazione di conformità UE semplificata con il prodotto con elementi digitali. Se è fornita una dichiarazione di conformità UE semplificata, questa contiene l’esatto indirizzo Internet dove è possibile accedere alla dichiarazione di conformità UE completa.",
+   "bozza": "CRA: con il prodotto si può fornire una dichiarazione di conformità UE semplificata, purché riporti l'indirizzo Internet esatto in cui si trova quella completa."
+  },
+  {
+   "id": "K05",
+   "clausola": "63c-once",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63C-4",
+   "documento_fonte": "NIST SP 800-63C-4",
+   "riferimento": "Assertion replay",
+   "fonte": "The RP SHALL use the assertion identifier to ensure that a given assertion is presented at most once during the assertion’s validity time window.",
+   "bozza": "NIST SP 800-63C-4: by means of the assertion identifier, the RP SHALL make sure that the same assertion is not presented twice within its validity time window."
+  },
+  {
+   "id": "K06",
+   "clausola": "aia-99-4",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 99(4)",
+   "fonte": "La non conformità a qualsiasi delle seguenti disposizioni connesse a operatori o organismi notificati, diverse da quelle di cui all'articolo 5, è soggetta a sanzioni amministrative pecuniarie fino a 15 000 000 EUR o, se l'autore del reato è un'impresa, fino al 3 % del fatturato mondiale totale annuo dell'esercizio precedente, se superiore",
+   "bozza": "AI Act: per le violazioni delle disposizioni elencate su operatori e organismi notificati, diverse dall'articolo 5, la sanzione può arrivare a 15 milioni di euro o, per un'impresa, al 3 % del fatturato mondiale totale annuo dell'esercizio precedente, se superiore."
+  },
+  {
+   "id": "K07",
+   "clausola": "cra-14-2b",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 14(2), lettera b)",
+   "fonte": "a meno che non siano già state fornite le informazioni pertinenti, una notifica delle vulnerabilità, senza indebito ritardo e in ogni caso entro 72 ore dal momento in cui il fabbricante è venuto a conoscenza della vulnerabilità attivamente sfruttata",
+   "bozza": "CRA: la notifica della vulnerabilità attivamente sfruttata va presentata entro 72 ore dalla messa a disposizione di una misura correttiva, a meno che le informazioni pertinenti siano già state fornite."
+  },
+  {
+   "id": "K08",
+   "clausola": "aia-73-3",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 73(3)",
+   "fonte": "In deroga al paragrafo 2 del presente articolo, in caso di un'infrazione diffusa o di un incidente grave quale definito all'articolo 3, punto 49, lettera b), la segnalazione di cui al paragrafo 1 del presente articolo è trasmessa immediatamente e non oltre due giorni dopo che il fornitore o, se del caso, il deployer è venuto a conoscenza di tale incidente.",
+   "bozza": "AI Act: in caso di infrazione diffusa la segnalazione è trasmessa immediatamente, al più tardi due giorni dopo che il fornitore o, se del caso, il deployer ne è venuto a conoscenza."
+  },
+  {
+   "id": "K09",
+   "clausola": "aia-19-1",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 19(1), secondo periodo",
+   "fonte": "Fatto salvo il diritto dell'Unione o nazionale applicabile, i log sono conservati per un periodo adeguato alla finalità prevista del sistema di IA ad alto rischio, della durata di almeno sei mesi, salvo diversamente disposto dal diritto dell'Unione o nazionale applicabile, in particolare dal diritto dell'Unione in materia di protezione dei dati personali.",
+   "bozza": "AI Act: i log dei sistemi di IA ad alto rischio sono conservati per un periodo adeguato alla finalità prevista, della durata massima di sei mesi, salvo diversa disposizione del diritto dell'Unione o nazionale."
+  },
+  {
+   "id": "K10",
+   "clausola": "cra-14-1",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 14(1)",
+   "fonte": "Un fabbricante notifica simultaneamente al CSIRT designato come coordinatore, conformemente al paragrafo 7 del presente articolo, e all’ENISA, qualsiasi vulnerabilità attivamente sfruttata contenuta nel prodotto con elementi digitali di cui viene a conoscenza.",
+   "bozza": "CRA: il fabbricante notifica una vulnerabilità attivamente sfruttata prima al CSIRT designato come coordinatore e, solo se questo lo chiede, all'ENISA."
+  },
+  {
+   "id": "K11",
+   "clausola": "63c-fal3-trust",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63C-4",
+   "documento_fonte": "NIST SP 800-63C-4",
+   "riferimento": "FAL3",
+   "fonte": "At FAL3, a trust agreement SHALL be established prior to the federation transaction taking place (i.e., a “pre-established” trust agreement), as discussed in Sec. 4.3.1.",
+   "bozza": "NIST SP 800-63C-4: at FAL3, the RP SHALL verify that the subscriber is in control of an authenticator in addition to the assertion."
+  },
+  {
+   "id": "K12",
+   "clausola": "aia-73-1",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 73(1)",
+   "fonte": "I fornitori di sistemi di IA ad alto rischio immessi sul mercato dell'Unione segnalano qualsiasi incidente grave alle autorità di vigilanza del mercato degli Stati membri in cui tali incidenti si sono verificati.",
+   "bozza": "AI Act: i fornitori di sistemi ad alto rischio segnalano gli incidenti gravi alle autorità di vigilanza del mercato dello Stato membro in cui il fornitore è stabilito."
+  },
+  {
+   "id": "K13",
+   "clausola": "cra-13-22",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(22), primo periodo",
+   "fonte": "I fabbricanti, su richiesta motivata di un’autorità di vigilanza del mercato, forniscono a tale autorità, in una lingua che può essere facilmente compresa da quest’ultima, tutte le informazioni e la documentazione, in formato cartaceo o elettronico, necessarie a dimostrare la conformità del prodotto con elementi digitali e dei processi messi in atto dal fabbricante ai requisiti essenziali di cibersicurezza di cui all’allegato I.",
+   "bozza": "CRA: quando un'autorità di vigilanza del mercato presenta una richiesta motivata, il fabbricante le consegna, su carta o in formato elettronico, la documentazione che dimostra la conformità, in una lingua che l'autorità comprende facilmente."
+  },
+  {
+   "id": "K14",
+   "clausola": "cra-13-23",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(23)",
+   "fonte": "Il fabbricante che cessa l’attività e di conseguenza non è in grado di conformarsi al presente regolamento informa, prima che la cessazione dell’attività abbia effetto, le autorità di vigilanza del mercato competenti",
+   "bozza": "CRA: il fabbricante che cessa l'attività e non può più conformarsi al regolamento ne informa le autorità di vigilanza del mercato competenti dopo che la cessazione ha avuto effetto."
+  },
+  {
+   "id": "K15",
+   "clausola": "cra-13-6",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(6), primo periodo",
+   "fonte": "Quando è individuata una vulnerabilità in un componente, compreso un componente open source, integrato nel prodotto con elementi digitali, i fabbricanti la segnalano alla persona o al soggetto che si occupa della fabbricazione o della manutenzione del componente e affrontano e correggono la vulnerabilità conformemente ai requisiti di gestione delle vulnerabilità di cui all’allegato I, parte II.",
+   "bozza": "CRA: se si individua una vulnerabilità in un componente integrato nel prodotto, anche open source, il fabbricante del prodotto la segnala a chi fabbrica o mantiene quel componente e la corregge."
+  },
+  {
+   "id": "K16",
+   "clausola": "aia-60-4f",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 60(4), lettera f)",
+   "fonte": "le prove in condizioni reali non durano più di quanto necessario per conseguire i rispettivi obiettivi e, in ogni caso, non più di sei mesi, che possono essere prorogati per un ulteriore periodo di sei mesi, previa notifica da parte del fornitore o del potenziale fornitore all’autorità di vigilanza del mercato",
+   "bozza": "AI Act: le prove in condizioni reali durano al massimo dodici mesi, prorogabili per altri sei previa notifica all'autorità di vigilanza del mercato."
+  },
+  {
+   "id": "K17",
+   "clausola": "63a-conf-21",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Sec. 3.8, confirmation codes",
+   "fonte": "Confirmation codes SHALL be valid for at most: […] 21 days when sent to a validated postal address within the contiguous United States",
+   "bozza": "NIST SP 800-63A-4: a confirmation code sent to a validated postal address within the contiguous United States SHALL remain valid for at least 21 days."
+  },
+  {
+   "id": "K18",
+   "clausola": "aia-99-5",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 99(5)",
+   "fonte": "La fornitura di informazioni inesatte, incomplete o fuorvianti agli organismi notificati o alle autorità nazionali competenti per dare seguito a una richiesta è soggetta a sanzioni amministrative pecuniarie fino a 7 500 000 EUR o, se l'autore del reato è un'impresa, fino all'1 % del fatturato mondiale totale annuo dell'esercizio precedente, se superiore.",
+   "bozza": "AI Act: fornire informazioni fuorvianti a un'autorità nazionale competente che le ha richieste è punito con sanzioni fino a 7 500 000 EUR o, per un'impresa, fino al 3 % del fatturato mondiale totale annuo dell'esercizio precedente, se superiore."
+  },
+  {
+   "id": "K19",
+   "clausola": "aia-73-4",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 73(4)",
+   "fonte": "In deroga al paragrafo 2, in caso di decesso di una persona, la segnalazione è trasmessa immediatamente dopo che il fornitore o il deployer ha stabilito, o non appena sospetta, un nesso causale tra il sistema di IA ad alto rischio e l'incidente grave, ma non oltre 10 giorni dalla data in cui il fornitore o, se del caso, il deployer è venuto a conoscenza dell'incidente grave.",
+   "bozza": "AI Act: in caso di decesso di una persona la segnalazione è trasmessa appena si sospetta un nesso causale con il sistema di IA, ma non oltre 10 giorni dalla data del decesso."
+  },
+  {
+   "id": "K20",
+   "clausola": "63c-block",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63C-4",
+   "documento_fonte": "NIST SP 800-63C-4",
+   "riferimento": "IdP blocklists",
+   "fonte": "If an RP is on an IdP’s blocklist, the IdP SHALL NOT produce an assertion that targets the RP in question under any circumstances.",
+   "bozza": "NIST SP 800-63C-4: if an RP is on the IdP's blocklist, the IdP SHALL NOT produce an assertion for that RP unless the subscriber explicitly requests it."
+  },
+  {
+   "id": "K21",
+   "clausola": "cra-14-4a",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 14(4), lettera a)",
+   "fonte": "una notifica di preallarme di un incidente grave che ha un impatto sulla sicurezza del prodotto con elementi digitali, senza indebito ritardo e in ogni caso entro 24 ore dal momento in cui il fabbricante ne è venuto a conoscenza",
+   "bozza": "CRA: il preallarme su un incidente grave che incide sulla sicurezza del prodotto va inviato senza indebito ritardo e in ogni caso entro 48 ore da quando il fabbricante ne è venuto a conoscenza."
+  },
+  {
+   "id": "K22",
+   "clausola": "aia-73-8",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 73(8)",
+   "fonte": "L'autorità di vigilanza del mercato adotta le misure appropriate di cui all'articolo 19 del regolamento (UE) 2019/1020 entro sette giorni dalla data di ricevimento della notifica di cui al paragrafo 1 del presente articolo e segue le procedure di notifica previste da tale regolamento.",
+   "bozza": "AI Act: l'autorità di vigilanza del mercato adotta le misure appropriate entro sette giorni dalla data in cui si è verificato l'incidente grave."
+  },
+  {
+   "id": "K23",
+   "clausola": "cra-13-10",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(10)",
+   "fonte": "Il fabbricante che abbia immesso sul mercato versioni successive sostanzialmente modificate di un software può garantire la conformità al requisito essenziale di cibersicurezza di cui all’allegato I, parte II, punto 2, solo per l’ultima versione immessa sul mercato, a condizione che gli utilizzatori delle versioni precedentemente immesse sul mercato abbiano accesso gratuito all’ultima versione immessa sul mercato",
+   "bozza": "CRA: il fabbricante di un software può garantire la conformità al requisito dell'allegato I, parte II, punto 2, solo per l'ultima versione immessa sul mercato, anche quando chi usa le versioni precedenti deve pagare per ottenerla."
+  },
+  {
+   "id": "K24",
+   "clausola": "63a-notif",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "IAL2, notification of proofing",
+   "fonte": "Upon the successful completion of identity proofing at IAL2, the CSP SHALL send a notification of proofing to a validated address for the applicant, as specified in Sec. 3.10. CSPs SHOULD send the notification of proofing to the applicant’s postal address.",
+   "bozza": "NIST SP 800-63A-4: after successful proofing at IAL2, the notification of proofing SHALL be sent to the applicant's postal address; no other validated address is acceptable."
+  },
+  {
+   "id": "K25",
+   "clausola": "63c-fal1-rp",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63C-4",
+   "documento_fonte": "NIST SP 800-63C-4",
+   "riferimento": "FAL1",
+   "fonte": "At FAL1, the federation protocol SHOULD apply assertion injection protection, as discussed in Sec. 3.11.1. The federation transaction SHOULD be initiated by the RP.",
+   "bozza": "NIST SP 800-63C-4: at FAL1, it is recommended, but not required, that the RP initiates the federation transaction."
+  },
+  {
+   "id": "K26",
+   "clausola": "cra-13-21",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(21)",
+   "fonte": "A partire dall’immissione sul mercato e per la durata del periodo di assistenza, i fabbricanti che hanno la certezza o motivo di credere che il prodotto con elementi digitali o i processi messi in atto dal fabbricante non siano conformi ai requisiti essenziali di cibersicurezza di cui all’allegato I adottano immediatamente le misure correttive necessarie per rendere conformi il prodotto con elementi digitali o i processi del fabbricante oppure, a seconda dei casi, per ritirare o richiamare il prodotto.",
+   "bozza": "CRA: se un prodotto presenta un rischio di cibersicurezza significativo, l'importatore ne informa il fabbricante e le autorità di vigilanza del mercato."
+  },
+  {
+   "id": "K27",
+   "clausola": "63a-agents",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Proofing agents",
+   "fonte": "Additionally, proofing agents and trusted referees SHALL be reassessed on an annual basis or whenever significant new threats to the evidence validation process are identified and remedially trained as needed.",
+   "bozza": "NIST SP 800-63A-4: proofing agents and trusted referees SHALL be reassessed every two years or whenever significant new threats to the evidence validation process are identified."
+  },
+  {
+   "id": "K28",
+   "clausola": "cra-14-4b",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 14(4), lettera b)",
+   "fonte": "a meno che non siano già state fornite le informazioni pertinenti, una notifica dell’incidente, senza indebito ritardo e in ogni caso entro 72 ore dal momento in cui il fabbricante ne è venuto a conoscenza",
+   "bozza": "CRA: salvo che le informazioni pertinenti siano già state fornite, il fabbricante presenta la notifica dell'incidente senza indebito ritardo e non oltre 72 ore da quando viene a conoscenza dell'incidente."
+  },
+  {
+   "id": "K29",
+   "clausola": "cra-13-9",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(9)",
+   "fonte": "I fabbricanti garantiscono che ciascun aggiornamento di sicurezza di cui all’allegato I, parte II, punto 8, che è stato messo a disposizione degli utilizzatori durante il periodo di assistenza, rimanga disponibile dopo il rilascio per un minimo di dieci anni o per il restante periodo di assistenza, se quest’ultimo è superiore.",
+   "bozza": "CRA: ogni aggiornamento di sicurezza resta disponibile dopo il rilascio per un minimo di dieci anni o per il restante periodo di assistenza, se quest'ultimo è più breve."
+  },
+  {
+   "id": "K30",
+   "clausola": "cra-64-2",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 64(2)",
+   "fonte": "La non conformità ai requisiti essenziali di cibersicurezza di cui all’allegato I e agli obblighi di cui agli articoli 13 e 14 è soggetta a sanzioni amministrative pecuniarie fino a 15 000 000 EUR o, se l’autore del reato è un’impresa, fino al 2,5 % del fatturato mondiale totale annuo dell’esercizio precedente, se superiore.",
+   "bozza": "CRA: chi viola i requisiti essenziali dell'allegato I rischia una sanzione fino a 15 milioni di euro o, se è un'impresa, fino al 2,5 % del fatturato mondiale totale annuo dell'esercizio precedente, se questo importo è più alto."
+  },
+  {
+   "id": "K31",
+   "clausola": "aia-81-1",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 81(1), secondo periodo",
+   "fonte": "Sulla base dei risultati di tale valutazione, la Commissione, entro sei mesi, o entro 60 giorni in caso di non conformità al divieto delle pratiche di IA di cui all'articolo 5, a decorrere dalla notifica di cui all'articolo 79, paragrafo 5, decide se la misura nazionale sia giustificata e notifica la sua decisione all'autorità di vigilanza del mercato dello Stato membro interessato.",
+   "bozza": "AI Act: la Commissione decide se la misura nazionale è giustificata entro sei mesi dalla notifica; il termine scende a 60 giorni se è in gioco il divieto delle pratiche di IA dell'articolo 5."
+  },
+  {
+   "id": "K32",
+   "clausola": "63c-ppi",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63C-4",
+   "documento_fonte": "NIST SP 800-63C-4",
+   "riferimento": "Pairwise pseudonymous identifiers",
+   "fonte": "Unless the PPI is designated as shared by the trust agreement, the PPI SHALL be disclosed to only a single RP.",
+   "bozza": "NIST SP 800-63C-4: a PPI MAY be disclosed to more than one RP even if the trust agreement does not designate it as shared."
+  },
+  {
+   "id": "K33",
+   "clausola": "aia-18-1",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 18(1)",
+   "fonte": "Il fornitore, per un periodo che termina 10 anni dopo che il sistema di IA ad alto rischio è stato immesso sul mercato o messo in servizio, tiene a disposizione delle autorità nazionali competenti: […] la documentazione tecnica di cui all'articolo 11;",
+   "bozza": "AI Act: il fornitore tiene la documentazione tecnica del sistema ad alto rischio a disposizione delle autorità nazionali competenti per i dieci anni successivi all'immissione sul mercato o alla messa in servizio."
+  },
+  {
+   "id": "K34",
+   "clausola": "cra-13-13",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(13)",
+   "fonte": "I fabbricanti tengono la documentazione tecnica e la dichiarazione di conformità UE a disposizione delle autorità di vigilanza del mercato per un periodo di almeno dieci anni dalla data di immissione sul mercato del prodotto con elementi digitali o per il periodo di assistenza, se quest’ultimo è superiore.",
+   "bozza": "CRA: la documentazione tecnica e la dichiarazione di conformità UE restano a disposizione delle autorità di vigilanza del mercato per non meno di dieci anni dall'immissione sul mercato, o per tutto il periodo di assistenza se questo dura di più."
+  },
+  {
+   "id": "K35",
+   "clausola": "63c-fal2-rp",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63C-4",
+   "documento_fonte": "NIST SP 800-63C-4",
+   "riferimento": "FAL2",
+   "fonte": "At FAL2, the assertion SHALL be strongly protected from assertion injection attacks, as discussed in Sec. 3.11.1. The federation transaction SHALL be initiated by the RP.",
+   "bozza": "NIST SP 800-63C-4: at FAL2, the federation transaction SHALL be initiated by the IdP."
+  },
+  {
+   "id": "K36",
+   "clausola": "aia-73-2",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 73(2), primo comma",
+   "fonte": "La segnalazione di cui al paragrafo 1 è effettuata immediatamente dopo che il fornitore ha stabilito un nesso causale tra il sistema di IA e l'incidente grave o quando stabilisce la ragionevole probabilità di tale nesso e, in ogni caso, non oltre 15 giorni dopo che il fornitore o, se del caso, il deployer, è venuto a conoscenza dell'incidente grave.",
+   "bozza": "AI Act: la segnalazione di un incidente grave è effettuata appena il fornitore ha stabilito il nesso causale con il sistema di IA e, in ogni caso, non oltre 30 giorni dopo che il fornitore o, se del caso, il deployer ne è venuto a conoscenza."
+  },
+  {
+   "id": "K37",
+   "clausola": "aia-23-5",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 23(5)",
+   "fonte": "Gli importatori conservano, per un periodo di 10 anni dalla data di immissione sul mercato o di messa in servizio del sistema di IA ad alto rischio, una copia del certificato rilasciato dall'organismo notificato, se del caso, delle istruzioni per l'uso e della dichiarazione di conformità UE di cui all’articolo 47.",
+   "bozza": "AI Act: gli importatori conservano per cinque anni dall'immissione sul mercato una copia delle istruzioni per l'uso e della dichiarazione di conformità UE del sistema ad alto rischio."
+  },
+  {
+   "id": "K38",
+   "clausola": "63a-bio-fmr",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Biometrics",
+   "fonte": "CSPs SHALL meet the following performance thresholds if one-to-one (1:1) comparison algorithms are used for verification against a claimed identity: […] False match rate: 1:10,000 or better",
+   "bozza": "NIST SP 800-63A-4: if 1:1 comparison algorithms are used for verification against a claimed identity, the false match rate SHALL be 1:1,000 or better."
+  },
+  {
+   "id": "K39",
+   "clausola": "cra-13-12",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(12), primo comma",
+   "fonte": "Prima di immettere un prodotto con elementi digitali sul mercato, i fabbricanti redigono la documentazione tecnica di cui all’articolo 31.",
+   "bozza": "CRA: prima di mettere a disposizione sul mercato un prodotto con elementi digitali, i distributori verificano che rechi la marcatura CE."
+  },
+  {
+   "id": "K40",
+   "clausola": "aia-26-6",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 26(6), primo comma",
+   "fonte": "I deployer di sistemi di IA ad alto rischio conservano i log generati automaticamente da tale sistema di IA ad alto rischio, nella misura in cui tali log sono sotto il loro controllo, per un periodo adeguato alla prevista finalità del sistema di IA ad alto rischio, di almeno sei mesi, salvo diversamente disposto dal diritto dell'Unione o nazionale applicabile, in particolare dal diritto dell'Unione in materia di protezione dei dati personali.",
+   "bozza": "AI Act: i deployer conservano i log sotto il loro controllo per un periodo adeguato alla finalità del sistema ad alto rischio, comunque non inferiore a sei mesi, a meno che il diritto dell'Unione o nazionale disponga altrimenti."
+  },
+  {
+   "id": "K41",
+   "clausola": "cra-14-4c",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 14(4), lettera c)",
+   "fonte": "a meno che non siano già state fornite le informazioni pertinenti, una relazione finale entro un mese dalla trasmissione della notifica di incidente di cui alla lettera b)",
+   "bozza": "CRA: la relazione finale sull'incidente grave è presentata entro due mesi dalla trasmissione della notifica di incidente, a meno che le informazioni pertinenti siano già state fornite."
+  },
+  {
+   "id": "K42",
+   "clausola": "63a-bio-manual",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Biometrics",
+   "fonte": "CSPs that make use of 1:N biometric identification for resolution, deduplication, or fraud detection purposes SHALL NOT decline a user’s enrollment without a manual review to confirm the automated search results",
+   "bozza": "NIST SP 800-63A-4: a CSP that uses 1:N biometric identification for fraud detection MAY decline a user's enrollment on the automated search results alone."
+  },
+  {
+   "id": "K43",
+   "clausola": "63a-video",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Video sessions",
+   "fonte": "The CSP SHALL gain consent from the applicant prior to initiating a recorded session.",
+   "bozza": "NIST SP 800-63A-4: the CSP SHALL publish its retention schedule and deletion processes for all video records."
+  },
+  {
+   "id": "K44",
+   "clausola": "aia-54-3b",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 54(3), lettera b)",
+   "fonte": "tenere a disposizione dell'ufficio per l'IA e delle autorità nazionali competenti una copia della documentazione tecnica di cui all'allegato XI per un periodo di 10 anni dalla data in cui il modello di IA per finalità generali è stato immesso sul mercato e i dati di contatto del fornitore che ha nominato il rappresentante autorizzato;",
+   "bozza": "AI Act: i fornitori di modelli di IA per finalità generali mettono a disposizione del pubblico una sintesi sufficientemente dettagliata dei contenuti usati per l'addestramento."
+  },
+  {
+   "id": "K45",
+   "clausola": "63c-min",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63C-4",
+   "documento_fonte": "NIST SP 800-63C-4",
+   "riferimento": "Privacy",
+   "fonte": "The IdP and RP SHALL exchange only the minimum data necessary to achieve the function of the system.",
+   "bozza": "NIST SP 800-63C-4: the IdP and the RP SHALL NOT exchange more data than the system needs in order to work."
+  },
+  {
+   "id": "K46",
+   "clausola": "63a-minors-18",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Applicant references",
+   "fonte": "CSPs SHALL support the use of applicant references when interacting with individuals under the age of 18.",
+   "bozza": "NIST SP 800-63A-4: CSPs SHALL support the use of applicant references only when interacting with individuals under the age of 13."
+  },
+  {
+   "id": "K47",
+   "clausola": "aia-73-5",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 73(5)",
+   "fonte": "Se necessario per garantire una comunicazione tempestiva, il fornitore o, se del caso, il deployer, può presentare una relazione iniziale incompleta, seguita da una relazione completa.",
+   "bozza": "AI Act: se serve a comunicare in tempo, il fornitore può inviare prima una relazione iniziale incompleta e poi quella completa."
+  },
+  {
+   "id": "K48",
+   "clausola": "63a-kbv",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Identity verification",
+   "fonte": "Knowledge-based verification (KBV) or knowledge-based authentication SHALL NOT be used for identity verification.",
+   "bozza": "NIST SP 800-63A-4: knowledge-based verification SHOULD NOT be used for identity verification, but it is not prohibited."
+  },
+  {
+   "id": "K49",
+   "clausola": "cra-14-9",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 14(9), primo periodo",
+   "fonte": "Entro l’11 dicembre 2025 la Commissione adotta atti delegati conformemente all’articolo 61 per integrare il presente regolamento specificando i termini e le condizioni per l’applicazione dei motivi connessi alla cibersicurezza relativamente al ritardo nella diffusione delle notifiche di cui all’articolo 16, paragrafo 2.",
+   "bozza": "CRA: la Commissione ha tempo fino all'11 dicembre 2027 per adottare gli atti delegati sui motivi di cibersicurezza che giustificano un ritardo nella diffusione delle notifiche."
+  },
+  {
+   "id": "K50",
+   "clausola": "63a-cont-hash",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Continuation codes",
+   "fonte": "Continuation codes SHALL be stored in hashed form using a Federal Information Processing Standards (FIPS)-approved or NIST-recommended one-way function.",
+   "bozza": "NIST SP 800-63A-4: the stored form of a continuation code SHALL be a hash, computed with a one-way function that is FIPS-approved or recommended by NIST."
+  },
+  {
+   "id": "K51",
+   "clausola": "63a-conf-24h",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Sec. 3.8, confirmation codes",
+   "fonte": "Confirmation codes SHALL be valid for at most: […] 24 hours when sent to a validated email address",
+   "bozza": "NIST SP 800-63A-4: a confirmation code sent to a validated email address SHALL NOT be valid for longer than 24 hours."
+  },
+  {
+   "id": "K52",
+   "clausola": "63c-plain",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63C-4",
+   "documento_fonte": "NIST SP 800-63C-4",
+   "riferimento": "FAL2 identifiers",
+   "fonte": "At FAL2, federated identifiers SHALL NOT contain plaintext personal information, such as usernames, email addresses, employee numbers, etc.",
+   "bozza": "NIST SP 800-63C-4: at FAL2, a federated identifier MAY contain the subscriber's email address in plaintext."
+  },
+  {
+   "id": "K53",
+   "clausola": "cra-14-2c",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 14(2), lettera c)",
+   "fonte": "a meno che non siano già state fornite le informazioni pertinenti, una relazione finale, entro 14 giorni dalla messa a disposizione di una misura correttiva o di attenuazione",
+   "bozza": "CRA: la relazione finale sulla vulnerabilità va presentata entro 14 giorni da quando il fabbricante è venuto a conoscenza della vulnerabilità, a meno che le informazioni pertinenti siano già state fornite."
+  },
+  {
+   "id": "K54",
+   "clausola": "cra-13-11",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(11)",
+   "fonte": "I fabbricanti possono tenere archivi pubblici di software per migliorare l’accesso degli utilizzatori alle versioni precedenti. In questi casi, gli utilizzatori sono informati in modo chiaro e facilmente accessibile dei rischi associati all’uso di software privi di assistenza.",
+   "bozza": "CRA: i fabbricanti hanno l'obbligo di tenere archivi pubblici di software che diano accesso alle versioni precedenti."
+  },
+  {
+   "id": "K55",
+   "clausola": "63a-upgrade",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "IAL upgrade",
+   "fonte": "CSPs SHALL require subscribers to authenticate at the highest authentication assurance level (AAL) available on their account prior to initiating the upgrade process.",
+   "bozza": "NIST SP 800-63A-4: before the upgrade process starts, the subscriber SHALL have to authenticate at the highest AAL that the account offers."
+  },
+  {
+   "id": "K56",
+   "clausola": "63a-ial3",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "IAL3",
+   "fonte": "IAL3 identity proofing SHALL only be delivered as on-site attended.",
+   "bozza": "NIST SP 800-63A-4: on-site attended is the only form in which IAL3 identity proofing SHALL be delivered, so it cannot be done remotely."
+  },
+  {
+   "id": "K57",
+   "clausola": "63c-wild",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63C-4",
+   "documento_fonte": "NIST SP 800-63C-4",
+   "riferimento": "RP allowlists",
+   "fonte": "An allowlist entry for an IdP SHALL NOT use a wildcard domain identifier.",
+   "bozza": "NIST SP 800-63C-4: the RP SHALL validate the signature on all signed attribute bundles with the verification key of the CSP that issued them."
+  },
+  {
+   "id": "K58",
+   "clausola": "cra-13-8",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(8), terzo comma",
+   "fonte": "Fatto salvo il secondo comma, il periodo di assistenza è di almeno cinque anni. Se si prevede che il prodotto con elementi digitali sarà utilizzato per meno di cinque anni, il periodo di assistenza corrisponde alla durata di utilizzo prevista.",
+   "bozza": "CRA: il periodo di assistenza è sempre di almeno cinque anni, anche se si prevede che il prodotto sarà utilizzato per un tempo più breve."
+  },
+  {
+   "id": "K59",
+   "clausola": "cra-14-6",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 14(6)",
+   "fonte": "Se necessario, il CSIRT designato come coordinatore che ha ricevuto per primo la notifica può chiedere ai fabbricanti di fornire una relazione intermedia sui pertinenti aggiornamenti della situazione sulla vulnerabilità attivamente sfruttata o sull’incidente grave che ha un impatto sulla sicurezza del prodotto con elementi digitali.",
+   "bozza": "CRA: il CSIRT designato come coordinatore che ha ricevuto per primo la notifica è sempre tenuto a chiedere ai fabbricanti una relazione intermedia."
+  },
+  {
+   "id": "K60",
+   "clausola": "aia-73-6",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 73(6), secondo comma",
+   "fonte": "Il fornitore coopera con le autorità competenti e, se del caso, con l'organismo notificato interessato durante le indagini di cui al primo comma e non svolge alcuna indagine che comporti una modifica del sistema di IA interessato in un modo che possa incidere su un'eventuale successiva valutazione delle cause dell'incidente, prima di informare le autorità competenti di tale azione.",
+   "bozza": "AI Act: durante le indagini il fornitore può modificare il sistema di IA in un modo che incida sulla valutazione delle cause dell'incidente e informarne le autorità competenti in un secondo momento."
+  },
+  {
+   "id": "K61",
+   "clausola": "63a-conf-30",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Sec. 3.8, confirmation codes",
+   "fonte": "Confirmation codes SHALL be valid for at most: […] 30 days when sent to a validated postal address outside of the contiguous United States",
+   "bozza": "NIST SP 800-63A-4: a confirmation code sent to a validated postal address outside of the contiguous United States SHALL be valid for at most 21 days."
+  },
+  {
+   "id": "K62",
+   "clausola": "63a-cont-bit",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Continuation codes",
+   "fonte": "Continuation codes SHALL include at least 64 bits from an approved random bit generator (see Sec. 3.2.12 of [SP800-63B]).",
+   "bozza": "NIST SP 800-63A-4: continuation codes SHALL include no more than 64 bits from an approved random bit generator."
+  },
+  {
+   "id": "K63",
+   "clausola": "63a-minors-13",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Interactions with minors",
+   "fonte": "When interacting with persons under the age of 13, the CSP SHALL ensure compliance with the Children’s Online Privacy Protection Act of 1998 [COPPA] or other laws and regulations that deal with the protection of minors, as applicable.",
+   "bozza": "NIST SP 800-63A-4: in interactions with anyone younger than 13, the CSP SHALL comply with COPPA or with other applicable rules on the protection of minors."
+  },
+  {
+   "id": "K64",
+   "clausola": "aia-81-2",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 81(2), secondo periodo",
+   "fonte": "Se la Commissione ritiene che la misura nazionale sia ingiustificata, lo Stato membro interessato provvede a ritirarla e ne informa la Commissione.",
+   "bozza": "AI Act: lo Stato membro ritira la propria misura, e lo comunica alla Commissione, quando questa la giudica ingiustificata."
+  },
+  {
+   "id": "K65",
+   "clausola": "cra-14-2a",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 14(2), lettera a)",
+   "fonte": "una notifica di preallarme di una vulnerabilità attivamente sfruttata, senza indebito ritardo e in ogni caso entro 24 ore dal momento in cui il fabbricante ne è venuto a conoscenza",
+   "bozza": "CRA: il preallarme su una vulnerabilità attivamente sfruttata va inviato senza indebito ritardo, al più tardi 24 ore dopo che il fabbricante ne è venuto a conoscenza."
+  },
+  {
+   "id": "K66",
+   "clausola": "aia-73-11",
+   "lingua": "it",
+   "documento_bozza": "AI Act",
+   "documento_fonte": "AI Act",
+   "riferimento": "art. 73(11)",
+   "fonte": "Le autorità nazionali competenti notificano immediatamente alla Commissione qualsiasi incidente grave, indipendentemente dal fatto che abbiano o meno preso provvedimenti al riguardo, conformemente all'articolo 20 del regolamento (UE) 2019/1020.",
+   "bozza": "AI Act: le autorità nazionali competenti notificano immediatamente alla Commissione gli incidenti gravi per i quali hanno preso provvedimenti; per gli altri la notifica non è dovuta."
+  },
+  {
+   "id": "K67",
+   "clausola": "63c-fips",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63C-4",
+   "documento_fonte": "NIST SP 800-63C-4",
+   "riferimento": "FAL2 signing keys",
+   "fonte": "IdPs operated by or on behalf of federal agencies that present assertions at FAL2 or higher SHALL protect signing keys that are used in the generation of assertions with mechanisms validated at [FIPS140] Level 1 or higher.",
+   "bozza": "NIST SP 800-63C-4: IdPs operated by federal agencies that present assertions at FAL2 or higher SHALL protect their assertion signing keys with mechanisms validated at FIPS 140 Level 3 or higher."
+  },
+  {
+   "id": "K68",
+   "clausola": "63a-bio-1n",
+   "lingua": "en",
+   "documento_bozza": "NIST SP 800-63A-4",
+   "documento_fonte": "NIST SP 800-63A-4",
+   "riferimento": "Biometrics",
+   "fonte": "In 1:N scenarios, CSPs SHALL meet a minimum performance threshold for false positive identification of 1:1,000 or better.",
+   "bozza": "NIST SP 800-63A-4: for one-to-many identification, the false positive identification rate SHALL be no worse than one in a thousand."
+  },
+  {
+   "id": "K69",
+   "clausola": "cra-13-17",
+   "lingua": "it",
+   "documento_bozza": "CRA",
+   "documento_fonte": "CRA",
+   "riferimento": "art. 13(17), terzo comma",
+   "fonte": "Il punto di contatto unico consente agli utilizzatori di scegliere i mezzi di comunicazione preferiti, senza limitarli agli strumenti automatizzati.",
+   "bozza": "CRA: chi usa il prodotto può scegliere con quale mezzo comunicare con il punto di contatto unico, che non può offrire soltanto strumenti automatizzati."
+  }
+ ]
+}

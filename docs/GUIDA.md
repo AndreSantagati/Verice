@@ -39,19 +39,22 @@ locale; tutto il resto sono vestiti (plugin).
 - `catalogo_remoto.py`: catalogo pubblico e ricerca Hugging Face, solo su consenso e clic.
 - `utilita_verifica.py`: controlli deterministici comuni (codice finto, mascheramento segreti con
   `regole_sicurezza.json`). I vestiti importano il nucleo, mai il contrario: lo controlla un test.
-- `static/`: `index.html`, `verice.css`, `verice.js`, `verice_markdown.js`,
-  `verice_grafo_sicurezza.js` (console «Grafo & Ricevute») e `verice_audit_llm.js` (registro
-  chiamate IA in Avanzata). Nessuna risorsa esterna.
-- `vestiti/`: `ai_pentester`, `pentester`, `vuln_scanner`, `codice` (Programmatore, sandbox
-  Docker in `codice/sandbox.py`), `grc` (Rapporto di rischio).
+- `static/`: `index.html`, `verice.css`, `verice.js`, `verice_markdown.js`, `verice_grafo_sicurezza.js` (console
+  «Grafo & Ricevute») e `verice_audit_llm.js` (registro chiamate IA in Avanzata). Nessuna risorsa esterna.
+- `vestiti/`: `grc` (Rapporto di rischio); nei pacchetti sperimentali `codice` (Programmatore, sandbox
+  Docker in `codice/sandbox.py`), `ai_pentester`, `pentester`, `vuln_scanner`.
 - `vestiti/_sicurezza/`: grafo SQLite del Vulnerability Scanner (`grafo_fatti.py`, ricevute
   SHA-256 mascherate), `adattatori_motori.py` (regole native, bandit, semgrep, trivy, nmap),
   `correlatore.py` (catene multi-hop osservate/ipotesi) e `sintesi_vincolata.py` (JSON Schema
   sul Valid-Set, prefisso KV immutabile, Sketch e fallback deterministici).
 
-**`src/regia/`.** La regia del Rapporto di rischio. Il modello non copia citazioni: indica
-frasi per numero (S42) e il codice inserisce il testo esatto; i livelli di rischio li
-calcola il codice dalle matrici della metodologia.
+**Pacchetti.** Gli strumenti di Sviluppo e Sicurezza sono spenti finché l'utente non li accende da «Pacchetti». Decide solo
+`ContestoApp.attivo`: una rotta nuova che usa uno strumento chiama `esigi_attivo` (409). Leggere e scaricare restano possibili;
+una conversazione nata con uno strumento spento è in sola lettura. Con Sviluppo spento non si interroga Docker e la calibrazione
+salta la prova di codice, che esegue codice scritto dal modello (`calibrazione.pesi_di`).
+
+**`src/regia/`.** La regia del Rapporto di rischio. Il modello non copia citazioni: indica frasi per numero (S42) e il
+codice inserisce il testo esatto; i livelli di rischio li calcola il codice dalle matrici della metodologia.
 - `frasi.py`: l'indice delle frasi citabili, ognuna sottostringa letterale del documento.
 - `pagine.py`: le pagine ripulite con le frasi numerate dentro.
 - `intera.py`: lettura intera e verifiche mirate, a fasi.
@@ -90,18 +93,16 @@ Verice tratta la località come un vincolo del codice, non della configurazione.
   - un `Origin` non locale o `Sec-Fetch-Site: cross-site` si rifiutano;
   - l'unica eccezione è `/api/sessione/chiusura` (il beacon della finestra che si chiude),
     che in cambio vuole un `Origin` identico a quello dell'app.
-- **Motori di sicurezza esterni solo su richiesta.** Lo Scanner lancia bandit, semgrep o trivy già
-  installati solo se l'utente seleziona *Includi motori locali* (o scrive la riga `MOTORI:`). Mai
-  una shell (`shell=False`): programma, opzioni e percorsi vengono da un elenco chiuso, le opzioni
-  offline e la disattivazione telemetria/version-check (`TRIVY_DISABLE_TELEMETRY`,
-  `SEMGREP_SEND_METRICS=off`, ecc.) sono obbligatorie e il processo riceve un ambiente ripulito con
-  cache/config isolate su directory temporanea e proxy su una porta locale chiusa. È una difesa a
-  strati, non un firewall. Semgrep parte solo con regole locali (`.semgrep.yml` o `.semgrep/`); a
-  trivy serve il suo archivio, da scaricare a parte con `trivy fs --download-db-only`.
+- **Motori di sicurezza esterni solo su richiesta.** Lo Scanner lancia bandit, semgrep o trivy già installati solo se
+  l'utente seleziona *Includi motori locali* (o scrive la riga `MOTORI:`). Mai una shell (`shell=False`): programma,
+  opzioni e percorsi vengono da un elenco chiuso, le opzioni offline e la disattivazione telemetria/version-check
+  (`TRIVY_DISABLE_TELEMETRY`, `SEMGREP_SEND_METRICS=off`, ecc.) sono obbligatorie e il processo riceve un ambiente
+  ripulito con cache/config isolate su directory temporanea e proxy su una porta locale chiusa. È una difesa a strati,
+  non un firewall. Semgrep parte solo con regole locali (`.semgrep.yml` o `.semgrep/`); a trivy serve il suo archivio,
+  da scaricare a parte con `trivy fs --download-db-only`.
 - **Niente telemetria, niente CDN.** La pagina carica solo file di `static/`.
-- **Internet solo su richiesta.** `catalogo_remoto.py` è l'unico modulo che esce: serve il
-  consenso acceso nelle impostazioni e un clic; host ammessi `raw.githubusercontent.com` e
-  `huggingface.co`, senza redirect.
+- **Internet solo su richiesta.** `catalogo_remoto.py` è l'unico modulo che esce: serve il consenso acceso nelle
+  impostazioni e un clic; host ammessi `raw.githubusercontent.com` e `huggingface.co`, senza redirect.
 - **Plugin esterni spenti.** Un vestito è codice Python con tutti i permessi del processo:
   quelli aggiunti dall'utente si caricano solo con `VERICE_VESTITI_ESTERNI=1`.
 - **Anti-leak.** `tests/test_verice_anti_leak.py` scansiona ogni file pubblico in cerca di
@@ -116,12 +117,11 @@ Verice tratta la località come un vincolo del codice, non della configurazione.
 | Windows | `%APPDATA%\Verice` |
 | Linux | `$XDG_DATA_HOME/verice`, o `~/.local/share/verice` |
 
-Il grafo dei fatti dello Scanner (`grafo_fatti.sqlite`, segreti nascosti) sta fra gli artefatti
-della conversazione e si cancella con lei. Il registro chiamate IA (`audit_llm.sqlite`, max 500
-voci, solo metadati e anteprime mascherate, svuotabile dalla Modalità Avanzata), le
-conversazioni, i progetti, le impostazioni, gli artefatti e il profilo della finestra dedicata
-(`finestra_app/`, separato dal browser personale) stanno lì. La cartella del codice resta
-pulita: si può aggiornare con `git pull` senza toccare i dati.
+Il grafo dei fatti dello Scanner (`grafo_fatti.sqlite`, segreti nascosti) sta fra gli artefatti della conversazione e
+si cancella con lei. Il registro chiamate IA (`audit_llm.sqlite`, max 500 voci, solo metadati e anteprime mascherate,
+svuotabile dalla Modalità Avanzata), le conversazioni, i progetti, le impostazioni, gli artefatti e il profilo della
+finestra dedicata (`finestra_app/`, separato dal browser personale) stanno lì. La cartella del codice resta pulita: si
+può aggiornare con `git pull` senza toccare i dati.
 
 ## Variabili d'ambiente
 
@@ -181,7 +181,8 @@ def esegui(contesto):
 - `richiede_docker`: `true` o `false`;
 - `tipo_input`: `chat` o `lavoro`;
 - `compito_hardware`: il compito per cui Verice sceglie il modello (`chat`, `codice`,
-  `sicurezza_analisi`, `sicurezza_report`, `rapporto`).
+  `sicurezza_analisi`, `sicurezza_report`, `rapporto`);
+- `pacchetto`: `documenti`, `sviluppo` o `sicurezza`. Obbligatorio per gli interni; un esterno senza si vede sempre.
 
 Facoltativi, fra gli altri: `categoria`, `ordine`, `nota`, `segnaposto`, `num_ctx` (finestra
 minima), `opzioni_messaggio` (scelte accanto all'invio, che il plugin riceve già validate in
@@ -218,20 +219,19 @@ Su Windows: `.venv\Scripts\python -m pytest -q`.
 
 - I test girano senza modelli e senza rete: i motori sono finti (anche quelli sugli indirizzi
   standard di Ollama, vedi `tests/conftest.py`) e l'app si crea su cartelle temporanee di pytest.
-- I test dell'interfaccia (`tests/test_verice_pagina_chrome.py`) avviano Chromium headless e
-  lo pilotano con il protocollo DevTools (`websockets`). Cercano Chrome nei percorsi
-  abituali; altrove indica l'eseguibile:
+- I test dell'interfaccia (`tests/test_verice_pagina_chrome.py`) avviano Chromium headless e lo pilotano con il
+  protocollo DevTools (`websockets`). Cercano Chrome nei percorsi abituali; altrove indica l'eseguibile:
 
 ```
 VERICE_CHROME="/percorso/di/chrome" .venv/bin/python -m pytest -q tests/test_verice_pagina_chrome.py
 ```
 
   Senza Chrome quei test si saltano: nell'esito compaiono come `skipped`.
-- I test dei lanciatori eseguono `avvia_verice.sh` con un Python finto (servono `bash` e, su
-  Windows, Git Bash).
+- I test dei lanciatori eseguono `avvia_verice.sh` con un Python finto (servono `bash` e, su Windows, Git Bash).
 - Su GitHub `.github/workflows/test.yml` li esegue a ogni push e pull request verso `main`, con
   Python 3.11 e 3.14. I test dell'interfaccia restano fuori: vanno lanciati in locale.
-- Docker non serve: i test del Programmatore simulano Docker e l'esecuzione nella sandbox.
+- Docker non serve: i test del Programmatore simulano Docker e l'esecuzione nella sandbox. I pacchetti partono
+  spenti anche nei test: chi prova i loro strumenti usa la fixture `pacchetti_attivi`.
 
 ## Note per sistema
 

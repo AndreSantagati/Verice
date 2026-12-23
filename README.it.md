@@ -2,11 +2,13 @@
 
 # Verice
 
-Verice analizza in locale documenti riservati e rischio, in modo verificabile, con strumenti
-di sicurezza integrati. Gira tutto sul tuo computer: l'app ascolta solo su `127.0.0.1` e parla
-solo con motori di modelli sulla stessa macchina (Ollama, LM Studio, `llama-server`). Le parti
-che non si affidano a un modello le fanno controlli deterministici in Python: citazioni,
-calcoli, percorsi dei file, punteggi.
+Verice analizza in locale documenti riservati e rischio, in modo verificabile. Gira tutto sul
+tuo computer: l'app ascolta solo su `127.0.0.1` e parla solo con motori di modelli sulla stessa
+macchina (Ollama, LM Studio, `llama-server`). Le parti che non si affidano a un modello le fanno
+controlli deterministici in Python: citazioni, calcoli, percorsi dei file, punteggi.
+
+Si parte con Chat, Progetti e il rapporto di rischio sui tuoi documenti. Gli strumenti per il
+codice e per la sicurezza sono sperimentali e spenti: si accendono da «Pacchetti».
 
 Verificabile vuol dire che puoi risalire alla frase del documento, non che il modello abbia
 ragione: il giudizio finale resta a una persona.
@@ -27,9 +29,9 @@ Versione v0.1. L'interfaccia è in italiano.
 - **Strumenti come plugin.** Ogni strumento è una cartella con un `manifest.json` e un
   `plugin.py` (vedi [docs/GUIDA.md](docs/GUIDA.md)).
 
-## Strumenti integrati
+## Che cosa trovi di serie
 
-**Rapporto di rischio GRC**
+**Documenti: rapporto di rischio GRC**
 - Quattro metodologie integrate: `nist_800_30`, `iso_27005`, `owasp_risk`,
   `do326a_356a_355a`.
 - Metodologie con matrice di rischio e senza (verifiche di conformità sul modello di GDPR,
@@ -46,7 +48,22 @@ Versione v0.1. L'interfaccia è in italiano.
 - Progetti: una cartella locale letta in sola lettura, con grafo documentale (indici dei
   documenti), recupero BM25 ed espansione di un passo lungo il grafo.
 
-**Suite Cybersecurity**
+**Registro chiamate IA locale** (solo Modalità avanzata)
+- Archivio SQLite con un massimo di 500 chiamate che salva solo metadati mascherati, hash
+  SHA-256 del prompt, token, velocità e stato schema/confidenza, mai il testo completo di
+  prompt o risposte.
+
+## Pacchetti sperimentali, spenti di serie
+
+Si accendono e si spengono dal pulsante «Pacchetti», in fondo alla barra laterale, con effetto
+subito e senza riavvio. Con un pacchetto spento i suoi strumenti non compaiono e il server si
+rifiuta di farli lavorare. Le loro conversazioni vecchie restano: puoi leggerle e scaricarne i
+file, e continuarle dopo aver riacceso il pacchetto.
+
+**Pacchetto Sicurezza (sperimentale)**
+
+Usalo solo su sistemi tuoi o con un'autorizzazione scritta. Può non vedere problemi veri e
+segnalarne di inesistenti.
 - AI Pentester: attacchi controllati a un modello locale o al tuo prompt di sistema, con
   prove sugli agenti (strumenti dirottati), conversazioni multi-turno con arresto anticipato
   e sonde personalizzate con mutazioni a omoglifi e codici canary.
@@ -58,13 +75,14 @@ Versione v0.1. L'interfaccia è in italiano.
   richiesta (opzione UI o direttiva `MOTORI:`). In modalità *Con IA*, la sintesi usa decodifica
   vincolata a Valid-Set JSON Schema + Sketch deterministico, esplorabile nella console integrata
   «Grafo & Ricevute».
-- Registro chiamate IA locale (solo Modalità Avanzata): archivio SQLite locale con retention
-  limitata (max 500 chiamate) che salva solo metadati mascherati, hash SHA-256 del prompt,
-  token, velocità e stato schema/confidenza, mai il testo completo di prompt o risposte.
 - Penetration Tester: pianificare, verificare e documentare un test autorizzato su web,
   rete o API, partendo dalle evidenze che incolli.
 
-**Programmatore (sperimentale)**
+**Pacchetto Sviluppo (sperimentale)**
+
+Contiene uno strumento solo, il Programmatore. Con questo pacchetto acceso anche la calibrazione
+locale dei modelli esegue sul tuo computer una breve funzione scritta dal modello, in un processo
+separato ma senza Docker; con il pacchetto spento quella prova si salta.
 - Legge in streaming fino a 2.000 file di una repository, costruisce un grafo AST/import e
   segnala i percorsi di file e i numeri di riga citati nella risposta che nella repository
   non esistono.
@@ -79,7 +97,7 @@ Versione v0.1. L'interfaccia è in italiano.
 | Rapporto di rischio | Sì: 7-10 minuti con Gemma 4 26B | In differita: circa 55 minuti con Gemma 4 E4B |
 | Chat | Sì | Sì, se breve: i modelli piccoli consigliati scrivono 10-24 token al secondo |
 | Estrazione di dati | Da controllare | Solo una proposta, sempre da confermare |
-| Codice | Sperimentale | Sperimentale: non farci affidamento con i modelli piccoli |
+| Codice (pacchetto Sviluppo) | Sperimentale | Sperimentale: non farci affidamento con i modelli piccoli |
 
 Da dove vengono questi numeri:
 - Rapporto: tre prove su RTX 5080, una su Mac M5 Pro e una sul solo processore, di un PC fisso
@@ -120,7 +138,7 @@ Flag principali (dopo il nome del lanciatore, per esempio `./avvia_verice.sh --b
 ## Fotografia v0.1: numeri misurati
 
 Misurati il 2026-12-13 su un MacBook Pro, una esecuzione ciascuno (analisi in sola lettura
-di una repository vera):
+di una repository vera, con strumenti che ora stanno nei pacchetti sperimentali):
 - Vulnerability Scanner: 2.000 file (40 MB) letti in 5,9 s; picco delle allocazioni Python
   13 MiB (tracemalloc).
 - Analisi della repository (Programmatore): 502 file in 3,3 s; picco delle allocazioni
@@ -136,6 +154,8 @@ Test: 2.600+ test automatici (2.602 contati con pytest), compresi 69 test dell'i
 Chromium headless e i test anti-leak che scansionano i file pubblici.
 
 ## Benchmark A/B sicurezza: modello nudo vs Verice
+
+Misura il Vulnerability Scanner, che ora sta nel pacchetto sperimentale Sicurezza.
 
 Confronto cieco del 2026-12-17 su Ollama locale (`temperatura = 0.0`, Apple M5 Pro 24 GB) su 8
 nuovi casi sintetici (SQLi vs placeholder SQLite, RCE + segreto generato a runtime, path
@@ -198,8 +218,9 @@ Rapporto completo: [t1.md](docs/misure/fase1_risultati/t1.md). Soglie e metodo:
   implementazioni certificate.
 - La finestra dedicata richiede un browser Chromium locale; senza, Verice ripiega sul
   browser di sistema.
-- Eseguire i test nel Programmatore richiede Docker (facoltativo; senza, le altre funzioni
-  restano disponibili).
+- I pacchetti Sicurezza e Sviluppo sono sperimentali: per questo sono spenti di serie.
+- Docker serve solo a eseguire i test nel Programmatore (pacchetto Sviluppo); finché quel
+  pacchetto è spento Verice non lo cerca nemmeno.
 
 ## Documentazione e licenza
 

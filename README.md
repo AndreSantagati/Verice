@@ -2,11 +2,13 @@ English | [Italiano](README.it.md)
 
 # Verice
 
-Verice analyses confidential documents and risk locally and verifiably, with built-in security
-tools. It runs entirely on your computer: the app listens only on `127.0.0.1` and talks only to
-model engines on the same machine (Ollama, LM Studio, `llama-server`). Deterministic Python
-checks do the parts a model should not be trusted with: quoting, arithmetic, file paths,
-scoring.
+Verice analyses confidential documents and risk locally and verifiably. It runs entirely on
+your computer: the app listens only on `127.0.0.1` and talks only to model engines on the same
+machine (Ollama, LM Studio, `llama-server`). Deterministic Python checks do the parts a model
+should not be trusted with: quoting, arithmetic, file paths, scoring.
+
+You start with Chat, Projects and the risk report on your documents. Tools for code and
+security are experimental and off by default: you turn them on from "Pacchetti" (packs).
 
 Verifiable means you can trace a statement back to the sentence in the document, not that the
 model is right: the final judgement stays with a person.
@@ -26,9 +28,9 @@ Version v0.1. The interface is in Italian.
 - **Tools as plugins.** Each tool is a folder with a `manifest.json` and a `plugin.py`
   (see [docs/GUIDA.md](docs/GUIDA.md)).
 
-## Built-in tools
+## What you get by default
 
-**GRC risk report**
+**Documents: GRC risk report**
 - Four built-in methodologies: `nist_800_30`, `iso_27005`, `owasp_risk`,
   `do326a_356a_355a`.
 - Methodologies with a risk matrix and without one (compliance checks in the style of
@@ -44,7 +46,22 @@ Version v0.1. The interface is in Italian.
 - Projects: a local folder read in read-only mode, with a document graph (tables of
   contents), BM25 retrieval and one-hop expansion along the graph.
 
-**Cybersecurity suite**
+**Local LLM Recorder** (Advanced Mode only)
+- Bounded SQLite audit log (up to 500 recent calls) storing only masked metadata, prompt
+  SHA-256 hashes, token counts, speed and schema/confidence flags — never full prompt or
+  response text.
+
+## Experimental packs, off by default
+
+Turn them on or off with the "Pacchetti" button at the bottom of the sidebar; it takes effect
+at once, without a restart. With a pack off, its tools do not appear and the server refuses to
+run them. Their old conversations stay: you can read them and download their files, and you can
+continue them after turning the pack on again.
+
+**Security pack (experimental)**
+
+Use it only on systems you own or are authorised in writing to test. It can miss real problems
+and report ones that do not exist.
 - AI Pentester: controlled attacks on a local model or on your system prompt, with agent
   (tool hijacking) tests, multi-turn conversations with early stop, and custom probes with
   homoglyph mutations and canary codes.
@@ -56,13 +73,14 @@ Version v0.1. The interface is in Italian.
   `MOTORI:`). In *Con IA* mode, synthesis uses Valid-Set JSON Schema constrained decoding and a
   deterministic Markdown Sketch; results can be explored in the built-in «Grafo & Ricevute»
   console.
-- Local LLM Recorder (Advanced Mode only): bounded SQLite audit log (up to 500 recent calls)
-  storing only masked metadata, prompt SHA-256 hashes, token counts, speed and schema/confidence
-  flags — never full prompt or response text.
 - Penetration Tester: planning, checking and documenting an authorised test on web,
   network or API targets, starting from the evidence you paste.
 
-**Programmer (experimental)**
+**Development pack (experimental)**
+
+It contains one tool, the Programmer. With this pack on, the local calibration of the models
+also runs a short function written by the model on your computer, in a separate process but
+without Docker; with the pack off, that test is skipped.
 - Reads up to 2,000 files of a repository in streaming, builds an AST/import graph, and
   flags file paths and line numbers cited in the answer that do not exist in the repository.
 - Proposes changes as a read-only `proposta.patch`: Python files are checked with
@@ -76,7 +94,7 @@ Version v0.1. The interface is in Italian.
 | Risk report | Yes: 7-10 minutes with Gemma 4 26B | Leave it running: about 55 minutes with Gemma 4 E4B |
 | Chat | Yes | Yes, if short: the recommended small models write 10-24 tokens per second |
 | Data extraction | Needs checking | Only a proposal, always to be confirmed |
-| Code | Experimental | Experimental: do not rely on it with small models |
+| Code (Development pack) | Experimental | Experimental: do not rely on it with small models |
 
 Where these numbers come from:
 - Report: three runs on an RTX 5080, one on an M5 Pro Mac and one on the CPU alone, on a
@@ -116,7 +134,7 @@ Main flags (after the launcher name, for example `./avvia_verice.sh --browser`):
 ## v0.1 snapshot: measured numbers
 
 Measured on 2026-12-13 on a MacBook Pro, one run each (read-only analysis of a real
-repository):
+repository, with tools that are now in the experimental packs):
 - Vulnerability Scanner: 2,000 files (40 MB) read in 5.9 s; Python allocation peak 13 MiB
   (tracemalloc).
 - Repository analysis (Programmer): 502 files in 3.3 s; Python allocation peak 19 MiB.
@@ -131,6 +149,8 @@ Tests: 2,600+ automated tests (2,602 counted with pytest), including 69 UI tests
 Chromium and the anti-leak tests that scan the public files.
 
 ## Security A/B benchmark: bare model vs Verice
+
+This measures the Vulnerability Scanner, now in the experimental Security pack.
 
 Blind A/B run on 2026-12-17 against local Ollama (`temperature = 0.0`, Apple M5 Pro 24 GB) on
 8 synthetic security cases (SQLi vs safe SQLite placeholders, RCE + runtime secret, path
@@ -194,8 +214,9 @@ Full report (in Italian): [t1.md](docs/misure/fase1_risultati/t1.md). Thresholds
   context, not certified implementations.
 - The app window needs a local Chromium-based browser; without one Verice falls back to
   the system browser.
-- Running tests in the Programmer needs Docker (optional; without it the other features
-  still work).
+- The Security and Development packs are experimental: that is why they are off by default.
+- Docker is only needed to run the tests in the Programmer (Development pack); Verice does not
+  look for it while that pack is off.
 
 ## Documentation and licence
 

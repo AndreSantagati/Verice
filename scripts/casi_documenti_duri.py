@@ -12,10 +12,12 @@ frase della bozza, guarda il verdetto delle unità che la nominano. È lo stesso
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import random
 import re
 import sys
+import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -513,6 +515,24 @@ def impronta(casi: list[CasoDuro]) -> str:
             h.update(nome.encode())
             h.update(cd.caso.file_bytes[nome])
         h.update(json.dumps([asdict(v) for v in cd.verita], ensure_ascii=False, sort_keys=True).encode())
+    return h.hexdigest()
+
+
+def impronta_contenuto(casi: list[CasoDuro]) -> str:
+    """Come impronta(), ma di .docx e .xlsx conta il contenuto dei file interni, non i byte dello zip: quelli
+    cambiano col sistema operativo e con la versione di zlib, a parità di documento."""
+    h = hashlib.sha256()
+    for cd in casi:
+        parti = [("id", cd.caso.id.encode())]
+        for nome, dati in sorted(cd.caso.file_bytes.items()):
+            if nome.endswith((".docx", ".xlsx")):
+                with zipfile.ZipFile(io.BytesIO(dati)) as zf:
+                    parti += [(f"{nome}/{n}", zf.read(n)) for n in sorted(zf.namelist())]
+            else:
+                parti.append((nome, dati))
+        parti.append(("verita", json.dumps([asdict(v) for v in cd.verita], ensure_ascii=False, sort_keys=True).encode()))
+        for nome, dati in parti:
+            h.update(f"{nome}\0{len(dati)}\0".encode() + dati)
     return h.hexdigest()
 
 

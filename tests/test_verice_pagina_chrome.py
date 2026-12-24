@@ -3569,6 +3569,8 @@ def _apri(pagina, cid, *dopo):
 
 
 def test_pagina_di_serie_chat_e_documenti_senza_docker_ne_strumenti_sperimentali(pagina):
+    # Larghezza fissa: sotto i 760 px la barra laterale si apre dal menu, e la finestra predefinita di Chrome cambia col sistema.
+    pagina.manda("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
     errori = _ricarica_con_errori(pagina)
     esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
       const r = fotografa();

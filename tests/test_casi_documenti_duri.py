@@ -85,14 +85,13 @@ def test_le_serie_hanno_semi_separati_e_meta_casi_lunghi():
     assert G.fasce("prova2_lunghi") == ["lunga"] * 18
 
 
-def test_le_serie_gia_viste_non_cambiano_impronta():
-    """Aggiungere una serie non tocca i casi delle altre: sviluppo e prova restano quelle congelate, prova2 quella
-    misurata il 21/12/2026 prima del congelamento."""
-    congelate = json.loads((RADICE / "docs" / "misure" / "ab_documenti_duri" / "impronte.json").read_text("utf-8"))
-    for serie in ("sviluppo", "prova"):
-        assert G.impronta(G.genera_serie(serie)) == congelate[serie]
-    attesa_prova2 = congelate.get("prova2", "e22e76d8aa964b07ffbe40c3a7cce45ea0dd987f6eb84d211ddbe4a1a8cbe161")
-    assert G.impronta(G.genera_serie("prova2")) == attesa_prova2
+def test_le_serie_gia_viste_non_cambiano_contenuto():
+    """Aggiungere una serie non tocca i casi delle altre. Si confronta il contenuto e non i byte: .docx e .xlsx sono
+    zip, e i byte compressi cambiano col sistema operativo e con la versione di zlib anche a parità di documento.
+    Le impronte dei byte in impronte.json restano quelle delle misure pubblicate."""
+    congelate = json.loads(
+        (RADICE / "docs" / "misure" / "ab_documenti_duri" / "impronte_contenuto.json").read_text("utf-8"))
+    assert {serie: G.impronta_contenuto(G.genera_serie(serie)) for serie in G.SEMI} == congelate
 
 
 @pytest.mark.parametrize("seme,fascia", TUTTI)

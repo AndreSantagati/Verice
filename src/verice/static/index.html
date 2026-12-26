@@ -16,6 +16,7 @@
   <button id="nuova">＋ Nuova conversazione</button>
   <div id="elenco"></div>
   <div class="piede-barra">
+    <button type="button" id="pacchetti-btn" aria-haspopup="dialog" title="Accendi o spegni gli strumenti sperimentali">Pacchetti</button>
     <div class="tema" id="tema" role="group" aria-label="Tema dell'interfaccia">
       <button type="button" data-tema="sistema" aria-pressed="true" title="Segue il tema chiaro o scuro del computer">Sistema</button>
       <button type="button" data-tema="chiaro" aria-pressed="false" title="Sempre chiaro">Chiaro</button>
@@ -38,6 +39,7 @@
     <span class="chip" id="chip-locale" title="Modelli e conversazioni restano su questo computer">Solo locale</span>
     <label class="interruttore" title="Mostra la scelta manuale del modello e i dettagli del computer"><input type="checkbox" id="avanzata"> <span><span class="lungo">Modalità </span>avanzata</span></label>
   </header>
+  <div id="avviso-pacchetti" role="status" hidden></div>
   <div id="computer" class="avanzato"></div>
   <div id="avviso-vestito"></div>
   <div id="avviso-modello"></div>
@@ -63,6 +65,7 @@
 </main>
 <dialog id="progetto-dialogo" aria-labelledby="pd-titolo"></dialog>
 <dialog id="gestione" aria-labelledby="gestione-titolo"></dialog>
+<dialog id="pacchetti" aria-labelledby="pacchetti-titolo"></dialog>
 <dialog id="conferma" aria-labelledby="conferma-titolo" aria-describedby="conferma-testo"></dialog>
 <div id="notifica" role="status" aria-live="polite" hidden></div>
 <script src="/static/verice_markdown.js"></script>

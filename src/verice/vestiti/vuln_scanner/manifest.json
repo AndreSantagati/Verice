@@ -1,5 +1,6 @@
 {
   "id": "vuln_scanner",
+  "pacchetto": "sicurezza",
   "categoria": "Cybersecurity",
   "nome": "Vulnerability Scanner",
   "descrizione": "Cerca problemi di sicurezza in codice, file di configurazione e report di altri strumenti, con regole fisse e, se vuoi, il parere del modello",

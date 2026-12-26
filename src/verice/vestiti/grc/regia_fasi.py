@@ -32,6 +32,7 @@ from ... import documenti_mirati as DM
 from ... import indice_progetto as IP
 from . import definizioni as D
 from . import riferimento as RF
+from . import giudice_tabellare as GT
 from . import verifica_affermazioni as VA
 
 VERSIONE = "fasi-2"
@@ -423,8 +424,9 @@ class _Base(Regia):
                 self._registra_non_riscontrata(f"[{tag}]")
         return out
 
-    def _registra_postcontrollo(self, testo: str, blocchi: list[dict]) -> str:
-        post = DM.postcontrollo_output(testo, blocchi)
+    def _registra_postcontrollo(self, testo: str, blocchi: list[dict], testi_noti=()) -> str:
+        """`testi_noti`: testi i cui numeri valgono come fonte nei confronti con una tabella (la bozza in revisione)."""
+        post = DM.postcontrollo_output(testo, blocchi, testi_noti=testi_noti)
         ver = post["verifica_strutturata"]
         for c in post["citazioni_non_riscontrate"]:
             self._registra_non_riscontrata(c)
@@ -827,6 +829,7 @@ _RIFERIMENTI = re.compile(
     r"\[fonte:|\(S\d+\)|\bfont[ei]\b|\[\d+\]|\bpag(?:ina|ine|\.)\s*\d|\brif(?:erimento|\.)\s|\bsez(?:ione|\.)\s*\d|"
     r"§\s*\d|«[^»]{15,}»|\"[^\"]{15,}\"|“[^”]{15,}”", re.I)
 TIPI_RILIEVO = ("lacuna", "errore", "miglioramento")
+TITOLO_RITIRATI = "Rilievi ritirati dal programma"
 NOMI_CONTROLLO = {"sezione_mancante": "Sezione mancante", "valutazione_incoerente": "Valutazione incoerente con la matrice",
                   "valore_non_ammesso": "Valore fuori scala", "riferimenti_assenti": "Riferimenti ai documenti assenti",
                   "valutazioni_non_trovate": "Valutazioni non controllabili",
@@ -1072,8 +1075,215 @@ def _controlli_matrice(d: dict, bozza: str) -> list[dict]:
 MAX_CHIAMATE_VERIFICA_REVISIONE = VA.MAX_CHIAMATE_LLM_PREDEFINITO
 
 
+# ---------- Assenze dichiarate dal modello: controllo deterministico (Fase 7c) ----------
+# Quando gli estratti mostrano solo una parte di una tabella, il modello può scrivere «CT-116 non esiste nel catalogo
+# T1» su una riga che c'è (misura 7b). Il programma cerca in TUTTO l'indice dei documenti gli ID e i nomi fra
+# virgolette che una frase dichiara assenti dai documenti, e smentisce quelli che trova.
+# Prudente per costruzione: si guarda solo una proposizione che nega l'esistenza di una voce nei documenti, non
+# un valore, una deroga, uno stato o una coppia controllo/asset («la soglia di 30 giorni non è riportata in T1» può
+# essere giusta). Limite dichiarato: un'assenza detta con un nome senza virgolette e senza ID non si intercetta.
+
+_SIGLA_RE = r"[A-Z]{2,6}[-_]\d{1,5}(?:[-_.][A-Za-z0-9]+)*"
+_RE_SIGLA_ASSENZA = re.compile(rf"(?<![\w-])({_SIGLA_RE})(?![\w-])")
+_RE_VERBO_ASSENZA = re.compile(
+    r"\bnon\s+(?:"
+    r"esist(?:e|ono)|compa(?:re|iono)|figura(?:no)?\b|contien[e]|contengono|"
+    r"(?:è|e'|sono)\s+(?:present[ei]|riportat[oaie]|elencat[oaie]|inclus[oaie]|indicat[oaie]|previst[oaie]|"
+    r"censit[oaie]|definit[oaie])|"
+    r"risulta(?:no)?(?=\s+(?:present|censit|elencat|riportat|inclus|indicat|previst|nel|nella|nei|negli|nell|in|"
+    r"tra|fra|dal|dalla|dai|dagli)\b))"
+    r"|\b(?:è|sono)\s+assent[ei]\b",
+    re.IGNORECASE,
+)
+_RE_ESTREMO_FINE = re.compile(
+    rf"\b(?:si\s+ferma(?:no)?|arriva(?:no)?\s+(?:solo\s+)?fino|termina(?:no)?)\s+(?:a|al|all[ao']?|con)\s*"
+    rf"({_SIGLA_RE})",
+    re.IGNORECASE,
+)
+_RE_INTERVALLO = re.compile(
+    rf"\bva(?:nno)?\s+da(?:l(?:l[ao'])?)?\s*({_SIGLA_RE})\s+a(?:l(?:l[ao'])?)?\s*({_SIGLA_RE})", re.IGNORECASE)
+_RE_RIF_DOCUMENTI = re.compile(
+    r"\b(?:catalog\w*|tabell\w*|document[oi]|documentazione|policy|inventari\w*|fonti|fonte|elenco|appendic\w*|"
+    r"allegat\w*|foglio)\b|\b[TB]\d+\b",
+    re.IGNORECASE,
+)
+# Proposizioni su un attributo o una relazione, non sull'esistenza di una voce: non si controllano.
+_RE_QUALIFICA = re.compile(
+    r"\b(?:derog\w*|eccezion\w*|esenzion\w*|esentat\w*|esent[ei]|sogli[ae]|valor[ei]|frequenz\w*|stat[oi]|"
+    r"applicabil\w*|criticit\w*|responsabil\w*|implementat\w*|scadenz\w*)\b",
+    re.IGNORECASE,
+)
+_RE_CITAZIONE = re.compile(
+    r"«([^»\n]{12,200})»|“([^”\n]{12,200})”|\"([^\"\n]{12,200})\"|(?<!\w)'([^'\n]{12,200})'(?!\w)")
+_RE_FRASE_ASSENZA = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-Ý«\"“(])|\n+")
+_RE_CONFINE_PROPOSIZIONE = re.compile(r"[;:]|,\s*(?:ma|mentre|però|tuttavia|invece|salvo|tranne|eccetto)\b",
+                                      re.IGNORECASE)
+_RE_BOZZA = re.compile(r"\b(?:bozza|sezione)\b", re.IGNORECASE)
+_RE_BOZZA_COMPLEMENTO = re.compile(
+    r"(?:citat|indicat|riportat|menzionat|dichiarat|usat|attribuit|nominat)\w*\s+(?:dalla|nella|in)\s+"
+    r"(?:bozza|sezione)\W*$",
+    re.IGNORECASE,
+)
+# Parti dei documenti nominate in una proposizione. «sezione» non c'è: i modelli la usano per la sezione della bozza.
+_RE_LOCATORE = re.compile(r"\b(appendice|allegato|sez\.|rev\.|revisione)\s*([A-Z]\b|\d+)", re.IGNORECASE)
+_TIPO_LOCATORE = {"app": "appendice", "all": "allegato", "sez": "sez", "rev": "rev"}
+_RE_NUMERI_AMMESSI = re.compile(rf"{_SIGLA_RE}|\b[TBS]\d+\b|\bIMG\d+\b|\b(?:rev|sez|art|cap|par)\.?\s*\d+(?:\.\d+)*",
+                                re.IGNORECASE)
+
+
+def _numero_sigla(sigla: str) -> tuple[str, int] | None:
+    m = re.match(r"([A-Za-z]{2,6}[-_])(\d{1,5})$", sigla)
+    return (m.group(1).upper(), int(m.group(2))) if m else None
+
+
+def _proposizioni(testo: str) -> list[str]:
+    out = []
+    for frase in _RE_FRASE_ASSENZA.split(testo or ""):
+        out.extend(p.strip() for p in _RE_CONFINE_PROPOSIZIONE.split(frase) if p.strip())
+    return out
+
+
+def _soggetto_bozza(sinistra: str) -> bool:
+    """Il verbo di assenza ha per soggetto la bozza o la sezione («la bozza non contiene CT-050»): l'ultima
+    menzione della bozza prima del verbo non è seguita da una voce ed è un soggetto, non un complemento
+    («CT-116 citato dalla bozza non esiste nel catalogo» riguarda i documenti)."""
+    ultima = None
+    for m in _RE_BOZZA.finditer(sinistra):
+        ultima = m
+    if ultima is None:
+        return False
+    dopo = sinistra[ultima.end():]
+    if _RE_SIGLA_ASSENZA.search(dopo) or _RE_CITAZIONE.search(dopo):
+        return False
+    return not _RE_BOZZA_COMPLEMENTO.search(sinistra[:ultima.end()])
+
+
+def _ambito_ricerca(prop: str, nodi: list[dict]) -> list[dict]:
+    """I nodi in cui cercare: le tabelle o i blocchi nominati (T3, B12); poi le parti nominate («Appendice A»,
+    «Sez. 2», «Rev. 1»: nel titolo o nelle prime righe del blocco; se non corrispondono a niente, nessun nodo e
+    quindi nessun controllo); poi i file nominati per nome o per una parola del nome («inventario» →
+    inventario_asset.xlsx); altrimenti tutti i documenti."""
+    tag = {m.group(0).upper() for m in re.finditer(r"\b[TB]\d+\b", prop)}
+    per_tag = [n for n in nodi if str(n.get("id_provenienza") or "").upper() in tag]
+    if per_tag:
+        return per_tag
+    locatori = {_norma(f"{_TIPO_LOCATORE[m.group(1).lower()[:3]]} {m.group(2)}") for m in _RE_LOCATORE.finditer(prop)}
+    if locatori:
+        def _testa(n: dict) -> str:
+            return _norma(f"{n.get('sezione') or ''} {' '.join((n.get('testo') or '').splitlines()[:2])}")
+        return [n for n in nodi if any(re.search(rf"\b{re.escape(loc)}\b", _testa(n)) for loc in locatori)]
+    pl = prop.lower()
+    file_nominati = {n["file"] for n in nodi if n["file"].lower() in pl}
+    if not file_nominati:
+        parole_rif = {m.group(0).lower() for m in _RE_RIF_DOCUMENTI.finditer(prop)}
+        for n in nodi:
+            parole_file = {w for w in re.split(r"[^a-z0-9]+", n["file"].lower()) if len(w) >= 4}
+            if parole_file & parole_rif:
+                file_nominati.add(n["file"])
+    return [n for n in nodi if n["file"] in file_nominati] if file_nominati else list(nodi)
+
+
+def _riga_con(testo: str, trova) -> str | None:
+    """La prima riga di `testo` in cui `trova(riga)` è vero, accorciata."""
+    for riga in (testo or "").splitlines():
+        if trova(riga):
+            r = " ".join(riga.split())
+            return r if len(r) <= 240 else r[:239] + "…"
+    return None
+
+
+def _dove(n: dict) -> str:
+    tag = str(n.get("id_provenienza") or "").upper()
+    return f"{n['file']}, {tag}" if tag else n["file"]
+
+
+def assenze_smentite(testo: str, indice: dict) -> list[dict]:
+    """Voci che `testo` dichiara assenti dai documenti e che invece l'indice contiene.
+
+    Ogni voce: {"voce", "dove", "riga", "messaggio"}. Per «si ferma a CT-095» / «va da CT-001 a CT-095» la voce
+    smentita è l'estremo, se nella stessa tabella ci sono ID successivi con lo stesso prefisso."""
+    nodi = list((indice or {}).get("nodi") or ())
+    if not nodi or not (testo or "").strip():
+        return []
+    trovate: list[dict] = []
+    viste: set[str] = set()
+    for prop in _proposizioni(testo):
+        if not _RE_RIF_DOCUMENTI.search(prop):
+            continue
+        estremi = [m.group(1) for m in _RE_ESTREMO_FINE.finditer(prop)]
+        estremi += [m.group(2) for m in _RE_INTERVALLO.finditer(prop)]
+        bassi = {m.group(1).upper() for m in _RE_INTERVALLO.finditer(prop)}
+        assenza = [m for m in _RE_VERBO_ASSENZA.finditer(prop) if not _soggetto_bozza(prop[:m.start()])]
+        if not assenza and not estremi:
+            continue
+        if _RE_QUALIFICA.search(prop) or re.search(r"\d", _RE_NUMERI_AMMESSI.sub(" ", prop)):
+            continue
+        sigle = [s for s in dict.fromkeys(m.group(1).upper() for m in _RE_SIGLA_ASSENZA.finditer(prop))
+                 if s not in {e.upper() for e in estremi} and s not in bassi]
+        # Una coppia di voci diverse (CT-039 sull'asset AS-29) è una relazione, non un'esistenza.
+        prefissi = {(_numero_sigla(s) or (s, 0))[0] for s in sigle}
+        if len(prefissi) > 1:
+            continue
+        senza_asset = re.sub(rf"\basset\s+{_SIGLA_RE}", " ", prop, flags=re.IGNORECASE)
+        if re.search(r"\basset\b", senza_asset, re.IGNORECASE):
+            continue
+        ambito = _ambito_ricerca(prop, nodi)
+        ambito_ord = sorted(ambito, key=lambda n: 0 if n.get("tipo_blocco") == "tabella" else 1)
+        if assenza:
+            for s in sigle:
+                if s in viste:
+                    continue
+                pat = re.compile(rf"(?<![\w-]){re.escape(s)}(?![\w-])", re.IGNORECASE)
+                for n in ambito_ord:
+                    riga = _riga_con(n.get("testo") or "", pat.search)
+                    if riga:
+                        viste.add(s)
+                        trovate.append({"voce": s, "dove": _dove(n), "riga": riga,
+                                        "messaggio": f"{s} è nel documento {_dove(n)}: {riga}"})
+                        break
+            for m in _RE_CITAZIONE.finditer(prop):
+                nome = next(g for g in m.groups() if g)
+                nome_n = _norma(re.sub(r"(?:…|\.\.\.)\s*$", "", nome))
+                if len(nome_n) < 12 or nome_n in viste:
+                    continue
+                for n in ambito_ord:
+                    riga = _riga_con(n.get("testo") or "", lambda r: nome_n in _norma(r))
+                    if riga:
+                        viste.add(nome_n)
+                        trovate.append({"voce": f"«{nome.strip()}»", "dove": _dove(n), "riga": riga,
+                                        "messaggio": f"«{nome.strip()}» è nel documento {_dove(n)}: {riga}"})
+                        break
+        for e in estremi:
+            num = _numero_sigla(e.upper())
+            if num is None or e.upper() in viste:
+                continue
+            pref, val = num
+            for n in (x for x in ambito_ord if x.get("tipo_blocco") == "tabella"):
+                oltre = [(v, m.group(1).upper()) for m in _RE_SIGLA_ASSENZA.finditer(n.get("testo") or "")
+                         if (x := _numero_sigla(m.group(1))) and x[0] == pref and (v := x[1]) > val]
+                if oltre:
+                    ultimo = max(oltre)[1]
+                    pat_u = re.compile(rf"(?<![\w-]){re.escape(ultimo)}(?![\w-])", re.IGNORECASE)
+                    riga = _riga_con(n.get("testo") or "", pat_u.search) or ultimo
+                    viste.add(e.upper())
+                    trovate.append({"voce": e.upper(), "dove": _dove(n), "riga": riga,
+                                    "messaggio": f"{_dove(n)} non si ferma a {e.upper()}: arriva fino a {ultimo} "
+                                                 f"({riga})"})
+                    break
+    return trovate
+
+
 class RevisoreBozza(_Base):
-    VERSIONE = "revisione-3"
+    VERSIONE = "revisione-4"
+    # Fase 7c: smentisce le assenze dichiarate che i documenti contraddicono. L'interruttore serve al braccio
+    # «Verice prima» del benchmark. Al primo rifiuto di una sezione il modello riceve la riga vera e corregge; se
+    # ripete l'errore, il rilievo resta con un'annotazione del programma invece di far fallire la sezione (dopo
+    # MAX_CORREZIONI risposte non valide `_passo` la perderebbe intera, con i rilievi giusti).
+    CONTROLLO_ASSENZE = True
+    MAX_RIFIUTI_ASSENZE = 1
+    # Fase 7d: un rilievo «errore» su frasi che il giudice tabellare ha confermato in codice esce dalla sezione (resta
+    # elencato in fondo con la riga che lo smentisce) o, se segnala un'omissione vera, scende di grado.
+    ARBITRATO = True
 
     def __init__(self, chiama, pagine, bozza_nome, bozza_testo, definizione, sistema, ambito, riferimento=None,
                  budget=None, *, max_chiamate_verifica: int | None = None,
@@ -1088,6 +1298,87 @@ class RevisoreBozza(_Base):
             self.max_chiamate_verifica = MAX_CHIAMATE_VERIFICA_REVISIONE
         self.SISTEMA = self.SISTEMA.replace("una fase alla volta", "per rivedere la bozza di un analista, una "
                                                                     "sezione alla volta")
+        self._assenze_smentite = 0
+        self._assenze_annotate = 0
+        self._declassati = 0
+
+    def telemetria_ia(self) -> dict:
+        return super().telemetria_ia() | {
+            "assenze_smentite": self._assenze_smentite,
+            "assenze_annotate": self._assenze_annotate,
+        }
+
+    def _controlla_assenze(self, o: dict, stato: dict | None) -> dict[tuple, list[dict]]:
+        """Assenze dichiarate in 'problema', 'correzione' e 'giudizio' che i documenti smentiscono. Al primo rifiuto
+        della sezione solleva ValueError con le righe vere; dopo restituisce le smentite da annotare nei testi."""
+        if not self.CONTROLLO_ASSENZE:
+            return {}
+        campi: list[tuple[tuple, str, str]] = []
+        rilievi = o.get("rilievi")
+        if isinstance(rilievi, list):
+            for n, r in enumerate(rilievi, 1):
+                if isinstance(r, dict):
+                    for k in ("problema", "correzione"):
+                        if isinstance(r.get(k), str):
+                            campi.append(((n, k), f"rilievo {n}, {k}", r[k]))
+        if isinstance(o.get("giudizio"), str):
+            campi.append((("giudizio",), "giudizio", o["giudizio"]))
+        trovate = {chiave: s for chiave, _, t in campi if (s := assenze_smentite(t, self.indice_doc))}
+        if not trovate:
+            return {}
+        self._assenze_smentite += sum(len(s) for s in trovate.values())
+        stato = stato if stato is not None else {}
+        if stato.get("rifiuti_assenze", 0) < self.MAX_RIFIUTI_ASSENZE:
+            stato["rifiuti_assenze"] = stato.get("rifiuti_assenze", 0) + 1
+            etichette = {chiave: etichetta for chiave, etichetta, _ in campi}
+            righe = [f"{etichette[c]}: {s['messaggio']}" for c, lista in trovate.items() for s in lista]
+            raise ValueError(
+                "dichiari assente dai documenti ciò che i documenti contengono. "
+                + " ".join(righe)
+                + " Gli estratti mostrano solo una parte delle righe: non dichiarare assente una voce perché non la "
+                  "vedi. Confronta la bozza con queste righe e correggi il rilievo o toglilo se la bozza è giusta."
+            )
+        self._assenze_annotate += sum(len(s) for s in trovate.values())
+        return trovate
+
+    @staticmethod
+    def _annota_assenze(testo: str, smentite: list[dict] | None) -> str:
+        if not smentite:
+            return testo
+        note = " ".join(f"[ASSENZA NON CONFERMATA: {s['voce']} compare in {s['dove']}]" for s in smentite)
+        return f"{testo} {note}"
+
+    def _arbitra(self, sezioni: list[dict], grezzi: dict[int, tuple[str, str]], testi: dict[str, str],
+                 res_ver: dict) -> list[dict]:
+        """Confronta i rilievi «errore» con i verdetti in codice. Toglie dalle sezioni quelli smentiti e li
+        restituisce; cambia tipo a quelli che segnalano un'omissione. `grezzi`: problema e correzione prima di
+        `cita`, perché le citazioni inserite dal programma nominano altri controlli."""
+        reg = res_ver.get("registro")
+        if not self.ARBITRATO or reg is None:
+            return []
+        ritirati: list[dict] = []
+        frasi = list(res_ver["affermazioni"]) + list(res_ver.get("frasi_descrittive") or ())
+        for s in sezioni:
+            testo = " ".join((testi.get(s["titolo"]) or "").split())
+            proprie = [a for a in frasi if " ".join(a["testo"].split()) in testo
+                       or (s["titolo_nella_bozza"] and a["sezione"] == s["titolo_nella_bozza"])]
+            restano = []
+            for r in s["rilievi"]:
+                esito = GT.arbitra_rilievo(*grezzi[id(r)], proprie, reg) if r["tipo"] == "errore" else None
+                if esito is None:
+                    restano.append(r)
+                    continue
+                prove = [{"affermazione": a["id"], "testo": a["testo"], "id_fonte": a["id_fonte"],
+                          "file_fonte": a["file_fonte"], "riga_fonte": a["riga_fonte"],
+                          "motivazione": a["motivazione"]} for a in esito["affermazioni"]]
+                if esito["azione"] == "declassa":
+                    r["tipo_modello"], r["tipo"], r["prove"] = r["tipo"], esito["tipo"], prove
+                    self._declassati += 1
+                    restano.append(r)
+                else:
+                    ritirati.append(r | {"sezione": s["titolo"], "prove": prove})
+            s["rilievi"] = restano
+        return ritirati
 
     @staticmethod
     def _verifica_vuota() -> dict:
@@ -1175,10 +1466,14 @@ class RevisoreBozza(_Base):
                     "Elenco delle informazioni necessarie che i documenti non forniscono."
         return ""
 
-    def valida(self, o: dict, ammesse: set, blocchi: list[dict] = (), id_validi: list[str] = ()) -> dict:
+    def valida(self, o: dict, ammesse: set, blocchi: list[dict] = (), id_validi: list[str] = (),
+               stato: dict | None = None) -> dict:
+        """`stato`: dizionario della sezione, condiviso fra i tentativi di `_passo` (conta i rifiuti per assenza)."""
         rilievi = o.get("rilievi")
         if not isinstance(rilievi, list) or len(rilievi) > 8:
             raise ValueError("'rilievi' è una lista di al massimo 8 voci")
+        # Prima di ogni postcontrollo: un rifiuto non lascia citazioni registrate da una risposta scartata.
+        smentite = self._controlla_assenze(o, stato)
         out = []
         for n, r in enumerate(rilievi, 1):
             if not isinstance(r, dict) or r.get("tipo") not in TIPI_RILIEVO:
@@ -1201,15 +1496,21 @@ class RevisoreBozza(_Base):
             if not rif and not ancore_strutt:
                 raise ValueError(f"rilievo {n}: ancoralo ai documenti del prodotto citando almeno una frase (S..) "
                                  "o un blocco ([B..]/[T..]/[IMG..]) in 'problema', 'correzione' o 'fonti_id'")
-            problema_ctrl = self._registra_postcontrollo(problema, blocchi)
-            correzione_ctrl = self._registra_postcontrollo(correzione, blocchi)
+            # Il problema descrive la bozza: i suoi numeri vengono da lì, non dalla tabella con cui si confronta.
+            noti = (self.bozza,) if isinstance(self.bozza, str) else ()
+            problema_ctrl = self._annota_assenze(self._registra_postcontrollo(problema, blocchi, noti),
+                                                 smentite.get((n, "problema")))
+            correzione_ctrl = self._annota_assenze(self._registra_postcontrollo(correzione, blocchi, noti),
+                                                   smentite.get((n, "correzione")))
             out.append({"tipo": r["tipo"], "problema": problema_ctrl, "correzione": correzione_ctrl,
                         "frasi": list(dict.fromkeys(rif)), "fonti_id": fid_ok})
         giudizio = o.get("giudizio")
         if not isinstance(giudizio, str) or not giudizio.strip():
             raise ValueError("'giudizio' è una frase sulla sezione")
         self._riferimenti(giudizio, ammesse, "giudizio")
-        giudizio_ctrl = self._registra_postcontrollo(giudizio, blocchi)
+        giudizio_ctrl = self._registra_postcontrollo(giudizio, blocchi,
+                                                     (self.bozza,) if isinstance(self.bozza, str) else ())
+        giudizio_ctrl = self._annota_assenze(giudizio_ctrl, smentite.get(("giudizio",)))
         return {"rilievi": out, "giudizio": giudizio_ctrl}
 
     def sezione(self, k: int, titolo: str, trovata: dict | None, controlli: list[dict]) -> dict:
@@ -1265,10 +1566,11 @@ class RevisoreBozza(_Base):
             ),
             giudizio=_TESTO,
         )
+        stato_sezione: dict = {}
         return self._passo(
             f"revisione:{titolo[:40]}",
             utente,
-            lambda o: self.valida(o, ammesse, blocchi, id_validi),
+            lambda o: self.valida(o, ammesse, blocchi, id_validi, stato_sezione),
             schema,
         )
 
@@ -1294,8 +1596,10 @@ class RevisoreBozza(_Base):
                 motivi.append(f"sezione «{titolo}» " + ("saltata: " + budget if s["esito"] == "saltata"
                                                        else "non rivista dal modello: " + s.get("errore", "")))
             sezioni.append(s)
+        grezzi: dict[int, tuple[str, str]] = {}
         for s in sezioni:
             for r in s["rilievi"]:
+                grezzi[id(r)] = (r["problema"], r["correzione"])
                 frasi_r = r.pop("frasi")
                 if frasi_r:
                     r["fonti"] = [{"file": self.per_id[i].file, "frase": self.per_id[i].testo} for i in frasi_r]
@@ -1315,6 +1619,8 @@ class RevisoreBozza(_Base):
                 r["problema"], r["correzione"] = self.cita(r["problema"]), self.cita(r["correzione"])
             s["giudizio"] = self.cita(s["giudizio"])
         res_ver = self._verifica_affermazioni_bozza() if not budget else self._verifica_vuota()
+        ritirati = self._arbitra(sezioni, grezzi, {t: (x or {}).get("testo", "") for t, x in
+                                                   esame["corrispondenze"].items()}, res_ver)
         ver_cop = res_ver["copertura"]
         aff_fallite = int(ver_cop.get("affermazioni_fallite") or 0)
         non_ver_budget = int(ver_cop.get("non_verificate_budget") or 0)
@@ -1347,6 +1653,9 @@ class RevisoreBozza(_Base):
             "conflitti_rilevati": len(res_ver["conflitti"]),
             "conflitti_confermati": int(ver_cop.get("contraddette") or 0),
             "conflitti_da_verificare": int(ver_cop.get("da_verificare") or 0),
+            "verificate_giudice": int(ver_cop.get("verificate_giudice") or 0),
+            "rilievi_ritirati": len(ritirati),
+            "rilievi_declassati": self._declassati,
         }
         revisione = {
             "formato": 1,
@@ -1358,6 +1667,7 @@ class RevisoreBozza(_Base):
             "motivi_parziale": motivi,
             "controlli": controlli,
             "sezioni": sezioni,
+            "rilievi_ritirati": ritirati,
             "fonti_globali": self.fonti_globali,
             "affermazioni": res_ver["affermazioni"],
             "verifica_affermazioni": ver_cop | {"errori": errori_ver},
@@ -1406,10 +1716,18 @@ class RevisoreBozza(_Base):
                 continue
             if s["giudizio"]:
                 parti += [s["giudizio"], ""]
+            if tolti := sum(r["sezione"] == s["titolo"] for r in rev.get("rilievi_ritirati") or ()):
+                # Il giudizio della sezione è scritto dal modello prima dell'arbitrato e può ancora parlarne.
+                parti += [f"*Nota del programma: {tolti} {'rilievo ritirato' if tolti == 1 else 'rilievi ritirati'} dopo "
+                          "il confronto con i documenti, elencati in fondo. La sintesi qui sopra è precedente.*", ""]
             if not s["rilievi"]:
                 parti.append("Nessun rilievo.")
             for r in s["rilievi"]:
                 parti.append(f"- **{r['tipo'].capitalize()}.** {r['problema']}\n  **Correzione:** {r['correzione']}")
+                if r.get("tipo_modello"):
+                    parti.append("  **Nota del programma:** quello che la frase dice è confermato da "
+                                 + "; ".join(f"[{p['id_fonte']}] {p['file_fonte']}" for p in r["prove"])
+                                 + ". Il rilievo riguarda un'informazione che manca, quindi è di grado inferiore.")
 
         ver = rev.get("verifica_affermazioni") or {}
         conflitti = rev.get("conflitti") or []
@@ -1457,6 +1775,15 @@ class RevisoreBozza(_Base):
                         parti.append(f"  - **Riga/evidenza fonte:** `{_cella(cf['riga_fonte'][:220])}`")
             else:
                 parti.append("Nessuna contraddizione o anomalia rilevata sulle affermazioni verificate.")
+
+        if rev.get("rilievi_ritirati"):
+            parti += ["", f"## {TITOLO_RITIRATI}", "",
+                      "Il modello li aveva segnalati come errori, ma il programma ha trovato nei documenti la riga che "
+                      "conferma la bozza. Controllali se la riga citata non è quella giusta."]
+            for r in rev["rilievi_ritirati"]:
+                parti += ["", f"- **{r['sezione']}.** {r['problema']}"]
+                parti += [f"  - Confermato da [{p['id_fonte']}] {p['file_fonte']}: `{_cella(p['riga_fonte'][:300])}`. "
+                          f"{p['motivazione']}" for p in r["prove"]]
 
         tel = rev.get("telemetria_ia") or {}
         if (tel.get("confidenza") or {}).get("confidenza_bassa"):

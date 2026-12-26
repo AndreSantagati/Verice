@@ -175,7 +175,7 @@ def test_le_architetture_non_ibride_non_cambiano():
 # ── categorie dei vestiti ─────────────────────────────────────────────────────
 
 BASE = {"id": "prova", "nome": "Prova", "descrizione": "x", "versione": "0.1.0", "fascia_minima": "T1",
-        "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "chat"}
+        "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "chat"}
 
 
 @pytest.mark.parametrize("valore", ["", "  ", " Spazi", 3, None, "x" * 25])

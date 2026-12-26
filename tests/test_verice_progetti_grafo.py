@@ -368,7 +368,7 @@ def test_cartella_spostata_dopo_creazione_e_vestito_escluso(tmp_path):
     d.mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps({
         "id": "isolato", "nome": "Isolato", "descrizione": "prova", "versione": "0.1.0",
-        "fascia_minima": "T1", "richiede_docker": False, "tipo_input": "chat",
+        "fascia_minima": "T1", "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat",
         "compito_hardware": "chat",
     }), encoding="utf-8")
     (d / "plugin.py").write_text(

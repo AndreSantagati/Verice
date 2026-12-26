@@ -284,6 +284,7 @@ def test_server_pagina_senza_risorse_esterne(tmp_path):
         assert esterno not in tutto
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_server_stato_e_conversazioni(tmp_path):
     c = _app(tmp_path)
     s = c.get("/api/stato").json()

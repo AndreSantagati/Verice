@@ -1,11 +1,12 @@
 {
   "versione": 1,
-  "aggiornato_il": "2026-12-16",
-  "nota": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato. Sessione del 12-14/12/2026 (M5 Pro, 24 GiB unificati, Ollama locale): i profili per scheda restano questi, confermati sia dai benchmark pubblici (Gemma 4 12B IFEval 97,2% e LiveCodeBench 72,0%; Qwen 3.5 9B SWE-bench 50-51,2% e BFCL 62,8%; Devstral Small 2 SWE-bench 56-68%; Gemma 4 26B-A4B GPQA Diamond 82,3%) sia dalle prove dal vivo sul compito «codice» (qwen3.5:9b 9/9 test in 47,8 s contro gemma4:12b 0/1 in 225,2 s). Un modello che l'elenco di un compito non nomina NON è irraggiungibile: consiglia() lo instrada come ultimo ripiego (_prefissi_compito, 12/12). info_kv di qwen3.5:4b e qwen3.5:9b: letti da /api/show su Apple Silicon, dove i tag sono MLX (architettura qwen3_5, 32 strati, embedding 2560/4096, contesto 262144, 3,97/7,64 GB di file) e non dichiarano le teste KV; senza quelle la cache non si stima e la memoria resta «stimata grossolanamente» (1,1 x file + 1 GiB). dimensione_gb resta quella dei tag GGUF della libreria, che è la fonte dichiarata qui sopra. Dal 15/12/2026 questo file lo scrive scripts/genera_catalogo.py da scripts/sorgenti_catalogo.json: non modificarlo a mano. benchmark.punteggi = media pesata 0-100 di prove pubbliche, quasi tutte dichiarate dai produttori: serve a ordinare, non è una misura di Verice. parametri_attivi_b = parametri usati a ogni token. Misura Fase 1 del 16/12/2026 (i5-14500, 16 GB, solo CPU; docs/misure/fase1_risultati/t1.md e t1_gemma4_e4b_nudo.md): lfm3:1.7b escluso; gemma4:e4b apre chat e sicurezza_analisi sul processore, perché è il più veloce e nei testi di sicurezza il più preciso. La misura riguarda l'estrazione di dati, non la chat né la revisione dei finding: per questo EVIDENZE non cambia.",
+  "aggiornato_il": "2026-12-20",
+  "nota": "Catalogo dichiarativo dei modelli di Verice. Le preferenze sono un giudizio: sono misurate solo dove hardware.EVIDENZE lo dice. dimensione_gb = somma dei layer del manifest su registry.ollama.ai, letta il 7-8/12/2026 (GB decimali): cambia se la libreria aggiorna il tag. info_kv = chiavi di model_info (/api/show) che servono a stimare la cache KV, dai modelli installati; null se il modello non è mai stato installato qui. Compiti (8/12): sicurezza_analisi = JSON rigido, revisione dei finding, giudice; sicurezza_report = sintesi tecnica ancorata ai fatti. Le loro preferenze sono un giudizio, non misurato. Profili per scheda (11/12): chat e sicurezza_report aprono con gemma4:12b (tutto in VRAM da 12 GB in su), codice con lo specialista devstral-small-2 e poi qwen3.5:9b, sicurezza_analisi con qwen3.5:9b, rapporto con il 26B-A4B; ogni elenco finisce sui modelli T0/T1. Giudizio, non misurato. Sessione del 12-14/12/2026 (M5 Pro, 24 GiB unificati, Ollama locale): i profili per scheda restano questi, confermati sia dai benchmark pubblici (Gemma 4 12B IFEval 97,2% e LiveCodeBench 72,0%; Qwen 3.5 9B SWE-bench 50-51,2% e BFCL 62,8%; Devstral Small 2 SWE-bench 56-68%; Gemma 4 26B-A4B GPQA Diamond 82,3%) sia dalle prove dal vivo sul compito «codice» (qwen3.5:9b 9/9 test in 47,8 s contro gemma4:12b 0/1 in 225,2 s). Un modello che l'elenco di un compito non nomina NON è irraggiungibile: consiglia() lo instrada come ultimo ripiego (_prefissi_compito, 12/12). info_kv di qwen3.5:4b e qwen3.5:9b: letti da /api/show su Apple Silicon, dove i tag sono MLX (architettura qwen3_5, 32 strati, embedding 2560/4096, contesto 262144, 3,97/7,64 GB di file) e non dichiarano le teste KV; senza quelle la cache non si stima e la memoria resta «stimata grossolanamente» (1,1 x file + 1 GiB). dimensione_gb resta quella dei tag GGUF della libreria, che è la fonte dichiarata qui sopra. Dal 15/12/2026 questo file lo scrive scripts/genera_catalogo.py da scripts/sorgenti_catalogo.json: non modificarlo a mano. benchmark.punteggi = media pesata 0-100 di prove pubbliche, quasi tutte dichiarate dai produttori: serve a ordinare, non è una misura di Verice. parametri_attivi_b = parametri usati a ogni token. Chiavi expert_* di info_kv (18/12/2026): servono a stimare quanta parte di un MoE può stare in RAM; gemma4:26b e gpt-oss da /api/show, qwen3.6:35b dal config.json di Qwen/Qwen3.6-35B-A3B; info_kv di qwen3-coder-next dall'intestazione del GGUF della libreria (20/12/2026), dove gli esperti pesano 46,7 GiB e il resto 1,5. Dal 20/12/2026 l'ordine dell'autore è un'indicazione che i benchmark possono superare, salvo dove EVIDENZE ha almeno 3 esecuzioni riuscite. Misura Fase 1 del 16/12/2026 (i5-14500, 16 GB, solo CPU; docs/misure/fase1_risultati/t1.md e t1_gemma4_e4b_nudo.md): lfm3:1.7b escluso; gemma4:e4b apre chat e sicurezza_analisi sul processore, perché è il più veloce e nei testi di sicurezza il più preciso. La misura riguarda l'estrazione di dati, non la chat né la revisione dei finding: per questo EVIDENZE non cambia.",
   "fonti_benchmark": [
     {"nome": "LiveBench", "url": "https://livebench.ai/"},
     {"nome": "ExtractBench"},
     {"nome": "rapporto tecnico Gemma 4"},
+    {"nome": "rapporto tecnico Qwen3-Coder-Next"},
     {"nome": "scheda di Qwen 3.5"},
     {"nome": "scheda di Qwen 3.8"},
     {"nome": "scheda ufficiale"}
@@ -103,6 +104,9 @@
       "info_kv": {
         "general.architecture": "gemma4",
         "gemma4.block_count": 30,
+        "gemma4.expert_count": 128,
+        "gemma4.expert_used_count": 8,
+        "gemma4.expert_feed_forward_length": 704,
         "gemma4.attention.head_count": 16,
         "gemma4.attention.head_count_kv": [8, 8, 8, 8, 8, 2],
         "gemma4.attention.key_length": 512,
@@ -205,6 +209,9 @@
       "info_kv": {
         "general.architecture": "gptoss",
         "gptoss.block_count": 24,
+        "gptoss.expert_count": 32,
+        "gptoss.expert_used_count": 4,
+        "gptoss.feed_forward_length": 2880,
         "gptoss.attention.head_count": 64,
         "gptoss.attention.head_count_kv": 8,
         "gptoss.attention.key_length": 64,
@@ -565,6 +572,9 @@
       "info_kv": {
         "general.architecture": "qwen35moe",
         "qwen35moe.block_count": 41,
+        "qwen35moe.expert_count": 256,
+        "qwen35moe.expert_used_count": 8,
+        "qwen35moe.expert_feed_forward_length": 512,
         "qwen35moe.context_length": 262144,
         "qwen35moe.embedding_length": 2048,
         "qwen35moe.attention.head_count": 16,
@@ -588,15 +598,58 @@
           "swe_bench": {"valore": 73.4, "fonte": "scheda ufficiale"}
         }
       }
+    },
+    {
+      "tag": "qwen3-coder-next:q4_K_M",
+      "motivo": "Specializzato nel codice, per i computer con molta RAM. Non ancora provato con Verice.",
+      "prefisso": "qwen3-coder-next",
+      "famiglia": "Qwen3-Coder-Next",
+      "nome": "Qwen3-Coder-Next 80B-A3B",
+      "dimensione_gb": 51.74,
+      "descrizione": "Mixture of experts per il codice: 3B parametri attivi su 80B. Con una scheda video da almeno 12 GB e 64 GB di RAM gira tenendo gli esperti nella RAM (stima). Non misurato con Verice.",
+      "ruoli": ["codice", "T3"],
+      "misto_ammesso_interattivo": false,
+      "fascia_minima": "T3",
+      "parametri_b": 79.7,
+      "parametri_attivi_b": 3.0,
+      "info_kv": {
+        "general.architecture": "qwen3next",
+        "qwen3next.block_count": 48,
+        "qwen3next.expert_count": 512,
+        "qwen3next.expert_used_count": 10,
+        "qwen3next.expert_feed_forward_length": 512,
+        "qwen3next.context_length": 262144,
+        "qwen3next.embedding_length": 2048,
+        "qwen3next.attention.head_count": 16,
+        "qwen3next.attention.head_count_kv": 2,
+        "qwen3next.attention.key_length": 256,
+        "qwen3next.attention.value_length": 256,
+        "qwen3next.full_attention_interval": 4,
+        "qwen3next.ssm.conv_kernel": 4,
+        "qwen3next.ssm.group_count": 16,
+        "qwen3next.ssm.inner_size": 4096,
+        "qwen3next.ssm.state_size": 128
+      },
+      "benchmark": {
+        "punteggi": {"rapporto": 60.3, "codice": 63.6, "chat": 62.7, "sicurezza_analisi": 57.0, "sicurezza_report": 60.3},
+        "confidenza": 1.0,
+        "misure": {
+          "evalplus": {"valore": 86.56, "fonte": "rapporto tecnico Qwen3-Coder-Next"},
+          "livecodebench": {"valore": 58.93, "fonte": "rapporto tecnico Qwen3-Coder-Next"},
+          "mmlu_pro": {"valore": 80.52, "fonte": "rapporto tecnico Qwen3-Coder-Next"},
+          "gpqa": {"valore": 74.49, "fonte": "rapporto tecnico Qwen3-Coder-Next"},
+          "swe_bench": {"valore": 70.6, "fonte": "rapporto tecnico Qwen3-Coder-Next"}
+        }
+      }
     }
   ],
   "preferenze": {
     "rapporto": [
       "gemma4:26b-a4b",
+      "qwen3.5:9b",
       "qwen3.8:27b",
       "qwen3.6:35b",
       "gemma4:12b",
-      "qwen3.5:9b",
       "granite4.2:8b",
       "gemma4:e4b",
       "qwen3.5:4b",
@@ -613,6 +666,7 @@
       "qwen3.5:9b",
       "gemma4:26b-a4b",
       "gemma4:12b",
+      "qwen3-coder-next",
       "granite4.2:8b",
       "granite4.2:3b",
       "qwen3.5:4b",
@@ -620,17 +674,17 @@
       "gemma4:e2b"
     ],
     "chat": [
-      "gemma4:12b",
       "gemma4:31b",
+      "gemma4:12b",
+      "gemma4:26b-a4b",
       "qwen3.8:27b",
       "qwen3.6:27b",
-      "gemma4:26b-a4b",
       "qwen3.5:9b",
       "granite4.2:8b",
-      "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
       "gemma4:e4b",
-      "granite4.2:3b",
+      "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
       "qwen3.5:4b",
+      "granite4.2:3b",
       "qwen3.5:2b",
       "gemma4:e2b"
     ],
@@ -638,8 +692,8 @@
       "qwen3.5:9b",
       "qwen3.8:27b",
       "gemma4:26b-a4b",
-      "qwen3.6:35b",
       "gemma4:12b",
+      "qwen3.6:35b",
       "granite4.2:8b",
       "gemma4:e4b",
       "qwen3.5:4b",
@@ -648,14 +702,14 @@
       "gemma4:e2b"
     ],
     "sicurezza_report": [
-      "gemma4:12b",
-      "qwen3.8:27b",
       "gemma4:26b-a4b",
       "qwen3.5:9b",
+      "qwen3.8:27b",
       "gemma4:31b",
+      "gemma4:12b",
       "granite4.2:8b",
-      "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
       "gemma4:e4b",
+      "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
       "qwen3.5:4b",
       "granite4.2:3b",
       "qwen3.5:2b",

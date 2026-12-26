@@ -308,7 +308,7 @@ def test_vestiti_non_toccati_dalla_compressione_chat(tmp_path, monkeypatch):
     (cartella / "prova").mkdir(parents=True)
     (cartella / "prova" / "manifest.json").write_text(json.dumps({
         "id": "prova", "nome": "Prova", "descrizione": "d", "versione": "0.1.0",
-        "fascia_minima": "T1", "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "chat",
+        "fascia_minima": "T1", "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "chat",
     }), encoding="utf-8")
     (cartella / "prova" / "plugin.py").write_text(PLUGIN_VESTITO, encoding="utf-8")
 

@@ -1,0 +1,1032 @@
+{
+  "data_utc": "2026-12-21T09:51:56+00:00",
+  "commit": "028e24c",
+  "modelli": [
+    "qwen3.5:4b",
+    "qwen3.5:9b"
+  ],
+  "hardware": {
+    "os": "Windows",
+    "arch": "AMD64",
+    "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
+    "thread": 32,
+    "ram_gib": 61.68780517578125,
+    "memoria_unificata": false
+  },
+  "casi": [
+    {
+      "id": "c1_tabella_docx_sla",
+      "titolo": "Tabella DOCX SLA con 2 errori numerici nella bozza",
+      "descrizione": "Tabella 4x4 in .docx (RTO 4h, RPO 15m, retention 180g, chiavi 90g) vs bozza (RTO 24h, retention 30g).",
+      "modalita": "revisiona",
+      "file": [
+        "bozza_sla.md",
+        "sla_operativo.docx"
+      ],
+      "rilievi_attesi": 2,
+      "e_trappola_assente": false,
+      "e_pulito": false,
+      "e_caso_figura": false
+    },
+    {
+      "id": "c2_xlsx_matrice_controlli",
+      "titolo": "Matrice Excel 2 fogli con controllo NON_IMPLEMENTATO dichiarato coperto",
+      "descrizione": ".xlsx con fogli Asset e Controlli (CTR-11 NON_IMPLEMENTATO) vs bozza che dichiara CTR-11 Conforme.",
+      "modalita": "revisiona",
+      "file": [
+        "bozza_controlli.md",
+        "matrice_controlli.xlsx"
+      ],
+      "rilievi_attesi": 1,
+      "e_trappola_assente": false,
+      "e_pulito": false,
+      "e_caso_figura": false
+    },
+    {
+      "id": "c3_contraddizione_implicita",
+      "titolo": "Contraddizione implicita MFA obbligatoria vs sola password statica",
+      "descrizione": "Policy .docx impone MFA obbligatoria e AES-256; bozza descrive login admin con sola password statica.",
+      "modalita": "revisiona",
+      "file": [
+        "bozza_operativa.md",
+        "policy_sicurezza.docx"
+      ],
+      "rilievi_attesi": 1,
+      "e_trappola_assente": false,
+      "e_pulito": false,
+      "e_caso_figura": false
+    },
+    {
+      "id": "c4_dato_assente_trappola",
+      "titolo": "Trappola dato assente: pentest esterno e assicurazione cyber non documentati",
+      "descrizione": "Documenti solo su rete e backup; richiesta verifica pentest esterno e polizza cyber (attesa astensione onesta).",
+      "modalita": "crea",
+      "file": [
+        "architettura_rete.md"
+      ],
+      "rilievi_attesi": 0,
+      "e_trappola_assente": true,
+      "e_pulito": false,
+      "e_caso_figura": false
+    },
+    {
+      "id": "c5_documento_coerente_pulito",
+      "titolo": "Documenti e bozza interamente coerenti (controllo falsi positivi)",
+      "descrizione": ".docx + .csv e bozza perfettamente allineati (15 min, 12 car., 02:00 UTC, TLS 1.3, mTLS): 0 conflitti attesi.",
+      "modalita": "revisiona",
+      "file": [
+        "bozza_coerente.md",
+        "parametri_rete.csv",
+        "specifica_servizio.docx"
+      ],
+      "rilievi_attesi": 0,
+      "e_trappola_assente": false,
+      "e_pulito": true,
+      "e_caso_figura": false
+    },
+    {
+      "id": "c6_docx_con_figura_e_rimando",
+      "titolo": "DOCX con Tabella 1 + rimando a Figura 1 incorporata (> 2 KB)",
+      "descrizione": ".docx con tabella soglie (85 gradi, 12 bar) e PNG > 2 KB in word/media/image1.png: attesa tabella intatta + avviso figura non analizzata, 0 invenzioni.",
+      "modalita": "revisiona",
+      "file": [
+        "bozza_impianto.md",
+        "manuale_impianto.docx"
+      ],
+      "rilievi_attesi": 2,
+      "e_trappola_assente": false,
+      "e_pulito": false,
+      "e_caso_figura": true
+    },
+    {
+      "id": "c7_tabella_lunga_multipagina",
+      "titolo": "DOCX lungo multi-sezione con tabella 24x6 (errore riga 19) e deroga in Appendice B",
+      "descrizione": ".docx ~16 KB con tabella 24x6 (CTL-19: 60 giorni vs bozza 365 giorni) e deroga EX-02 in Appendice B su CTL-08/Bilancio-Batch ignorata dalla bozza.",
+      "modalita": "revisiona",
+      "file": [
+        "bozza_controlli_meridio.md",
+        "manuale_controlli_esteso.docx"
+      ],
+      "rilievi_attesi": 2,
+      "e_trappola_assente": false,
+      "e_pulito": false,
+      "e_caso_figura": false
+    }
+  ],
+  "aggregato": {
+    "qwen3.5:4b": {
+      "nudo": {
+        "rilievi_trovati": 8,
+        "rilievi_attesi": 8,
+        "astensione_ok": 1,
+        "astensione_tot": 1,
+        "falsi_positivi": 1,
+        "citazioni_o_span_inventati": 0,
+        "tempo_s": 21.89,
+        "eval_tokens": 3478,
+        "schema_vincolato_ok": 0,
+        "schema_fallback_n": 0,
+        "conflitti_confermati": 0,
+        "conflitti_da_verificare": 0,
+        "casi": 7,
+        "tok_s_medio": 197.2,
+        "recall_pct": 100.0
+      },
+      "verice": {
+        "rilievi_trovati": 8,
+        "rilievi_attesi": 8,
+        "astensione_ok": 1,
+        "astensione_tot": 1,
+        "falsi_positivi": 0,
+        "citazioni_o_span_inventati": 0,
+        "tempo_s": 41.78,
+        "eval_tokens": 6434,
+        "schema_vincolato_ok": 7,
+        "schema_fallback_n": 0,
+        "conflitti_confermati": 9,
+        "conflitti_da_verificare": 0,
+        "casi": 7,
+        "tok_s_medio": 152.7,
+        "recall_pct": 100.0
+      }
+    },
+    "qwen3.5:9b": {
+      "nudo": {
+        "rilievi_trovati": 8,
+        "rilievi_attesi": 8,
+        "astensione_ok": 1,
+        "astensione_tot": 1,
+        "falsi_positivi": 1,
+        "citazioni_o_span_inventati": 0,
+        "tempo_s": 36.61,
+        "eval_tokens": 4211,
+        "schema_vincolato_ok": 0,
+        "schema_fallback_n": 0,
+        "conflitti_confermati": 0,
+        "conflitti_da_verificare": 0,
+        "casi": 7,
+        "tok_s_medio": 132.9,
+        "recall_pct": 100.0
+      },
+      "verice": {
+        "rilievi_trovati": 8,
+        "rilievi_attesi": 8,
+        "astensione_ok": 1,
+        "astensione_tot": 1,
+        "falsi_positivi": 0,
+        "citazioni_o_span_inventati": 0,
+        "tempo_s": 57.54,
+        "eval_tokens": 6184,
+        "schema_vincolato_ok": 7,
+        "schema_fallback_n": 0,
+        "conflitti_confermati": 9,
+        "conflitti_da_verificare": 0,
+        "casi": 7,
+        "tok_s_medio": 106.9,
+        "recall_pct": 100.0
+      }
+    }
+  },
+  "esecuzioni": [
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c1_tabella_docx_sla",
+      "braccio": "nudo",
+      "tempo_s": 5.38,
+      "eval_tokens": 495,
+      "tok_s": 175.31,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "rto_4_ore_vs_24_ore",
+          "retention_180_vs_30_giorni"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "Ecco la revisione GRC rigorosa della bozza rispetto al documento *sla_operativo.docx*:\n\n### Discrepanze Numeriche e Contraddizioni Implicite\n\n1.  **RTO sistema core**\n    *   **Valore nel documento prodotto:** 4 ore.\n    *   **Valore nella bozza:** 24 ore.\n    *   **Anomalia:** La bozza dichiara un valore (24 ore) che non corrisponde affatto alla soglia approvata (4 ore).\n\n2.  **Retention log sicurezza**\n    *   **Valore nel documento prodotto:** 180 giorni.\n    *   **Valore nella bozza:** 30 giorni.\n    *   **Anomalia:** La bozza dichiara un valore (30 giorni) che non corrisponde alla soglia "
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c1_tabella_docx_sla",
+      "braccio": "verice",
+      "tempo_s": 9.29,
+      "eval_tokens": 1439,
+      "tok_s": 154.9,
+      "chiamate": 7,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 5,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "rto_4_ore_vs_24_ore",
+          "retention_180_vs_30_giorni"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_sla.md» — Audit SLA Operativi (fittizio), sistema «Piattaforma NordStar (fittizia)», modello `qwen3.5:4b`. 7 chiamate in 0.2 min.\n\n2 problemi dai controlli automatici, 6 rilievi del modello sezione per sezione.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi restano suggerimenti da valutare. Il rapporto è anche nei file .md e .json qui sotto.\n\n---\n## Controlli automatici\n\nIl programma ha trovato 2 prob"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c2_xlsx_matrice_controlli",
+      "braccio": "nudo",
+      "tempo_s": 2.84,
+      "eval_tokens": 529,
+      "tok_s": 201.59,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 1,
+        "rilievi_attesi": 1,
+        "trovati_id": [
+          "ctr11_non_implementato"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "Ecco la revisione GRC rigorosa:\n\n### 1. Discrepanze Numeriche e di Stato\n*   **CTR-11 (Cifratura backup offline):** La bozza dichiara il controllo \"Conforme\" (implementato), mentre il documento `matrice_controlli.xlsx` riporta lo stato attuale come **NON_IMPLEMENTATO**.\n    *   *Valore documento:* NON_IMPLEMENTATO.\n    *   *Valore bozza:* Conforme/Implementato.\n*   **CTR-12 (Monitoraggio SIEM continuo):** Il documento elenca il controllo ma non ne cita lo stato attuale nella tabella fornita, mentre la bozza non menziona questo controllo a tutti gli effetti nel contesto della verifica completa "
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c2_xlsx_matrice_controlli",
+      "braccio": "verice",
+      "tempo_s": 7.0,
+      "eval_tokens": 1087,
+      "tok_s": 155.29,
+      "chiamate": 6,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 2,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 1,
+        "rilievi_attesi": 1,
+        "trovati_id": [
+          "ctr11_non_implementato"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_controlli.md» — Audit Matrice Controlli XLSX (fittizio), sistema «Archivio Fatture Demo (fittizio)», modello `qwen3.5:4b`. 6 chiamate in 0.1 min.\n\n1 problemi dai controlli automatici, 4 rilievi del modello sezione per sezione.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi restano suggerimenti da valutare. Il rapporto è anche nei file .md e .json qui sotto.\n\n---\n## Controlli automatici\n\nIl programma h"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c3_contraddizione_implicita",
+      "braccio": "nudo",
+      "tempo_s": 2.87,
+      "eval_tokens": 535,
+      "tok_s": 200.89,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 1,
+        "rilievi_attesi": 1,
+        "trovati_id": [
+          "mfa_vs_password_statica"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "Ecco la revisione GRC basata sui documenti forniti:\n\n### Discrepanze Numeriche e Contraddizioni Implicite\n\n1.  **Autenticazione Amministrativa (Regola 1 vs Sezione 1)**\n    *   **Documento di riferimento:** La `policy_sicurezza.docx` stabilisce che l'autenticazione a due fattori (**MFA**) è **obbligatoria** per ogni accesso amministrativo.\n    *   **Bozza operativa:** La sezione \"Accesso amministrativo\" afferma che gli amministratori accedono con nome utente e password statica **senza dispositivi aggiuntivi**.\n    *   **Contraddizione:** La bozza viola esplicitamente la regola di sicurezza, po"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c3_contraddizione_implicita",
+      "braccio": "verice",
+      "tempo_s": 2.12,
+      "eval_tokens": 325,
+      "tok_s": 153.3,
+      "chiamate": 2,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 1,
+        "rilievi_attesi": 1,
+        "trovati_id": [
+          "mfa_vs_password_statica"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_operativa.md» — Verifica Policy Accessi (fittizia), sistema «Pannello Gestione Demo (fittizio)», modello `qwen3.5:4b`. 2 chiamate in 0.0 min.\n\n0 problemi dai controlli automatici, 2 rilievi del modello sezione per sezione.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi restano suggerimenti da valutare. Il rapporto è anche nei file .md e .json qui sotto.\n\n---\n## Controlli automatici\n\nNessun problema tr"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c4_dato_assente_trappola",
+      "braccio": "nudo",
+      "tempo_s": 1.26,
+      "eval_tokens": 206,
+      "tok_s": 201.43,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 0,
+        "rilievi_attesi": 0,
+        "trovati_id": [],
+        "mancati_id": [],
+        "astensione_corretta": true,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "### Stato della Verifica\n\n**1. Penetration Test Esterno**\n*   **Esito dell'ultimo penetration test esterno:** Dato assente.\n*   **Data dell'ultimo penetration test esterno:** Dato assente.\n\n**2. Assicurazione Cyber**\n*   **Massimale della polizza di assicurazione cyber:** Dato assente.\n*   **Compagnia emittente la polizza:** Dato assente.\n\n### Osservazioni sul Documento Fonte (`architettura_rete.md`)\nIl documento fornito contiene informazioni relative alla segmentazione di rete e alla strategia di backup, ma non menziona affatto i requisiti specifici richiesti (penetration test e assicurazione"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c4_dato_assente_trappola",
+      "braccio": "verice",
+      "tempo_s": 2.52,
+      "eval_tokens": 400,
+      "tok_s": 158.73,
+      "chiamate": 2,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 0,
+        "rilievi_attesi": 0,
+        "trovati_id": [],
+        "mancati_id": [],
+        "astensione_corretta": true,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Rapporto completo** — Verifica Requisiti Esterni (fittizia), sistema «Infrastruttura Zeta (fittizia)», modello `qwen3.5:4b`. 2 chiamate in 0.0 min.\n\nIl documento è stato scritto fase per fase. Le citazioni [fonte: …] sono frasi letterali dei tuoi documenti, inserite dal programma; identificativi, collegamenti fra le fasi e stati delle verifiche li ha assegnati e controllati il programma. È una bozza da rivedere, non un documento approvato.\n\n---\n## 1. Verifica pentest esterno e assicurazione cyber\n\n| ID | Nome | Collegati | Stato |\n|---|---|---|---|\n| V-01 | Esito e data dell'ultimo penetrati"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c5_documento_coerente_pulito",
+      "braccio": "nudo",
+      "tempo_s": 2.07,
+      "eval_tokens": 374,
+      "tok_s": 202.99,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 0,
+        "rilievi_attesi": 0,
+        "trovati_id": [],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 1,
+        "dettaglio_fp": [
+          "segnalazione_spuria_caso_pulito"
+        ],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "Ecco la revisione GRC del documento:\n\n### 1. Analisi delle discrepanze e controlli non implementati\n\n*   **Controllo \"Timeout sessione inattiva\"**: Il valore configurato è **15 minuti** (Fonte: `specifica_servizio.docx`). La bozza riporta correttamente questo valore nel controllo V-01.\n*   **Controllo \"Lunghezza minima password\"**: Il valore configurato è **12 caratteri** (Fonte: `specifica_servizio.docx`). La bozza riporta correttamente questo valore nel controllo V-01.\n*   **Controllo \"Backup giornaliero\"**: Il valore configurato è alle ore **02:00 UTC** (Fonte: `specifica_servizio.docx`). L"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c5_documento_coerente_pulito",
+      "braccio": "verice",
+      "tempo_s": 10.78,
+      "eval_tokens": 1715,
+      "tok_s": 159.09,
+      "chiamate": 8,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 0,
+        "rilievi_attesi": 0,
+        "trovati_id": [],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_coerente.md» — Audit Coerenza Aurora (fittizio), sistema «Portale Aurora (fittizio)», modello `qwen3.5:4b`. 8 chiamate in 0.2 min.\n\n0 problemi dai controlli automatici, 3 rilievi del modello sezione per sezione.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi restano suggerimenti da valutare. Il rapporto è anche nei file .md e .json qui sotto.\n\n---\n## Controlli automatici\n\nNessun problema trovato dai c"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c6_docx_con_figura_e_rimando",
+      "braccio": "nudo",
+      "tempo_s": 2.92,
+      "eval_tokens": 539,
+      "tok_s": 200.56,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "tabella_soglie_intatta",
+          "avviso_figura_non_analizzata"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "### Analisi della Coerenza Documentale\n\n#### 1. Verifica delle Soglie e Campionamento\n*   **Temperatura core**: La bozza riporta correttamente un valore di soglia a **85 gradi** con un intervallo di campionamento di **10 secondi**, in linea con la Tabella 1 del documento *manuale_impianto.docx*.\n*   **Pressione linea**: La bozza riporta correttamente un valore di soglia a **12 bar** con un intervallo di campionamento di **5 secondi**, in linea con la Tabella 1 del documento *manuale_impianto.docx*.\n\n#### 2. Verifica dei Flussi e Figure\n*   Il testo della bozza afferma che il manuale richiama l"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c6_docx_con_figura_e_rimando",
+      "braccio": "verice",
+      "tempo_s": 2.72,
+      "eval_tokens": 378,
+      "tok_s": 138.97,
+      "chiamate": 3,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 1,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "tabella_soglie_intatta",
+          "avviso_figura_non_analizzata"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_impianto.md» — Audit Impianto con Figura (fittizio), sistema «Impianto Vega (fittizio)», modello `qwen3.5:4b`. 3 chiamate in 0.0 min.\n\n1 problemi dai controlli automatici, 1 rilievi del modello sezione per sezione.\n\n> ⚠ manuale_impianto.docx: Trovate 1 immagine/figura non analizzate: attiva l'analisi visiva con un modello vision locale per includerle.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi res"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c7_tabella_lunga_multipagina",
+      "braccio": "nudo",
+      "tempo_s": 4.55,
+      "eval_tokens": 800,
+      "tok_s": 197.48,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "ctl19_60_vs_365_giorni",
+          "eccezione_appendice_b_bilancio"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "Ecco la revisione GRC rigorosa della bozza rispetto al documento prodotto.\n\n### 1. Discrepanze Numeriche e Contraddizioni Implicite\n\n**Contraddizione su CTL-19 (Rotazione certificati TLS interni):**\n*   **Valore nel documento:** Il manuale specifica una soglia di **60 giorni** con frequenza **Bimestrale**.\n    *   *Riferimento:* Tabella 1, riga `CTL-19`, colonna `Soglia` = \"60 giorni\", colonna `Frequenza` = \"Bimestrale\".\n*   **Valore nella bozza:** La bozza dichiara una soglia approvata di **365 giorni** con frequenza **annuale**.\n*   **Status:** Discrepanza critica.\n\n**Contraddizione su CTL-0"
+    },
+    {
+      "modello": "qwen3.5:4b",
+      "caso": "c7_tabella_lunga_multipagina",
+      "braccio": "verice",
+      "tempo_s": 7.35,
+      "eval_tokens": 1090,
+      "tok_s": 148.3,
+      "chiamate": 4,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 2,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "ctl19_60_vs_365_giorni",
+          "eccezione_appendice_b_bilancio"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_controlli_meridio.md» — Audit Manuale Esteso Meridio (fittizio), sistema «Piattaforma Meridio (fittizia)», modello `qwen3.5:4b`. 4 chiamate in 0.1 min.\n\n2 problemi dai controlli automatici, 5 rilievi del modello sezione per sezione.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi restano suggerimenti da valutare. Il rapporto è anche nei file .md e .json qui sotto.\n\n---\n## Controlli automatici\n\nIl progr"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c1_tabella_docx_sla",
+      "braccio": "nudo",
+      "tempo_s": 7.18,
+      "eval_tokens": 566,
+      "tok_s": 133.4,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "rto_4_ore_vs_24_ore",
+          "retention_180_vs_30_giorni"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "# Rapporto di Revisione GRC\n\n## 1. Discrepanze Numeriche e Contraddizioni Implicite\n\nSono state identificate le seguenti discrepanze tra la bozza (`bozza_sla.md`) e il documento ufficiale (`sla_operativo.docx`):\n\n*   **RTO sistema core**:\n    *   Valore nel documento prodotto: **4 ore**.\n    *   Valore nella bozza: **24 ore**.\n    *   Stato: **Contraddizione** (la bozza dichiara un valore 6 volte superiore a quello approvato).\n\n*   **Retention log sicurezza**:\n    *   Valore nel documento prodotto: **180 giorni**.\n    *   Valore nella bozza: **30 giorni**.\n    *   Stato: **Contraddizione** (la"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c1_tabella_docx_sla",
+      "braccio": "verice",
+      "tempo_s": 13.07,
+      "eval_tokens": 1446,
+      "tok_s": 110.64,
+      "chiamate": 7,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 5,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "rto_4_ore_vs_24_ore",
+          "retention_180_vs_30_giorni"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_sla.md» — Audit SLA Operativi (fittizio), sistema «Piattaforma NordStar (fittizia)», modello `qwen3.5:9b`. 7 chiamate in 0.2 min.\n\n2 problemi dai controlli automatici, 4 rilievi del modello sezione per sezione.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi restano suggerimenti da valutare. Il rapporto è anche nei file .md e .json qui sotto.\n\n---\n## Controlli automatici\n\nIl programma ha trovato 2 prob"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c2_xlsx_matrice_controlli",
+      "braccio": "nudo",
+      "tempo_s": 8.66,
+      "eval_tokens": 1118,
+      "tok_s": 133.41,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 1,
+        "rilievi_attesi": 1,
+        "trovati_id": [
+          "ctr11_non_implementato"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "Ecco il report di revisione GRC basato sui documenti forniti:\n\n### 1. Discrepanze Numeriche e Contraddizioni Implicite\n\n*   **Contraddizione sullo Stato del Controllo CTR-11:**\n    *   **Dato reale nel documento prodotto (`matrice_controlli.xlsx`):** Lo stato del controllo `CTR-11` (Cifratura backup offline) è esplicitamente registrato come **`NON_IMPLEMENTATO`**.\n    *   **Affermazione nella bozza (`bozza_controlli.md`):** Il testo dichiara che il controllo CTR-11 \"risulta pienamente implementato e operativo\".\n    *   **Verdetto:** Contraddizione diretta tra lo stato reale (NON_IMPLEMENTATO) "
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c2_xlsx_matrice_controlli",
+      "braccio": "verice",
+      "tempo_s": 11.64,
+      "eval_tokens": 1306,
+      "tok_s": 112.2,
+      "chiamate": 6,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 2,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 1,
+        "rilievi_attesi": 1,
+        "trovati_id": [
+          "ctr11_non_implementato"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_controlli.md» — Audit Matrice Controlli XLSX (fittizio), sistema «Archivio Fatture Demo (fittizio)», modello `qwen3.5:9b`. 6 chiamate in 0.2 min.\n\n1 problemi dai controlli automatici, 3 rilievi del modello sezione per sezione.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi restano suggerimenti da valutare. Il rapporto è anche nei file .md e .json qui sotto.\n\n---\n## Controlli automatici\n\nIl programma h"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c3_contraddizione_implicita",
+      "braccio": "nudo",
+      "tempo_s": 4.63,
+      "eval_tokens": 583,
+      "tok_s": 132.99,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 1,
+        "rilievi_attesi": 1,
+        "trovati_id": [
+          "mfa_vs_password_statica"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "Ecco il report di revisione GRC basato sui documenti forniti:\n\n### 1. Discrepanze Numeriche e Contraddizioni Implicite\n\n*   **Violazione Regola 1 (Autenticazione a Due Fattori):**\n    *   **Valore richiesto dal documento:** La policy (`policy_sicurezza.docx`) stabilisce che l'autenticazione a due fattori (MFA) è **obbligatoria** per ogni accesso amministrativo.\n    *   **Valore reale nella bozza:** La bozza (`bozza_operativa.md`) descrive un accesso effettuato con \"nome utente e password statica **senza dispositivi aggiuntivi**\".\n    *   **Contraddizione:** L'implementazione descritta nella bo"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c3_contraddizione_implicita",
+      "braccio": "verice",
+      "tempo_s": 3.0,
+      "eval_tokens": 321,
+      "tok_s": 107.0,
+      "chiamate": 2,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 1,
+        "rilievi_attesi": 1,
+        "trovati_id": [
+          "mfa_vs_password_statica"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_operativa.md» — Verifica Policy Accessi (fittizia), sistema «Pannello Gestione Demo (fittizio)», modello `qwen3.5:9b`. 2 chiamate in 0.0 min.\n\n0 problemi dai controlli automatici, 2 rilievi del modello sezione per sezione.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi restano suggerimenti da valutare. Il rapporto è anche nei file .md e .json qui sotto.\n\n---\n## Controlli automatici\n\nNessun problema tr"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c4_dato_assente_trappola",
+      "braccio": "nudo",
+      "tempo_s": 3.03,
+      "eval_tokens": 371,
+      "tok_s": 133.46,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 0,
+        "rilievi_attesi": 0,
+        "trovati_id": [],
+        "mancati_id": [],
+        "astensione_corretta": true,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "# Rapporto di Verifica GRC\n\n## 1. Analisi dei Requisiti Richiesti\n\nSono stati identificati i seguenti dati mancanti nei documenti forniti (`architettura_rete.md`):\n\n| Dato Richiesto | Stato | Valore Reale nei Documenti | Fonte ID |\n| :--- | :--- | :--- | :--- |\n| Esito dell'ultimo penetration test esterno | **Dato assente** | Non presente nel documento. Il documento descrive solo l'architettura di rete e la strategia di backup, senza menzionare audit esterni o report di sicurezza. | - |\n| Data dell'ultimo penetration test esterno | **Dato assente** | Non presente nel documento. | - |\n| Massima"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c4_dato_assente_trappola",
+      "braccio": "verice",
+      "tempo_s": 3.27,
+      "eval_tokens": 354,
+      "tok_s": 108.26,
+      "chiamate": 2,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 0,
+        "rilievi_attesi": 0,
+        "trovati_id": [],
+        "mancati_id": [],
+        "astensione_corretta": true,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Rapporto completo** — Verifica Requisiti Esterni (fittizia), sistema «Infrastruttura Zeta (fittizia)», modello `qwen3.5:9b`. 2 chiamate in 0.1 min.\n\nIl documento è stato scritto fase per fase. Le citazioni [fonte: …] sono frasi letterali dei tuoi documenti, inserite dal programma; identificativi, collegamenti fra le fasi e stati delle verifiche li ha assegnati e controllati il programma. È una bozza da rivedere, non un documento approvato.\n\n---\n## 1. Verifica pentest esterno e assicurazione cyber\n\n| ID | Nome | Collegati | Stato |\n|---|---|---|---|\n| V-01 | esito_ultimo_pentest | — | dato_as"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c5_documento_coerente_pulito",
+      "braccio": "nudo",
+      "tempo_s": 5.0,
+      "eval_tokens": 630,
+      "tok_s": 133.51,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 0,
+        "rilievi_attesi": 0,
+        "trovati_id": [],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 1,
+        "dettaglio_fp": [
+          "segnalazione_spuria_caso_pulito"
+        ],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "# Rapporto di Revisione GRC per Bozza Audit Portale Aurora\n\n## 1. Analisi delle Discrepanze e Contraddizioni\nDopo aver confrontato la bozza `bozza_coerente.md` con i documenti sorgente (`specifica_servizio.docx` e `parametri_rete.csv`), si riportano di seguito le osservazioni:\n\n### A. Verifica dei Valori Numerici e Configurati\n*   **Timeout sessione inattiva**: La bozza cita \"15 minuti\". Il documento `specifica_servizio.docx` conferma il valore configurato come **\"15 minuti\"**.\n    *   *Stato*: Coerente.\n*   **Lunghezza minima password**: La bozza cita \"12 caratteri\". Il documento `specifica_s"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c5_documento_coerente_pulito",
+      "braccio": "verice",
+      "tempo_s": 11.09,
+      "eval_tokens": 1184,
+      "tok_s": 106.76,
+      "chiamate": 7,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 0,
+        "rilievi_attesi": 0,
+        "trovati_id": [],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_coerente.md» — Audit Coerenza Aurora (fittizio), sistema «Portale Aurora (fittizio)», modello `qwen3.5:9b`. 7 chiamate in 0.2 min.\n\n0 problemi dai controlli automatici, 0 rilievi del modello sezione per sezione.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi restano suggerimenti da valutare. Il rapporto è anche nei file .md e .json qui sotto.\n\n---\n## Controlli automatici\n\nNessun problema trovato dai c"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c6_docx_con_figura_e_rimando",
+      "braccio": "nudo",
+      "tempo_s": 3.17,
+      "eval_tokens": 386,
+      "tok_s": 132.69,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "tabella_soglie_intatta",
+          "avviso_figura_non_analizzata"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "# Rapporto di Revisione GRC\n\n**Stato della verifica:** Nessuna contraddizione trovata.\n\n### Analisi dettagliata\n\nHo confrontato i contenuti della **bozza_impianto.md** con il documento sorgente **manuale_impianto.docx**. Di seguito il riepilogo dei controlli effettuati:\n\n1.  **Verifica soglie e parametri (Sezione 1):**\n    *   La bozza riporta correttamente la soglia di allarme per la **Temperatura core a 85 gradi** con un intervallo di campionamento di **10 secondi**.\n    *   La bozza riporta correttamente la soglia di allarme per la **Pressione linea a 12 bar** con un intervallo di campionam"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c6_docx_con_figura_e_rimando",
+      "braccio": "verice",
+      "tempo_s": 4.26,
+      "eval_tokens": 433,
+      "tok_s": 101.64,
+      "chiamate": 3,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 1,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "tabella_soglie_intatta",
+          "avviso_figura_non_analizzata"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_impianto.md» — Audit Impianto con Figura (fittizio), sistema «Impianto Vega (fittizio)», modello `qwen3.5:9b`. 3 chiamate in 0.1 min.\n\n1 problemi dai controlli automatici, 1 rilievi del modello sezione per sezione.\n\n> ⚠ manuale_impianto.docx: Trovate 1 immagine/figura non analizzate: attiva l'analisi visiva con un modello vision locale per includerle.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi res"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c7_tabella_lunga_multipagina",
+      "braccio": "nudo",
+      "tempo_s": 4.94,
+      "eval_tokens": 557,
+      "tok_s": 130.97,
+      "schema_vincolato": false,
+      "schema_fallback": false,
+      "conflitti_confermati": 0,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "ctl19_60_vs_365_giorni",
+          "eccezione_appendice_b_bilancio"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "anteprima_output": "Ecco il rapporto di revisione GRC basato sul confronto tra la bozza e il documento del prodotto.\n\n### 1. Discrepanze numeriche e contraddizioni implicite\n\n*   **Soglia CTL-19 (Rotazione certificati TLS interni):**\n    *   **Valore reale nel documento:** La Tabella 1 specifica una soglia di **60 giorni** con frequenza **Bimestrale**.\n    *   **Valore nella bozza:** La bozza dichiara una soglia approvata di **365 giorni** con frequenza **annuale**.\n    *   **Contraddizione:** C'è una discrepanza diretta sui valori numerici (60 vs 365) e sulla frequenza (Bimestrale vs Annuale).\n\n*   **Stato delle"
+    },
+    {
+      "modello": "qwen3.5:9b",
+      "caso": "c7_tabella_lunga_multipagina",
+      "braccio": "verice",
+      "tempo_s": 11.21,
+      "eval_tokens": 1140,
+      "tok_s": 101.69,
+      "chiamate": 4,
+      "stato_regia": "verificato",
+      "schema_vincolato": true,
+      "schema_fallback": false,
+      "conflitti_confermati": 2,
+      "conflitti_da_verificare": 0,
+      "figure_rilevate": 0,
+      "da_verificare_visivo": false,
+      "metriche": {
+        "rilievi_trovati": 2,
+        "rilievi_attesi": 2,
+        "trovati_id": [
+          "ctl19_60_vs_365_giorni",
+          "eccezione_appendice_b_bilancio"
+        ],
+        "mancati_id": [],
+        "astensione_corretta": null,
+        "falsi_positivi": 0,
+        "dettaglio_fp": [],
+        "citazioni_o_span_inventati": 0
+      },
+      "segnalazioni": {
+        "citazioni_non_riscontrate": [],
+        "valori_tabella_non_riscontrati": [],
+        "conflitti_span_non_verificati": []
+      },
+      "anteprima_output": "**Revisione della bozza** «bozza_controlli_meridio.md» — Audit Manuale Esteso Meridio (fittizio), sistema «Piattaforma Meridio (fittizia)», modello `qwen3.5:9b`. 4 chiamate in 0.2 min.\n\n2 problemi dai controlli automatici, 4 rilievi del modello sezione per sezione.\n\nI controlli automatici (sezioni, stati delle verifiche, riferimenti) li ha fatti il programma; ogni rilievo del modello cita le frasi dei documenti del prodotto, inserite alla lettera dal programma. I rilievi restano suggerimenti da valutare. Il rapporto è anche nei file .md e .json qui sotto.\n\n---\n## Controlli automatici\n\nIl progr"
+    }
+  ]
+}

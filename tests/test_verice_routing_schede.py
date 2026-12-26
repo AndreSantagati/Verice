@@ -77,17 +77,18 @@ def test_26b_a4b_sulla_gpu_del_mac_24_gib_a_8k(kv):
 # ---------- profili per compito ----------
 
 def test_profili_del_catalogo():
-    # L'ordine provato dall'autore resta, testa compresa; dal 15/12 il generatore del catalogo può
-    # inserirci in mezzo altri modelli (scripts/genera_catalogo.py), mai ribaltarlo.
-    provati = {
-        "chat": ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
-        "codice": ["devstral-small-2", "qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"],
-        "sicurezza_analisi": ["qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"],
-        "sicurezza_report": ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
-        "rapporto": ["gemma4:26b-a4b", "gemma4:12b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"],
+    # L'ordine relativo dei modelli indicati dall'autore. Dal 20/12 i benchmark possono superare
+    # un'indicazione che nessuna misura ripetuta sostiene (_supera in scripts/genera_catalogo.py): in
+    # rapporto e sicurezza_report il 12B è sceso, e la chat si apre con un modello che l'autore non nominava.
+    attesi = {
+        "chat": ("gemma4:31b", ["gemma4:12b", "gemma4:26b-a4b", "qwen3.5:9b", "gemma4:e4b", "qwen3.5:4b"]),
+        "codice": ("devstral-small-2", ["devstral-small-2", "qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"]),
+        "sicurezza_analisi": ("qwen3.5:9b", ["qwen3.5:9b", "gemma4:26b-a4b", "gemma4:12b", "qwen3.5:4b"]),
+        "sicurezza_report": ("gemma4:26b-a4b", ["gemma4:26b-a4b", "qwen3.5:9b", "gemma4:12b", "gemma4:e4b", "qwen3.5:4b"]),
+        "rapporto": ("gemma4:26b-a4b", ["gemma4:26b-a4b", "qwen3.5:9b", "gemma4:12b", "gemma4:e4b", "qwen3.5:4b"]),
     }
-    for compito, ordine in provati.items():
-        assert [p for p in H.PREFERENZE[compito] if p in ordine] == ordine and H.PREFERENZE[compito][0] == ordine[0]
+    for compito, (testa, ordine) in attesi.items():
+        assert [p for p in H.PREFERENZE[compito] if p in ordine] == ordine and H.PREFERENZE[compito][0] == testa
     # Ogni profilo arriva ai modelli T0/T1 e contiene il 26B (unico modello installato: vedi sotto).
     for compito, elenco in H.PREFERENZE.items():
         assert "qwen3.5:4b" in elenco and "gemma4:26b-a4b" in elenco, compito
@@ -96,7 +97,7 @@ def test_profili_del_catalogo():
 def test_pc_16_gib_ogni_compito_sceglie_il_suo_specialista():
     modelli = [_dal_catalogo(G26), _dal_catalogo(G12), _dal_catalogo(DEV, 12.6), _dal_catalogo(Q9)]
     assert _scelte(RTX_5080, modelli) == {"chat": G12, "codice": DEV, "sicurezza_analisi": Q9,
-                                          "sicurezza_report": G12, "rapporto": G26}
+                                          "sicurezza_report": G26, "rapporto": G26}
 
 
 def test_pc_16_gib_senza_devstral_il_codice_va_a_qwen_non_al_26b():
@@ -151,10 +152,10 @@ def test_solo_devstral_installato_instradato_anche_fuori_dal_codice():
 
 def test_il_ripiego_non_scavalca_mai_un_generalista_installato():
     """Lo specialista del codice e il modello fuori preferenze restano in fondo: con un
-    generalista installato l'ordine delle schede non cambia."""
+    generalista installato le schede scelgono fra i generalisti."""
     modelli = [_dal_catalogo(DEV, 12.6), _dal_catalogo(GPT_OSS), _dal_catalogo(G12), _dal_catalogo(Q9)]
     assert _scelte(RTX_5080, modelli) == {"chat": G12, "codice": DEV, "sicurezza_analisi": Q9,
-                                          "sicurezza_report": G12, "rapporto": G12}
+                                          "sicurezza_report": Q9, "rapporto": Q9}
 
 
 def test_schede_dichiarano_il_compito_atteso():

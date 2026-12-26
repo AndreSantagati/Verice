@@ -123,7 +123,7 @@ def _vestito_file(tmp_path):
     d.mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps({
         "id": "file", "nome": "File", "descrizione": "x", "versione": "0.1.0", "fascia_minima": "T1",
-        "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "chat"}), encoding="utf-8")
+        "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "chat"}), encoding="utf-8")
     (d / "plugin.py").write_text(PLUGIN_FILE, encoding="utf-8")
     return tmp_path / "vestiti"
 
@@ -226,6 +226,7 @@ def test_plugin_codice_passa_gli_artefatti_allo_scheletro(monkeypatch):
     assert ev[-1]["artefatti"] == [{"nome": "soluzione.py", "contenuto": "x"}]
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_programmatore_dal_server_fino_al_download(tmp_path, monkeypatch):
     monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: (RISPOSTA, {"motivo": "stop"}))
     c, _ = _app(tmp_path)

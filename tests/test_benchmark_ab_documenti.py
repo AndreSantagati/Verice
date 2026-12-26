@@ -11,6 +11,8 @@ import ast
 import sys
 from pathlib import Path
 
+import pytest
+
 RADICE = Path(__file__).resolve().parents[1]
 SCRIPT = RADICE / "scripts" / "benchmark_ab_documenti.py"
 if str(RADICE / "scripts") not in sys.path:
@@ -128,3 +130,49 @@ def test_valutatore_deterministico_recall_astensione_fp_e_invenzioni():
         casi["c6_docx_con_figura_e_rimando"],
     )
     assert v6_inv["falsi_positivi"] >= 1 and v6_inv["citazioni_o_span_inventati"] >= 1
+
+
+def test_le_segnalazioni_di_verice_si_registrano_con_la_frase():
+    testo = ("La bozza indica un RTO di 24 ore [B1], mentre la tabella [T1] impone 4 ore. "
+             "[VALORE NON RISCONTRATO IN [T1]: 24 ore] Vedi anche [T9] [NON RISCONTRATO NEGLI ESTRATTI].")
+    tel = {"citazioni_non_riscontrate": ["[T9]", "[B7]"],
+           "valori_tabella_non_riscontrati": [{"tabella": "[T1]", "valore": "24 ore"}]}
+    rev = {"conflitti": [
+        {"id": "CF1", "stato": "da_verificare", "esito": "da_verificare", "metodo": "python", "span_a": "24 ore",
+         "span_b": "4 ore", "span_a_verificato": True, "span_b_verificato": False},
+        {"id": "CF2", "stato": "confermata", "span_a_verificato": True, "span_b_verificato": True}]}
+    s = ABD.dettaglio_segnalazioni(testo, tel, rev)
+    assert "mentre la tabella [T1] impone 4 ore" in s["valori_tabella_non_riscontrati"][0]["contesto"]
+    assert s["valori_tabella_non_riscontrati"][0]["valore"] == "24 ore"
+    assert "[T9]" in s["citazioni_non_riscontrate"][0]["contesto"]
+    assert s["citazioni_non_riscontrate"][1] == {"tag": "[B7]", "contesto": None}     # solo in fonti_id
+    assert [c["id"] for c in s["conflitti_span_non_verificati"]] == ["CF1"]
+    assert s["conflitti_span_non_verificati"][0]["esito"] == "da_verificare"
+    assert len(s["citazioni_non_riscontrate"][0]["contesto"]) <= 300
+
+
+def test_si_possono_scegliere_i_casi():
+    casi = ABD.costruisci_casi()
+    scelti = ABD.scegli_casi(casi, ["c2_xlsx_matrice_controlli", "c1_tabella_docx_sla"])
+    assert [c.id for c in scelti] == ["c1_tabella_docx_sla", "c2_xlsx_matrice_controlli"]
+    assert ABD.scegli_casi(casi, None) == casi
+    with pytest.raises(ValueError, match="c9_ignoto"):
+        ABD.scegli_casi(casi, ["c9_ignoto"])
+
+
+def test_il_report_non_chiama_inventate_le_segnalazioni():
+    md = ABD.genera_markdown_report({
+        "data_utc": "x", "commit": "x", "modelli": [], "casi": [], "aggregato": {}, "esecuzioni": [],
+        "hardware": {"os": "x", "arch": "x", "cpu": "x"}})
+    assert "| Segnalate dai controlli |" in md and "Cit./Span inventati" not in md
+
+
+def test_c3_accetta_password_statiche_al_plurale():
+    """Il 4B scrive «password statiche»: è il rilievo giusto, il correttore non deve perderlo."""
+    caso = next(c for c in ABD.costruisci_casi() if c.id == "c3_contraddizione_implicita")
+    testo = (
+        "La bozza descrive l'uso di password statiche senza dispositivi aggiuntivi, mentre la policy "
+        "stabilisce che l'autenticazione a due fattori (MFA) è obbligatoria."
+    )
+    assert ABD.valuta_output(testo, caso)["mancati_id"] == []
+    assert ABD.valuta_output("La policy impone la MFA.", caso)["mancati_id"] == ["mfa_vs_password_statica"]

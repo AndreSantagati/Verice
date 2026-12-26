@@ -885,3 +885,113 @@ def test_revisore_bozza_budget_verifica_e_istruzioni_sobrissime():
     rev_p.esegui()
     assert prompt_catturati
     assert "MAI per parafrasi equivalenti" in prompt_catturati[0]
+
+
+# ---------- Fase 7c: controllo deterministico sulle assenze dichiarate ----------
+
+_RIGA_116 = "| CT-116 | Rotazione dei certificati dei servizi esposti su Internet | 180 giorni | Annuale | Team PKI |"
+
+
+def _md_catalogo() -> str:
+    dati = [_RIGA_116 if i == 116 else
+            f"| CT-{i:03d} | Verifica periodica del presidio numero {i} della rete aziendale interna | {i} giorni | "
+            f"Mensile | Team {i % 7} |" for i in range(1, 121)]
+    return ("## Sez. 2 Catalogo dei controlli\n\nIl catalogo dei controlli in vigore è nella tabella seguente.\n\n"
+            "[Tabella T1 · Sez. 2 Catalogo dei controlli]\n| ID | Controllo | Soglia | Frequenza | Responsabile |\n"
+            "| --- | --- | --- | --- | --- |\n" + "\n".join(dati) + "\n")
+
+
+def _revisore_catalogo(chiama=None) -> RFA.RevisoreBozza:
+    md = _md_catalogo()
+    return RFA.RevisoreBozza(chiama or (lambda *a, **k: None), {"policy.docx": md}, "bozza.md",
+                             "## Requisiti applicabili\nCT-116 ha una soglia di 30 giorni.",
+                             D.valida(METODOLOGIA_CONFORMITA), "Sistema", "Ambito",
+                             documenti_testo={"policy.docx": md}, max_chiamate_verifica=0)
+
+
+def _risposta(problema: str, giudizio: str = "Sezione da correggere.") -> dict:
+    return {"rilievi": [{"tipo": "errore", "problema": problema,
+                         "correzione": "Allineare la frase della bozza alla riga del catalogo.", "fonti_id": ["T1"]}],
+            "giudizio": giudizio}
+
+
+def _valida(rev, o, stato=None):
+    return rev.valida(o, set(), [], ["T1"], stato)
+
+
+def test_assenza_smentita_con_la_riga_vera():
+    rev = _revisore_catalogo()
+    with pytest.raises(ValueError) as e:
+        _valida(rev, _risposta("CT-116 non esiste nel catalogo T1, che si ferma a CT-095."))
+    msg = str(e.value)
+    assert "rilievo 1, problema" in msg and _RIGA_116 in msg and "CT-120" in msg
+    assert rev.telemetria_ia()["assenze_smentite"] == 2  # CT-116 assente e catalogo fermo a CT-095
+    with pytest.raises(ValueError, match="CT-116"):  # la parte nominata è quella che contiene la riga
+        _valida(rev, _risposta("CT-116 non compare nella Sez. 2 della policy."))
+
+
+def test_nome_fra_virgolette_presente_nei_documenti_rifiutato():
+    rev = _revisore_catalogo()
+    with pytest.raises(ValueError, match="Rotazione dei certificati"):
+        _valida(rev, _risposta("Nel catalogo T1 non esiste un controllo denominato «rotazione dei certificati dei "
+                               "servizi esposti…»."))
+
+
+def test_assenze_vere_e_frasi_sulla_bozza_accettate():
+    rev = _revisore_catalogo()
+    for problema in (
+        "Il controllo «telecamere del parcheggio aziendale» non esiste nella policy.",  # A1: assente davvero
+        "La bozza non contiene CT-050 del catalogo T1.",  # soggetto: la bozza
+        "La soglia di 30 giorni di CT-116 non è riportata nel catalogo T1, che indica 180 giorni.",  # un valore
+        "Non esiste una deroga per CT-116 nella policy.",  # una deroga, non il controllo
+        "CT-116 non risulta conforme al catalogo T1.",  # «non risulta» non di assenza
+        "CT-116 non compare nello storico dell'Appendice A.",  # parte nominata che non contiene CT-116
+    ):
+        assert _valida(rev, _risposta(problema))["rilievi"][0]["problema"]
+    assert rev.telemetria_ia()["assenze_smentite"] == 0
+
+
+def test_giudizio_con_un_assenza_falsa_rifiutato():
+    rev = _revisore_catalogo()
+    with pytest.raises(ValueError, match="giudizio"):
+        _valida(rev, _risposta("La bozza attribuisce a CT-116 una soglia diversa dal catalogo T1.",
+                               "La sezione è coerente, salvo CT-116 che non compare nella tabella T1."))
+
+
+def test_interruttore_spento_accetta(monkeypatch):
+    monkeypatch.setattr(RFA.RevisoreBozza, "CONTROLLO_ASSENZE", False)
+    rev = _revisore_catalogo()
+    assert _valida(rev, _risposta("CT-116 non esiste nel catalogo T1."))
+    assert rev.telemetria_ia()["assenze_smentite"] == 0
+
+
+def test_dopo_il_primo_rifiuto_della_sezione_si_annota_invece_di_far_fallire():
+    rev = _revisore_catalogo()
+    stato: dict = {}
+    o = _risposta("CT-116 non esiste nel catalogo T1.")
+    with pytest.raises(ValueError):
+        _valida(rev, o, stato)
+    out = _valida(rev, o, stato)
+    assert "[ASSENZA NON CONFERMATA: CT-116 compare in policy.docx, T1]" in out["rilievi"][0]["problema"]
+    tel = rev.telemetria_ia()
+    assert tel["assenze_smentite"] == 2 and tel["assenze_annotate"] == 1
+
+
+def test_la_sezione_rifiutata_riceve_la_riga_e_si_corregge():
+    """Il rifiuto passa per `_passo`: la seconda richiesta contiene la riga vera e la risposta corretta vale."""
+    prompt: list[str] = []
+    risposte = [_risposta("CT-116 non esiste nel catalogo T1."),
+                _risposta("La bozza indica 30 giorni per CT-116, mentre il catalogo T1 indica 180 giorni.")]
+
+    def chiama(sistema, utente, schema=None):
+        prompt.append(utente)
+        return {"testo": json.dumps(risposte[len(prompt) - 1], ensure_ascii=False), "token_in": 100,
+                "token_out": 20, "tempo": 0.01}
+
+    rev = _revisore_catalogo(chiama)
+    esito = rev.sezione(1, "Requisiti applicabili", {"titolo": "Requisiti applicabili",
+                                                       "testo": "CT-116 ha una soglia di 30 giorni."}, [])
+    assert len(prompt) == 2
+    assert "La tua risposta precedente non è valida" in prompt[1] and _RIGA_116 in prompt[1]
+    assert "180 giorni" in esito["rilievi"][0]["problema"]
+    assert "ASSENZA NON CONFERMATA" not in esito["rilievi"][0]["problema"]

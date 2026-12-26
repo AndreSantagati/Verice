@@ -1,8 +1,14 @@
 """Impostazioni dell'utente: <cartella dati>/impostazioni.json.
 
-Per ora una sola, e spenta per impostazione predefinita: «aggiornamenti_catalogo_attivi», il
-consenso a scaricare elenchi pubblici di modelli (catalogo_remoto.py). Un file assente, rotto o
-con valori sbagliati vale come i predefiniti: lo spegnimento non dipende dalla salute del file.
+Tutte spente per impostazione predefinita:
+- «aggiornamenti_catalogo_attivi»: il consenso a scaricare elenchi pubblici di modelli
+  (catalogo_remoto.py);
+- «pacchetto_sviluppo_attivo» e «pacchetto_sicurezza_attivo»: gli strumenti sperimentali di quei
+  pacchetti (ContestoApp.attivo);
+- «avviso_pacchetti_visto»: chi arriva dalla v0.1 ha già letto che quegli strumenti ora si accendono.
+
+Un file assente, rotto o con valori sbagliati vale come i predefiniti: lo spegnimento non dipende
+dalla salute del file.
 """
 from __future__ import annotations
 
@@ -14,7 +20,8 @@ import threading
 from pathlib import Path
 
 NOME_FILE = "impostazioni.json"
-PREDEFINITE = {"aggiornamenti_catalogo_attivi": False}
+PREDEFINITE = {"aggiornamenti_catalogo_attivi": False, "pacchetto_sviluppo_attivo": False,
+               "pacchetto_sicurezza_attivo": False, "avviso_pacchetti_visto": False}
 _log = logging.getLogger(__name__)
 
 
@@ -63,3 +70,6 @@ class Impostazioni:
 
     def catalogo_online(self) -> bool:
         return self.leggi()["aggiornamenti_catalogo_attivi"] is True
+
+    def pacchetto_attivo(self, pacchetto: str) -> bool:
+        return self.leggi().get(f"pacchetto_{pacchetto}_attivo") is True

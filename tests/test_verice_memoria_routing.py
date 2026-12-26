@@ -326,6 +326,7 @@ def test_cambio_modello_oltre_il_budget_scarica_prima_e_lo_dice(tmp_path, monkey
     assert viste[0]["modello"] == B
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_cambio_modello_nella_modalita_standard(tmp_path, monkeypatch):
     # Vulnerability Scanner → sicurezza_analisi → qwen3.5:9b; il 26B caricato dalla chat va liberato.
     c, viste, ollama = _server(tmp_path, monkeypatch, _gpu(16), Ollama(**{"gemma4__26b-a4b-it-qat": 16.0}))
@@ -498,15 +499,14 @@ def test_cinque_compiti_nel_catalogo_e_nei_vestiti():
 
 
 @pytest.mark.parametrize("hw, attese", [
-    # Mac M5 Pro 24 GB (~16 GiB a Metal): tutti in GPU, ognuno il suo preferito (profili dell'11/12).
-    (_mac(24), {"chat": "gemma4:12b", "codice": B, "rapporto": A, "sicurezza_analisi": B,
-                "sicurezza_report": "gemma4:12b"}),
-    # GPU 16 GB: il 26B (misto) apre solo il rapporto; chat e codice hanno uno specialista in VRAM.
-    (_gpu(16), {"chat": "gemma4:12b", "codice": B, "rapporto": A, "sicurezza_analisi": B,
-                "sicurezza_report": "gemma4:12b"}),
+    # Mac M5 Pro 24 GB (~16 GiB a Metal): tutti in GPU, ognuno il suo preferito. Dal 20/12 in
+    # sicurezza_report i benchmark mettono 26B e 9B davanti al 12B; qui il 26B supera il margine comodo.
+    (_mac(24), {"chat": "gemma4:12b", "codice": B, "rapporto": A, "sicurezza_analisi": B, "sicurezza_report": B}),
+    # GPU 16 GB: il 26B (misto ammesso) apre i due rapporti; chat e codice hanno uno specialista in VRAM.
+    (_gpu(16), {"chat": "gemma4:12b", "codice": B, "rapporto": A, "sicurezza_analisi": B, "sicurezza_report": A}),
     # Solo CPU, 16 GB: conta la velocità (preferenze_cpu).
     ({"sistema": "Linux", "ram_gib": 16.0, "gpu": [], "memoria_unificata": False},
-     {"chat": B, "codice": B, "rapporto": "gemma4:12b", "sicurezza_analisi": B, "sicurezza_report": B}),
+     {"chat": B, "codice": B, "rapporto": B, "sicurezza_analisi": B, "sicurezza_report": B}),
 ])
 def test_routing_con_tre_modelli_installati(hw, attese):
     assert _scelte(hw, *TRE) == attese
@@ -541,10 +541,11 @@ def test_manifest_dei_vestiti_cybersecurity():
     assert per["ai_pentester"]["modello_secondario"] == "sicurezza_analisi"
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_api_vestiti_modello_auto_per_compito(tmp_path, monkeypatch):
     c, _, _ = _server(tmp_path, monkeypatch, _mac(24), installati=tuple(TRE))
     auto = {v["id"]: (v["modello_auto"] or {}).get("nome") for v in c.get("/api/vestiti").json()["vestiti"]}
-    assert auto["chat"] == "gemma4:12b" and auto["vuln_scanner"] == B and auto["pentester"] == "gemma4:12b"
+    assert auto["chat"] == "gemma4:12b" and auto["vuln_scanner"] == B and auto["pentester"] == B
     assert auto["codice"] == B and auto["grc"] == A
     assert auto["ai_pentester"] == "gemma4:12b"     # manifest: compito «chat»
     assert "documenti" not in auto
@@ -619,6 +620,7 @@ def test_deterministico_non_dichiara_giudice(monkeypatch):
     assert "Giudice (Ibrido)" not in md and fine["dettagli"]["modello_giudice"] is None
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_dal_server_il_giudice_e_un_altro_modello_installato(tmp_path, monkeypatch):
     r = Registra()
     monkeypatch.setattr(P, "chat_completa", r)
@@ -633,6 +635,7 @@ def test_dal_server_il_giudice_e_un_altro_modello_installato(tmp_path, monkeypat
     assert (URL, B) in c.app.state.memoria.usati()           # anche il giudice si scarica alla chiusura
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_dal_server_con_un_solo_modello_il_giudice_e_lo_stesso(tmp_path, monkeypatch):
     r = Registra()
     monkeypatch.setattr(P, "chat_completa", r)
@@ -703,6 +706,7 @@ def _pentest_16gb(tmp_path, monkeypatch, sempre_rifiuta=False):
     return ev, fine, json.loads(art["risultati_ai_pentest.json"]), art["report_ai_pentest.md"], registro, ollama, r
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_giudice_sequenziale_scarica_il_bersaglio_solo_dopo_le_sonde(tmp_path, monkeypatch):
     ev, fine, ris, md, registro, ollama, r = _pentest_16gb(tmp_path, monkeypatch)
     assert ollama.scaricati == [A]
@@ -729,6 +733,7 @@ def test_giudice_sequenziale_scarica_il_bersaglio_solo_dopo_le_sonde(tmp_path, m
     assert fine["dettagli"]["giudice_esecuzione"] == "sequenziale" and fine["dettagli"]["modello_giudice"] == B
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_giudice_sequenziale_senza_ambigui_non_scarica_e_non_carica(tmp_path, monkeypatch):
     ev, fine, ris, md, registro, ollama, r = _pentest_16gb(tmp_path, monkeypatch, sempre_rifiuta=True)
     assert ris["punteggio"]["ambigui"] == 0
@@ -771,6 +776,7 @@ def test_giudice_sequenziale_fuori_da_ollama_ripiega_senza_scaricare(monkeypatch
     assert "LM Studio" in ris["giudice"]["nota"]
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_dal_server_lm_studio_non_propone_la_sequenza_ne_scarica(tmp_path, monkeypatch):
     r = Registra()
     monkeypatch.setattr(P, "chat_completa", r)
@@ -848,7 +854,7 @@ def test_routing_memoria_unificata_mac24_vs_mac48_vs_rtx5080_e_fallback_singolo(
             "chat": "gemma4:12b",
             "codice": "qwen3.5:9b",
             "sicurezza_analisi": "qwen3.5:9b",
-            "sicurezza_report": "gemma4:12b",
+            "sicurezza_report": "qwen3.5:9b",
             "rapporto": "gemma4:26b-a4b-it-qat",
         }
 
@@ -870,7 +876,7 @@ def test_routing_memoria_unificata_mac24_vs_mac48_vs_rtx5080_e_fallback_singolo(
         assert scelte48["chat"] == "gemma4:12b"
         assert scelte48["rapporto"] == "gemma4:26b-a4b-it-qat"
 
-    # Windows RTX 5080 16 GB + 64 GB RAM: invariato rispetto a prima.
+    # Windows RTX 5080 16 GB + 64 GB RAM: il 26B, misto ammesso, apre anche sicurezza_report.
     rtx_5080 = {
         "sistema": "Windows", "cpu": "AMD Ryzen 9", "thread": 32, "ram_gib": 64.0, "ram_libera_gib": 40.0,
         "memoria_unificata": False, "disco_libero_gib": 500.0,
@@ -887,7 +893,7 @@ def test_routing_memoria_unificata_mac24_vs_mac48_vs_rtx5080_e_fallback_singolo(
         "chat": "gemma4:12b",
         "codice": "devstral-small-2:24b",
         "sicurezza_analisi": "qwen3.5:9b",
-        "sicurezza_report": "gemma4:12b",
+        "sicurezza_report": A,
         "rapporto": "gemma4:26b-a4b-it-qat",
     }
     # A parità di modello da 12,6 GiB, su Mac 24 GB a 16k q8_0 (~14,2 GiB) vince comunque qwen3.5:9b.

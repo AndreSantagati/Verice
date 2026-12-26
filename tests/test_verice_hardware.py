@@ -298,3 +298,75 @@ def test_ram_libera_adesso_rilegge_solo_la_memoria(monkeypatch):
     assert hardware.ram_libera("Linux") == 8.0
     monkeypatch.setattr(hardware, "_esegui", lambda *a, **k: "")
     assert hardware.ram_libera("Darwin") is None
+
+
+# ---------- banco di riferimento (Fase 6b) ----------
+
+def _per_compito(hw, *modelli):
+    return {x["compito"]: x for x in hardware.consiglia(hw, list(modelli))["compiti"]}
+
+
+def test_il_banco_non_fa_misurato_ma_compare_nella_nota():
+    per = _per_compito(_hw(64, _nvidia(16)), {"nome": "qwen3.5:9b", "dimensione": int(6.0 * GIB)})
+    r = per["rapporto"]
+    assert r["modello"] == "qwen3.5:9b" and not r["misurato"] and r["evidenze"] == []
+    assert (r["banco"]["prova_lunga"], r["banco"]["voto"], r["banco"]["minimo"], r["banco"]["massimo"]) == \
+        ("documento_32k", 62.5, 29.5, 62.5)
+    assert ("Sul banco di riferimento (GPU 16 GB, T3), documento lungo 32K: 62,5 su 100, da 29,5 a 62,5 in "
+            "3 varianti. Sono prove, non un lavoro completo.") in r["nota"]
+    assert per["codice"]["banco"]["prova_lunga"] == "strumenti" and per["chat"]["banco"]["prova_lunga"] == "documento_16k"
+    assert not any(x["misurato"] for x in per.values())
+
+
+def test_il_banco_si_aggiunge_alle_misure_vere_senza_contare_come_esecuzione():
+    per = _per_compito(_hw(64, _nvidia(24)), {"nome": "gemma4:26b-a4b-it-qat", "dimensione": int(13 * GIB)})
+    r = per["rapporto"]
+    assert r["misurato"] and all(e.get("prova") != "banco" for e in r["evidenze"])
+    assert r["nota"].startswith("Misurato sulla tua fascia (T3): 4 esecuzioni; anche su T1, T2. Sul banco")
+
+
+def test_su_un_altra_fascia_il_banco_lo_dice():
+    per = _per_compito(_hw(32, _nvidia(8)), {"nome": "qwen3.5:4b", "dimensione": int(3.4 * GIB)})
+    assert per["chat"]["banco"] is not None
+    assert "in 3 varianti, non sulla tua fascia (T2). Sono prove" in per["chat"]["nota"]
+
+
+@pytest.mark.parametrize("nome,digest,trovato", [
+    ("qwen3.5:9b", "", True),
+    ("Gemma4:12B", "", True),
+    ("qwen3.5:9b", "56671c2ab938" + "0" * 52, True),
+    ("qwen3.5:9b", "ffffffffffff" + "0" * 52, False),       # pesi riscaricati diversi
+    ("qwen4:35b-a3b", "", False),                           # stessa famiglia, altra quantizzazione
+    ("qwen3.5:9b-t2", "", False),                           # Modelfile derivato
+])
+def test_il_banco_si_abbina_per_nome_esatto_e_pesi(nome, digest, trovato):
+    m = {"nome": nome, "info": {"verice.digest": digest} if digest else None}
+    assert (hardware._banco_di(m, "rapporto", [m]) is not None) is trovato
+    assert hardware._nome_banco("Gemma4:Latest") == "gemma4"
+
+
+def test_i_voti_del_banco_coincidono_con_il_file_pubblicato():
+    import json
+    import statistics
+    from pathlib import Path
+    radice = Path(__file__).resolve().parents[1]
+    for banco in hardware.BANCO_RIFERIMENTO:
+        assert (radice / banco["fonte"]).is_file()
+        dati = json.loads((radice / banco["fonte"]).with_suffix(".json").read_text(encoding="utf-8"))
+        assert dati["completo"] and banco["esecuzioni"] == dati["esecuzioni_chieste"] == 3
+        for modello, voti in banco["modelli"].items():
+            esecuzioni = dati["modelli"][modello]["esecuzioni"]
+            assert len(esecuzioni) == 3 and not any(e["disturbi"] for e in esecuzioni), modello
+            assert {e["impronta_pesi"] for e in esecuzioni} == {voti["impronta"]}
+            for prova in ("documento_16k", "documento_32k", "strumenti"):
+                x = [e["lunghe"][prova]["punteggio"] for e in esecuzioni]
+                assert voti[prova] == (statistics.median(x), min(x), max(x)), (modello, prova)
+
+
+def test_la_prova_del_banco_per_compito_segue_i_pesi_lunghi():
+    from verice import calibrazione as C
+    for compito in hardware.COMPITI_CATALOGO:
+        famiglia = C.PESI_LUNGHI[compito][0]
+        attesa = "strumenti" if famiglia == "strumenti" else \
+            "documento_32k" if compito in C.COMPITI_32K else "documento_16k"
+        assert hardware._PROVA_BANCO[compito] == attesa, compito

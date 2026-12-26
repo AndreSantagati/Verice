@@ -1,5 +1,6 @@
 {
   "id": "codice",
+  "pacchetto": "sviluppo",
   "categoria": "Sviluppo",
   "nome": "Programmatore",
   "descrizione": "Scrive codice Python con i suoi test e lo verifica in un ambiente isolato; analizza e propone correzioni a codice che hai già",

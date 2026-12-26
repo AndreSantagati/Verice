@@ -270,6 +270,7 @@ def test_stessa_finestra_nessuno_scarico(tmp_path, monkeypatch):
     assert ev[-1]["tipo"] == "fine" and ollama.scaricati == []
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_ai_pentester_deterministico_non_cerca_il_secondo_modello(tmp_path, monkeypatch):
     chiamato = []
     monkeypatch.setattr(H, "secondo_modello", lambda *a, **k: chiamato.append(1))
@@ -575,6 +576,7 @@ def test_ferma_a_meta_salva_risultati_parziali(monkeypatch):
     assert ris["giudice"]["giudizi"] == 0
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_ferma_dal_server_salva_il_rapporto_parziale(tmp_path, monkeypatch):
     """«Ferma» alla sonda 15 di 24 dalla pagina: lo scheletro continua a leggere il vestito, che chiude
     con riepilogo e file parziali; il messaggio salvato li ha (prima: solo l'avviso di interruzione)."""
@@ -612,6 +614,7 @@ def test_ferma_dal_server_salva_il_rapporto_parziale(tmp_path, monkeypatch):
     assert ris["interrotta"] and ris["punteggio"]["totale"] == 14
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_vestito_senza_salvataggio_parziale_non_si_aspetta(tmp_path, monkeypatch):
     """Senza «salvataggio_parziale» nel manifest lo scheletro chiude il vestito come prima: la parte
     già scritta si salva con l'avviso di interruzione."""

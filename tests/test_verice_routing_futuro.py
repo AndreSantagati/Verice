@@ -260,6 +260,7 @@ def test_catalogo_utente_malformato_non_rompe_studio(tmp_path):
     assert rete == []
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_catalogo_utente_letto_dal_server_e_riletto_se_cambia(tmp_path):
     c, _ = _app(tmp_path, installati={"qwen3.5:9b": 6.6, "devstral-small-2:24b": 15.2}, hw=_hw(32, 24))
     assert _scelte(c.get("/api/hardware").json())["codice"]["modello"] == "devstral-small-2:24b"
@@ -296,11 +297,15 @@ def _app(tmp_path, rete=None, installati=None, hw=None):
     return TestClient(app, base_url="http://127.0.0.1:7870", headers={"X-Verice": "1"}), rete.richieste
 
 
+TUTTE_SPENTE = {"aggiornamenti_catalogo_attivi": False, "pacchetto_sviluppo_attivo": False,
+                "pacchetto_sicurezza_attivo": False, "avviso_pacchetti_visto": False}
+
+
 def test_opt_in_spento_di_default(tmp_path):
-    assert Impostazioni(tmp_path).leggi() == {"aggiornamenti_catalogo_attivi": False}
+    assert Impostazioni(tmp_path).leggi() == TUTTE_SPENTE
     assert hardware.catalogo_effettivo(tmp_path)["origine"] == "incluso"
     c, rete = _app(tmp_path)
-    assert c.get("/api/impostazioni").json() == {"aggiornamenti_catalogo_attivi": False}
+    assert c.get("/api/impostazioni").json() == TUTTE_SPENTE
     assert c.get("/api/catalogo/stato").json()["online_attivo"] is False
 
 
@@ -336,7 +341,7 @@ def test_impostazioni_patch_valida_e_protetta(tmp_path):
     assert c.post("/api/catalogo/aggiorna", headers={"X-Verice": ""}).status_code == 403
     assert c.get("/api/impostazioni").json()["aggiornamenti_catalogo_attivi"] is False
     r = c.patch("/api/impostazioni", json={"aggiornamenti_catalogo_attivi": True})
-    assert r.status_code == 200 and r.json() == {"aggiornamenti_catalogo_attivi": True}
+    assert r.status_code == 200 and r.json() == TUTTE_SPENTE | {"aggiornamenti_catalogo_attivi": True}
     assert json.loads((tmp_path / "dati" / "impostazioni.json").read_text(encoding="utf-8")) == r.json()
     assert c.get("/api/catalogo/stato").json()["online_attivo"] is True
 
@@ -671,8 +676,9 @@ def test_fuori_catalogo_variante_hf_stessa_taglia_del_catalogo_non_scivola_sotto
     hf_gemma12 = _m("hf.co/unsloth/gemma-4-12b-it-GGUF:Q4_K_M", 7.6)
     s = _scelte(hardware.consiglia(_hw(32, 16), [QWEN35_9B, hf_gemma12]))
     assert s["chat"]["modello"] == hf_gemma12["nome"]
-    assert s["rapporto"]["modello"] == hf_gemma12["nome"]
-    assert s["sicurezza_report"]["modello"] == hf_gemma12["nome"]
+    # La variante prende il posto di gemma4:12b: dal 20/12 in rapporto e sicurezza_report qwen3.5:9b gli
+    # sta davanti (benchmark, scripts/genera_catalogo.py), e quindi sta davanti anche a lei.
+    assert s["rapporto"]["modello"] == s["sicurezza_report"]["modello"] == "qwen3.5:9b"
     assert s["codice"]["modello"] == "qwen3.5:9b"
     assert s["sicurezza_analisi"]["modello"] == "qwen3.5:9b"
 

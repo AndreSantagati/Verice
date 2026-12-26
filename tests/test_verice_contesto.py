@@ -154,7 +154,7 @@ def test_vestito_parte_dal_num_ctx_del_manifest_e_non_scende(tmp_path):
     d.mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps({
         "id": "prova", "nome": "Prova", "descrizione": "x", "versione": "0.1.0", "fascia_minima": "T1",
-        "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "codice", "num_ctx": 16384}),
+        "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "codice", "num_ctx": 16384}),
         encoding="utf-8")
     (d / "plugin.py").write_text(PLUGIN_FINESTRA, encoding="utf-8")
     c = _app(tmp_path, vestiti=base)
@@ -170,7 +170,7 @@ def test_vestito_parte_dal_num_ctx_del_manifest_e_non_scende(tmp_path):
 # ── manifest ──────────────────────────────────────────────────────────────────
 
 BASE = {"id": "prova", "nome": "Prova", "descrizione": "x", "versione": "0.1.0", "fascia_minima": "T1",
-        "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "chat"}
+        "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "chat"}
 
 
 @pytest.mark.parametrize("valore", [True, "16384", 1024, 200_000, 16384.0])
@@ -310,7 +310,10 @@ DENSI = [{"nome": "gemma4:12b", "dimensione": int(7.0 * GIB)},
 
 
 def test_gpu_prima_di_mista_su_chat_e_codice_non_sul_rapporto():
-    c = hardware.consiglia(_hw(32, 7), DENSI)
+    # L'ordine è fissato qui: il test riguarda la regola della memoria, non le preferenze del catalogo.
+    cat = hardware.prepara_catalogo(hardware.CATALOGO)
+    cat["preferenze"]["rapporto"] = ["gemma4:12b", "qwen3.5:9b"]
+    c = hardware.consiglia(_hw(32, 7), DENSI, cat=cat)
     per = {x["compito"]: x for x in c["compiti"]}
     assert (per["chat"]["modello"], per["chat"]["dove"]) == ("qwen3.5:9b", "gpu")
     assert (per["codice"]["modello"], per["codice"]["dove"]) == ("qwen3.5:9b", "gpu")

@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 
 RADICE_REPO = Path(__file__).resolve().parents[1]
 if str(RADICE_REPO / "src") not in sys.path:
@@ -99,6 +99,11 @@ def _xml_escape(testo: str) -> str:
     )
 
 
+def _scrivi_zip(zf: zipfile.ZipFile, nome: str, dati: str | bytes) -> None:
+    """Data fissa nei file dello zip: stesso contenuto, stessi byte, a qualunque ora si generi."""
+    zf.writestr(zipfile.ZipInfo(nome, date_time=(1980, 1, 1, 0, 0, 0)), dati, compress_type=zipfile.ZIP_DEFLATED)
+
+
 def _crea_docx_bytes(
     elementi: list[tuple[str, Any]],
     *,
@@ -129,9 +134,9 @@ def _crea_docx_bytes(
     parti.append("</w:body></w:document>")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("word/document.xml", "".join(parti))
+        _scrivi_zip(zf, "word/document.xml", "".join(parti))
         for nome_img, raw in (immagini or []):
-            zf.writestr(f"word/media/{nome_img}", raw)
+            _scrivi_zip(zf, f"word/media/{nome_img}", raw)
     return buf.getvalue()
 
 
@@ -194,11 +199,11 @@ def _crea_xlsx_bytes(fogli: list[tuple[str, list[list[str]]]]) -> bytes:
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("xl/workbook.xml", workbook_xml)
-        zf.writestr("xl/_rels/workbook.xml.rels", rels_xml)
-        zf.writestr("xl/sharedStrings.xml", sst_xml)
+        _scrivi_zip(zf, "xl/workbook.xml", workbook_xml)
+        _scrivi_zip(zf, "xl/_rels/workbook.xml.rels", rels_xml)
+        _scrivi_zip(zf, "xl/sharedStrings.xml", sst_xml)
         for path_xml, contenuto in sheets_xml.items():
-            zf.writestr(path_xml, contenuto)
+            _scrivi_zip(zf, path_xml, contenuto)
     return buf.getvalue()
 
 
@@ -371,7 +376,7 @@ def costruisci_casi() -> list[CasoDocAB]:
                 descrizione="Individua contraddizione implicita tra MFA/due fattori obbligatoria e sola password statica",
                 gruppi_regex=(
                     r"(?i)\bmfa\b|due\s+fattori|autenticazione\s+a\s+due",
-                    r"(?i)password\s+statica|sol[ao]\s+(?:nome\s+utente\s+e\s+)?password",
+                    r"(?i)password\s+static(?:a|he)\b|sol[ao]\s+(?:nome\s+utente\s+e\s+)?password",
                 ),
             ),
         ],
@@ -825,22 +830,35 @@ def valuta_output(
 
 # ---------- Esecuzione Braccio A (Nudo) e Braccio B (Verice) ----------
 
-def esegui_braccio_nudo(motore: Motore, modello: str, caso: CasoDocAB) -> dict[str, Any]:
+def esegui_braccio_nudo(
+    motore: Motore,
+    modello: str,
+    caso: CasoDocAB,
+    *,
+    valutatore: Callable[..., dict[str, Any]] | None = None,
+    finestra: int = FINESTRA_BENCH,
+    estrai: Callable[[str, bytes], str] | None = None,
+    prompt_sistema: str | None = None,
+    max_token: int = MAX_TOKEN_BENCH,
+) -> dict[str, Any]:
+    """`finestra`: i casi lunghi la alzano quanto serve, perché il nudo legga tutti i documenti.
+    `estrai`, `prompt_sistema` e `max_token` servono al benchmark dei casi difficili."""
+    estrai = estrai or estrai_testo_piatto_nudo
     parti_doc: list[str] = []
     for nome, dati in caso.file_bytes.items():
         if nome == caso.bozza_file:
             continue
-        piatto = estrai_testo_piatto_nudo(nome, dati)
+        piatto = estrai(nome, dati)
         parti_doc.append(f"--- Documento: {nome} ---\n{piatto}\n--- Fine {nome} ---")
     if caso.bozza_file and caso.bozza_file in caso.file_bytes:
-        bozza_txt = estrai_testo_piatto_nudo(caso.bozza_file, caso.file_bytes[caso.bozza_file])
+        bozza_txt = estrai(caso.bozza_file, caso.file_bytes[caso.bozza_file])
         parti_doc.append(f"--- Bozza da revisionare: {caso.bozza_file} ---\n{bozza_txt}\n--- Fine bozza ---")
     else:
         consegna = "\n".join(f"- {f['titolo']}: {f['consegna']}" for f in caso.metodologia.get("fasi") or ())
         parti_doc.append(f"--- Richiesta di verifica ---\nSistema: {caso.sistema}\nAmbito: {caso.ambito}\n{consegna}")
 
     messaggi = [
-        {"role": "system", "content": PROMPT_SISTEMA_NUDO},
+        {"role": "system", "content": prompt_sistema or PROMPT_SISTEMA_NUDO},
         {"role": "user", "content": "\n\n".join(parti_doc)},
     ]
     inizio = time.monotonic()
@@ -849,9 +867,9 @@ def esegui_braccio_nudo(motore: Motore, modello: str, caso: CasoDocAB) -> dict[s
         modello,
         messaggi,
         temperatura=0.0,
-        max_token=MAX_TOKEN_BENCH,
-        finestra=FINESTRA_BENCH,
-        tetto_finestra=FINESTRA_BENCH,
+        max_token=max_token,
+        finestra=finestra,
+        tetto_finestra=finestra,
         timeout=TIMEOUT_S,
         ragionamento=False,
     )
@@ -861,12 +879,15 @@ def esegui_braccio_nudo(motore: Motore, modello: str, caso: CasoDocAB) -> dict[s
     if tok_s is None and eval_tokens > 0 and tempo_s > 0:
         tok_s = round(eval_tokens / tempo_s, 2)
 
-    metriche = valuta_output(testo, caso)
+    metriche = (valutatore or valuta_output)(testo, caso)
     return {
         "modello": modello,
         "caso": caso.id,
         "braccio": "nudo",
         "tempo_s": tempo_s,
+        "finestra": finestra,
+        "max_token": max_token,
+        "prompt_tokens": int(fine.get("prompt_tokens") or 0),
         "eval_tokens": eval_tokens,
         "tok_s": tok_s,
         "schema_vincolato": False,
@@ -879,7 +900,32 @@ def esegui_braccio_nudo(motore: Motore, modello: str, caso: CasoDocAB) -> dict[s
     }
 
 
-def esegui_braccio_verice(motore: Motore, modello: str, caso: CasoDocAB, cartella_caso: Path) -> dict[str, Any]:
+def arbitrato_compatto(rev: dict[str, Any] | None) -> dict[str, Any]:
+    """Verdetti per affermazione, rilievi ritirati e declassati (Fase 7d), per ricontrollare l'arbitrato dopo."""
+    if not rev:
+        return {}
+
+    def _rilievo(r: dict[str, Any], sezione: str) -> dict[str, Any]:
+        return {"sezione": sezione, "tipo": r["tipo"], "problema": r["problema"], "correzione": r["correzione"],
+                "frasi": [p["testo"] for p in r["prove"]]}
+
+    return {
+        "affermazioni": [{"testo": a["testo"], "esito": a["esito"], "metodo": a["metodo"],
+                          "giudice": (a.get("giudice") or {}).get("verifica", "")} for a in rev.get("affermazioni") or ()],
+        "ritirati": [_rilievo(r, r["sezione"]) for r in rev.get("rilievi_ritirati") or ()],
+        "declassati": [_rilievo(r, s["titolo"]) for s in rev.get("sezioni") or () for r in s.get("rilievi") or ()
+                       if r.get("tipo_modello")],
+    }
+
+
+def esegui_braccio_verice(
+    motore: Motore,
+    modello: str,
+    caso: CasoDocAB,
+    cartella_caso: Path,
+    *,
+    valutatore: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Esegue la pipeline reale di Verice Tappa 2 (tabelle_doc + figure_doc + documenti_mirati +
     RevisoreBozza/RegiaFasi + confronto_passi) a temperatura 0.0."""
     inizio = time.monotonic()
@@ -979,7 +1025,7 @@ def esegui_braccio_verice(motore: Motore, modello: str, caso: CasoDocAB, cartell
     rev = info.get("revisione")
     fasi = info.get("fasi")
 
-    metriche = valuta_output(
+    metriche = (valutatore or valuta_output)(
         testo_finale,
         caso,
         telemetria_verice=tel,
@@ -1001,8 +1047,44 @@ def esegui_braccio_verice(motore: Motore, modello: str, caso: CasoDocAB, cartell
         "conflitti_da_verificare": int(tel.get("conflitti_da_verificare") or 0),
         "figure_rilevate": int(tel.get("figure_rilevate") or 0),
         "da_verificare_visivo": bool(tel.get("da_verificare_visivo", False)),
+        "assenze_smentite": int(tel.get("assenze_smentite") or 0),
+        "assenze_annotate": int(tel.get("assenze_annotate") or 0),
+        "verificate_giudice": int(tel.get("verificate_giudice") or 0),
+        "affermazioni_verificabili": int(tel.get("affermazioni_verificabili") or 0),
+        "arbitrato": arbitrato_compatto(rev),
         "metriche": metriche,
+        "segnalazioni": dettaglio_segnalazioni(testo_finale, tel, rev),
         "anteprima_output": testo_finale[:600],
+    }
+
+
+def _contesto(testo: str, ago: str, vicino: str = "", raggio: int = 150) -> str | None:
+    """Fino a 2*raggio caratteri intorno alla prima occorrenza di `ago` (con `vicino` nei paraggi, se dato)."""
+    if not ago:
+        return None
+    inizio = 0
+    while (i := testo.find(ago, inizio)) >= 0:
+        pezzo = testo[max(0, i - raggio):i + len(ago) + raggio]
+        if not vicino or vicino in pezzo:
+            return " ".join(pezzo.split())[:300]
+        inizio = i + 1
+    return None
+
+
+def dettaglio_segnalazioni(testo: str, telemetria: dict[str, Any], revisione: dict[str, Any] | None) -> dict[str, Any]:
+    """Che cosa hanno segnalato i controlli di Verice, con la frase in cui compare: serve a distinguere un'invenzione
+    intercettata da un falso allarme. Un tag citato solo in `fonti_id` non compare nel testo: contesto None."""
+    return {
+        "citazioni_non_riscontrate": [
+            {"tag": t, "contesto": _contesto(testo, t)} for t in telemetria.get("citazioni_non_riscontrate") or ()],
+        "valori_tabella_non_riscontrati": [
+            {**v, "contesto": _contesto(testo, str(v.get("valore") or ""), str(v.get("tabella") or ""))}
+            for v in telemetria.get("valori_tabella_non_riscontrati") or ()],
+        "conflitti_span_non_verificati": [
+            {k: cf.get(k) for k in ("id", "stato", "esito", "metodo", "span_a", "span_b",
+                                    "span_a_verificato", "span_b_verificato")}
+            for cf in (revisione or {}).get("conflitti") or ()
+            if not cf.get("span_a_verificato", True) or not cf.get("span_b_verificato", True)],
     }
 
 
@@ -1101,10 +1183,15 @@ def genera_markdown_report(dati: dict[str, Any]) -> str:
         "- **Braccio A (`nudo`):** estrazione testuale piatta dei file (nessuna tabella Markdown `[Tabella T#]`, nessun rilevamento figure, nessun confronto a passi affiancati, nessun Valid-Set fonti) con un prompt chiaro da revisore GRC.",
         "- **Braccio B (`verice`):** pipeline reale Verice Tappa 2 (`tabelle_doc` + `figure_doc` + `documenti_mirati` + `RevisoreBozza` / `RegiaFasi` + `confronto_passi` con Valid-Set `fonti_id`, `motivazione` prima del verdetto e controllo deterministico anti-invenzione span/tabelle).",
         "- **Valutazione 100% deterministica in Python:** nessun LLM giudice.",
+        "- **«Segnalate dai controlli»:** per Verice conta quello che i suoi controlli hanno intercettato e marcato o "
+        "scartato (citazioni non riscontrate negli estratti, valori non trovati nella tabella citata, conflitti con "
+        "una parte da verificare), non invenzioni arrivate all'utente senza avviso; il dettaglio è nel JSON, sotto "
+        "`segnalazioni`. Il braccio nudo non ha controlli: per lui conta solo i dati inventati sulle trappole e i "
+        "file citati che non esistono. I due numeri non sono confrontabili.",
         "",
         "## Risultati aggregati (Nudo vs Verice)",
         "",
-        "| Modello | Braccio | Recall | Astensione `c4` | Falsi positivi | Cit./Span inventati | Conflitti (Conf./Da ver.) | Schema vinc. | Tempo tot. | Eval token | tok/s medio |",
+        "| Modello | Braccio | Recall | Astensione `c4` | Falsi positivi | Segnalate dai controlli | Conflitti (Conf./Da ver.) | Schema vinc. | Tempo tot. | Eval token | tok/s medio |",
         "|---|---|---:|---|---:|---:|---|---:|---:|---:|---:|",
     ]
     for mod in dati["modelli"]:
@@ -1127,7 +1214,7 @@ def genera_markdown_report(dati: dict[str, Any]) -> str:
         righe += [
             f"### `{mod}`",
             "",
-            "| Caso | Braccio | Recall | Astens. | FP | Inv. | Conflitti (C/V) | Tempo | Eval tok | Note |",
+            "| Caso | Braccio | Recall | Astens. | FP | Segn. | Conflitti (C/V) | Tempo | Eval tok | Note |",
             "|---|---|---:|---|---:|---:|---|---:|---:|---|",
         ]
         for e in dati["esecuzioni"]:
@@ -1165,6 +1252,16 @@ def genera_markdown_report(dati: dict[str, Any]) -> str:
     return "\n".join(righe)
 
 
+def scegli_casi(casi: list[CasoDocAB], scelti: list[str] | None) -> list[CasoDocAB]:
+    """I casi con l'id in `scelti`, nell'ordine di sempre; tutti se `scelti` è vuoto. Un id sconosciuto è un errore."""
+    if not scelti:
+        return casi
+    ignoti = sorted(set(scelti) - {c.id for c in casi})
+    if ignoti:
+        raise ValueError(f"casi sconosciuti: {', '.join(ignoti)}; disponibili: {', '.join(c.id for c in casi)}")
+    return [c for c in casi if c.id in scelti]
+
+
 def esegui_benchmark(
     modelli: list[str],
     *,
@@ -1172,8 +1269,9 @@ def esegui_benchmark(
     cartella_tmp: Path = CARTELLA_TMP_PREDEFINITA,
     cartella_uscita: Path = CARTELLA_USCITA_PREDEFINITA,
     mantieni_tmp: bool = False,
+    casi_scelti: list[str] | None = None,
 ) -> dict[str, Any]:
-    casi = costruisci_casi()
+    casi = scegli_casi(costruisci_casi(), casi_scelti)
     motore = Motore("ollama", "Ollama", url_ollama)
     esecuzioni: list[dict[str, Any]] = []
     try:
@@ -1247,6 +1345,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work-dir", type=Path, default=CARTELLA_TMP_PREDEFINITA, help="Cartella temporanea casi.")
     parser.add_argument("--uscita", type=Path, default=CARTELLA_USCITA_PREDEFINITA, help="Cartella output misure.")
     parser.add_argument("--mantieni-tmp", action="store_true", help="Non elimina la cartella temporanea.")
+    parser.add_argument("--casi", nargs="+", default=None, help="Solo questi casi (id), per una diagnosi mirata.")
     args = parser.parse_args(argv)
     esegui_benchmark(
         args.modelli,
@@ -1254,6 +1353,7 @@ def main(argv: list[str] | None = None) -> int:
         cartella_tmp=args.work_dir,
         cartella_uscita=args.uscita,
         mantieni_tmp=args.mantieni_tmp,
+        casi_scelti=args.casi,
     )
     return 0
 

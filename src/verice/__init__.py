@@ -13,4 +13,4 @@ sull'interfaccia di loopback e rifiuta qualunque URL di modello non locale
 (`verice.locale.verifica_locale`). Nessuna risorsa esterna nella pagina.
 """
 
-VERSIONE = "0.1.0"
+VERSIONE = "0.2.0"

@@ -28,14 +28,24 @@ const SEGNAPOSTO = "Scrivi un messaggio…  (Invio per inviare, Maiusc+Invio per
 // Prima della risposta di /api/vestiti c'è solo la chat dello scheletro.
 const CHAT = { id: "chat", nome: "Chat", descrizione: "Conversazione libera con il modello locale", tipo_input: "chat",
   nota: "Chat libera con il modello locale.", stato: "pronto", motivo: "", modello_auto: null, contesto_progetto: true };
-const stato = { motori: [], vestiti: [CHAT], gruppi: null, alias: {}, scartati: [], fascia: null, caricati: false,
+const stato = { motori: [], vestiti: [CHAT], spenti: [], avvisoPacchetti: null, gruppi: null, alias: {}, scartati: [], fascia: null, caricati: false,
   conv: null, modo: "chat", inCorso: null, titoloInCorso: null, opzioni: {}, lavoro: null, avvio: null, download: null, memoria: null,
-  calibrazione: null, cal: null, revisione: null,
+  calibrazione: null, cal: null, revisione: null, prova: null, avvisiMotore: [],
   allegati: [], immagini: [], caricaAllegati: false,
   progetti: [], voci: [], progettoAttivo: null, guidaAperta: false,
   avanzata: localStorage.getItem("verice.avanzata") === "1" };
 let aprendoProgetto = false;
-const vestito = (id) => stato.vestiti.find((v) => v.id === id);
+// Gli strumenti dei pacchetti spenti (/api/vestiti, «spenti») non si vedono da nessuna parte, tranne dove una
+// conversazione vecchia li nomina: lì servono il nome vero e il pacchetto da accendere.
+const PACCHETTI = { sviluppo: "Sviluppo", sicurezza: "Sicurezza" };
+const spento = (modo) => stato.spenti.find((v) => v.id === (stato.alias[modo] || modo)) || null;
+// Una conversazione nata con uno strumento spento è in sola lettura, qualunque strumento si scelga.
+const convSpenta = () => (stato.conv ? spento(stato.conv.modo) : null);
+const vestito = (id) => {
+  const s = spento(id);
+  return stato.vestiti.find((v) => v.id === id) || (s ? { ...s, descrizione: "", tipo_input: "chat", nota: "", stato: "bloccato",
+    motivo: "", modello_auto: null, segnaposto: "Conversazione in sola lettura" } : undefined);
+};
 
 // ── Markdown minimale e sicuro (modulo dedicato /static/verice_markdown.js) ──
 const { esc, senzaSegnaposto, inline, markdown } = window.VericeMarkdown;
@@ -89,6 +99,7 @@ async function caricaStato() {
   $("#versione").textContent = "v" + s.versione;
   $("#cartella").textContent = s.cartella_dati;
   const chip = $("#chip-docker");
+  chip.hidden = !s.docker_serve;           // nessuno strumento acceso usa Docker: il server non lo controlla
   chip.textContent = s.docker ? "Docker attivo" : "Docker spento";
   chip.className = "chip avanzato" + (s.docker ? "" : " no");
   chip.title = s.docker ? "Docker attivo: i vestiti con la sandbox possono eseguire il codice" :
@@ -114,7 +125,7 @@ async function caricaStato() {
   }
   if (!sel.value) sel.value = AUTO;      // la scelta salvata non c'è più (modello rimosso)
   preselezionaModello();
-  stato.avvio = s.avvio || null;
+  stato.avvio = s.avvio || null; stato.avvisiMotore = s.avvisi_motore || [];
   disegnaAvvio(); aggiornaNotaModello();
   aggiornaInvia();
   riagganciaDownload();
@@ -126,20 +137,99 @@ const AUTO = "auto";
 function preselezionaModello() {
   const o = $("#modello-auto");
   if (!o) return;
-  const auto = ((vestito(stato.modo) || CHAT).modello_auto || {}).nome;
+  const auto = ((vestito(convSpenta() ? "chat" : stato.modo) || CHAT).modello_auto || {}).nome;
   o.textContent = `Automatico (per compito) · ${auto ? etichettaModello(auto, modelliInstallati()) : "nessun modello adatto"}`;
   o.title = "Verice sceglie il modello installato migliore per il vestito attivo";
 }
 
 // ── Vestiti: la barra dei modi si costruisce da /api/vestiti ──
 async function caricaVestiti() {
-  const d = await api("/api/vestiti");
+  const d = await api("/api/vestiti"), prima = stato.caricati && stato.spenti.map((v) => v.id).join();
+  stato.spenti = d.spenti || []; stato.avvisoPacchetti = d.avviso_pacchetti || null;
   stato.vestiti = d.vestiti; stato.alias = d.alias || {}; stato.scartati = d.scartati || []; stato.fascia = d.fascia;
   stato.gruppi = d.gruppi || null;
   stato.caricati = true;
   disegnaModi(); preselezionaModello();
   impostaModo(stato.conv ? stato.conv.modo || "chat" : stato.modo);
+  disegnaAvvisoPacchetti();
+  const cambiati = prima !== stato.spenti.map((v) => v.id).join();
+  // La barra laterale può essere stata disegnata prima che si sapessero i nomi degli strumenti.
+  if (cambiati && !document.querySelector("#elenco .rinomina-campo")) disegnaBarra();
   if ((!stato.conv || !stato.conv.messaggi.length) && !stato.lavoro) mostra();
+  else if (cambiati && !stato.inCorso && !stato.lavoro && !stato.revisione) {
+    // Un pacchetto è cambiato, qui o in un'altra finestra: i pulsanti dei messaggi si ridisegnano sul posto.
+    const y = $("#messaggi").scrollTop; mostra(); $("#messaggi").scrollTop = y;
+  }
+}
+
+// ── Pacchetti: gli strumenti sperimentali, spenti di serie ──
+const RIGHE_PACCHETTI = {
+  sviluppo: "scrive codice Python e, se Docker è attivo, lo prova in uno spazio chiuso e senza rete. Con questo " +
+    "pacchetto anche la calibrazione dei modelli esegue sul tuo computer una breve funzione scritta dal modello, senza Docker.",
+  sicurezza: "aiutano a cercare problemi, ma possono non vederne o segnalarne di inesistenti. Usali solo su sistemi tuoi o con un'autorizzazione scritta.",
+};
+// I nomi degli strumenti vengono dai manifest, accesi o spenti che siano.
+function rigaPacchetto(id) {
+  const nomi = [...stato.vestiti, ...stato.spenti].filter((v) => v.pacchetto === id).map((v) => v.nome);
+  return (nomi.length ? nomi.join(", ") + ": " : "") + (RIGHE_PACCHETTI[id] || "");
+}
+async function impostaPacchetto(id, acceso) {
+  try {
+    await api("/api/impostazioni", { method: "PATCH", body: JSON.stringify({ [`pacchetto_${id}_attivo`]: acceso }) });
+  } catch (e) { notifica(`Pacchetto ${PACCHETTI[id]} non ${acceso ? "acceso" : "spento"}: ` + e.message, "errore"); return false; }
+  stato.opzioni = {}; stato.motoriSicurezza = null; $("#selezione").dataset.vestito = "";
+  try {
+    await Promise.all([caricaStato(), caricaVestiti()]);
+    await caricaElenco();
+    if (stato.avanzata && $("#computer").style.display === "block") caricaComputer();
+  } catch (e) { notifica("Pagina non aggiornata: " + e.message, "errore"); }
+  return true;
+}
+async function apriPacchetti() {
+  let valori;
+  try { valori = await api("/api/impostazioni"); } catch (e) { notifica("Pacchetti non disponibili: " + e.message, "errore"); return; }
+  const dlg = $("#pacchetti"); dlg.innerHTML = "";
+  const box = nodo("div", "gestione-box"), testa = nodo("div", "gestione-testa"), titolo = nodo("h2", "", "Pacchetti");
+  titolo.id = "pacchetti-titolo";
+  const chiudi = nodo("button", "chiudi-dialogo", "×"); chiudi.type = "button"; chiudi.setAttribute("aria-label", "Chiudi");
+  chiudi.onclick = () => dlg.close();
+  testa.append(titolo, chiudi);
+  box.append(testa, nodo("p", "gestione-nota", "Verice parte con Chat, Progetti e Documenti. Questi strumenti sono sperimentali: accendili " +
+    "solo se ti servono. Spegnendoli, le loro conversazioni restano e si possono leggere."));
+  for (const [id, nome] of Object.entries(PACCHETTI)) {
+    const riga = nodo("div", "pacchetto"), etichetta = nodo("label", "interruttore"), casella = nodo("input"), testo = nodo("p", "", rigaPacchetto(id));
+    casella.type = "checkbox"; casella.dataset.pacchetto = id; casella.checked = valori[`pacchetto_${id}_attivo`] === true;
+    testo.id = `pacchetto-${id}`; casella.setAttribute("aria-describedby", testo.id);
+    casella.onchange = async () => {
+      const acceso = casella.checked;
+      casella.disabled = true;
+      if (!await impostaPacchetto(id, acceso)) casella.checked = !acceso;
+      casella.disabled = false; casella.focus();
+    };
+    etichetta.append(casella, " " + nome); riga.append(etichetta, testo); box.append(riga);
+  }
+  dlg.append(box);
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
+  if (!dlg.open) dlg.showModal();
+}
+$("#pacchetti-btn").onclick = () => { impostaBarra(false); apriPacchetti(); };
+
+// Una volta sola, per chi ha già conversazioni di strumenti ora spenti: resta finché non si chiude o non si
+// accende un pacchetto (il server se lo ricorda).
+function disegnaAvvisoPacchetti() {
+  const el = $("#avviso-pacchetti"), a = stato.avvisoPacchetti;
+  el.hidden = !a; el.innerHTML = "";
+  if (!a) return;
+  const nomi = a.pacchetti.map((p) => PACCHETTI[p] || p), una = a.conversazioni === 1, riga = nodo("div", "riga-pacchetti");
+  const chiudi = bottone("Ho capito", async () => {
+    try { await api("/api/impostazioni", { method: "PATCH", body: JSON.stringify({ avviso_pacchetti_visto: true }) }); }
+    catch (e) { notifica("Avviso non chiuso: " + e.message, "errore"); return; }
+    stato.avvisoPacchetti = null; disegnaAvvisoPacchetti();
+  }, true);
+  riga.append(nodo("span", "", `Gli strumenti ${nomi.length > 1 ? "dei pacchetti" : "del pacchetto"} ${nomi.join(" e ")} ora sono spenti e si accendono da ` +
+    `«Pacchetti». ${una ? "Una tua conversazione li usa" : `${a.conversazioni} tue conversazioni li usano`}: non è stato cancellato niente, ` +
+    `${una ? "puoi leggerla" : "puoi leggerle"} e scaricarne i file.`), bottone("Apri «Pacchetti»", apriPacchetti), chiudi);
+  el.appendChild(riga);
 }
 
 function usabile(v) {
@@ -165,7 +255,7 @@ function disegnaModi() {
       b.title = v.descrizione + (v.motivo ? " — " + v.motivo : "");
       classiModo(b, v);
       b.classList.toggle("on", v.id === stato.modo);
-      b.onclick = () => impostaModo(v.id);
+      b.onclick = () => scegliModo(v.id);
       el.appendChild(b);
       continue;
     }
@@ -187,7 +277,7 @@ function disegnaModi() {
         voce.title = v.descrizione + (v.motivo ? " — " + v.motivo : "");
         classiModo(voce, v);
         voce.classList.toggle("on", v.id === stato.modo);
-        voce.onclick = () => { chiudiMenuModi(); impostaModo(v.id); };
+        voce.onclick = () => { chiudiMenuModi(); scegliModo(v.id); };
         menu.appendChild(voce);
       }
       const box = b.getBoundingClientRect();
@@ -206,13 +296,27 @@ document.addEventListener("click", (e) => { if (!e.target.closest(".menu-modi"))
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") chiudiMenuModi(); });
 addEventListener("resize", chiudiMenuModi);
 
+// Uno strumento scelto dalla barra mentre si legge una conversazione in sola lettura ne comincia una nuova: la
+// storia dell'altro strumento non finisce nella Chat.
+function scegliModo(id) {
+  if (convSpenta()) nuovaChat(null);
+  impostaModo(id);
+}
+
 function impostaModo(modo) {
-  modo = stato.alias[modo] || modo;
+  const sola = convSpenta();
+  modo = sola ? sola.id : spento(modo) ? "chat" : stato.alias[modo] || modo;
   const v = vestito(modo) || CHAT;
   stato.modo = v.id;
   disegnaModi();
   $("#nota").textContent = v.nota || "";
   const av = $("#avviso-vestito"); av.innerHTML = "";
+  if (sola) {
+    const riga = nodo("div", "riga-pacchetti"), nome = PACCHETTI[sola.pacchetto] || sola.pacchetto;
+    const accendi = bottone(`Accendi ${nome}`, () => impostaPacchetto(sola.pacchetto, true)); accendi.title = rigaPacchetto(sola.pacchetto);
+    riga.append(nodo("span", "", `Sola lettura: questa conversazione è di «${sola.nome}», del pacchetto ${nome}, che è spento. Per continuarla accendi il pacchetto.`), accendi);
+    av.appendChild(riga);
+  }
   if (v.stato !== "pronto" && v.motivo) {
     const s = document.createElement("div"); s.className = usabile(v) ? "avviso" : "errore";
     s.textContent = (usabile(v) ? "⚠ " : "Non disponibile: ") + v.motivo +
@@ -231,7 +335,7 @@ function impostaModo(modo) {
   // Ragionamento e immagini sono della sola Chat: negli altri strumenti l'interruttore sparisce e le
   // immagini in attesa si tolgono (il server le rifiuterebbe), dicendolo.
   $("#ragionamento-box").hidden = v.id !== "chat";
-  if (v.id !== "chat" && stato.immagini.length) {
+  if (v.id !== "chat" && !sola && stato.immagini.length) {
     togliImmagini(stato.immagini); stato.immagini = []; disegnaAllegati();
     $("#nota").textContent = "Le immagini si possono allegare solo in Chat: le ho tolte dal messaggio.";
   }
@@ -295,7 +399,7 @@ function aggiornaSuggerimentoMotoriSicurezza(el) {
 
 function aggiornaNotaModello() {
   const el = $("#nota-modello"), v = vestito(stato.modo) || CHAT;
-  if (stato.avanzata || !stato.caricati || avvioBloccante()) { el.textContent = ""; return; }    // la scheda dice già cosa manca
+  if (stato.avanzata || !stato.caricati || avvioBloccante() || convSpenta()) { el.textContent = ""; return; }    // la scheda dice già cosa manca
   const m = v.modello_auto;
   el.textContent = m ? `Modello scelto per questo computer: ${m.nome}.` :
     "Nessun modello locale utilizzabile: avvia Ollama, LM Studio o llama.cpp con almeno un modello installato.";
@@ -475,7 +579,9 @@ function modelloPronto(v) {
 function opzioniKo(v) { const o = stato.opzioni[v.id]; return (v.selezione || v.tipo_input === "lavoro") && !!o && o.disponibile === false; }
 
 function aggiornaInvia() {
-  const v = vestito(stato.modo) || CHAT, inv = $("#invia");
+  const v = vestito(stato.modo) || CHAT, inv = $("#invia"), sola = !!convSpenta();
+  $("#testo").disabled = sola;
+  if (sola && !stato.inCorso) { inv.textContent = "Invia"; inv.disabled = $("#allega").disabled = true; return; }
   const pronto = usabile(v) && modelloPronto(v) && !opzioniKo(v);
   if (v.tipo_input === "lavoro") {
     const corre = stato.lavoro && stato.conv && stato.lavoro.conv === stato.conv.id;
@@ -514,7 +620,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   chiudiMenuSposta();
   const dlg = $("#progetto-dialogo");
-  if ((dlg && dlg.open) || $("#conferma").open || $("#gestione").open) return;
+  if ((dlg && dlg.open) || $("#conferma").open || $("#gestione").open || $("#pacchetti").open) return;
   if (stato.guidaAperta) { stato.guidaAperta = false; disegnaGuida(); $("#guida-btn").focus(); }
   if (document.body.classList.contains("barra-aperta")) { impostaBarra(false); $("#barra-btn").focus(); }
 });
@@ -1643,7 +1749,7 @@ async function fileABase64(file) {
 }
 async function leggiFileAllegati(files) {
   const v = vestito(stato.modo) || CHAT;
-  if (v.tipo_input === "lavoro" || stato.inCorso || !files || !files.length) return;
+  if (v.tipo_input === "lavoro" || convSpenta() || stato.inCorso || !files || !files.length) return;
   stato.caricaAllegati = true; aggiornaInvia();
   const avvisi = [];
   try {
@@ -1791,7 +1897,7 @@ function ultimaRisposta(m) {
 function azioniRisposta(m) {
   const det = m.dettagli || {};
   if (!ultimaRisposta(m)) return null;
-  const box = nodo("div", "azioni-risposta");
+  const box = nodo("div", "azioni-risposta"), manca = spento(m.modo);
   // AI Pentester: rivedere SOLO le prove rimaste «da rivedere», senza rifare nessun attacco.
   const amb = det.rivedi_ambigui;
   if (amb && amb.ambigui > 0) {
@@ -1823,13 +1929,18 @@ function azioniRisposta(m) {
       box.appendChild(a);
     }
   }
-  return box.children.length ? box : null;
+  if (!box.children.length) return null;
+  if (manca) {                       // lo strumento di QUESTO messaggio è spento: rifarlo in Chat sarebbe un'altra cosa
+    for (const b of box.children) b.disabled = true;
+    box.append(nodo("div", "serve-pacchetto", `Per rifarlo serve «${manca.nome}»: accendi il pacchetto ${PACCHETTI[manca.pacchetto] || manca.pacchetto} da «Pacchetti».`));
+  }
+  return box;
 }
 
 // Rimanda la stessa richiesta cambiando una cosa sola: la modalità del vestito, oppure la scelta del
 // modello («Automatico»). Niente scorciatoie: si usa la stessa invia() di sempre.
 async function riprovaRichiesta(btn, m, { modalita, automatico } = {}) {
-  if (stato.inCorso || stato.creando || stato.revisione) return;
+  if (stato.inCorso || stato.creando || stato.revisione || spento(m.modo) || convSpenta()) return;
   const ril = (m.dettagli || {}).rilancio_consigliato || {};
   const modo = stato.alias[m.modo] || m.modo;
   const v = vestito(modo);
@@ -1996,6 +2107,7 @@ function disegnaBenvenuto(el) {
 
 function mostra() {
   const el = $("#messaggi");
+  if (spento(stato.modo) && !convSpenta()) impostaModo("chat");      // lasciata una conversazione in sola lettura
   // Dalla schermata vuota alla conversazione: i messaggi entrano con una transizione breve.
   const dalBenvenuto = !!el.querySelector(".benvenuto");
   el.innerHTML = "";
@@ -2137,6 +2249,9 @@ function schedaAvvio() {
 // Caso 3: ci sono modelli, ma nessuno fra i consigliati. Avviso discreto, chiudibile, non bloccante.
 function disegnaAvvisoModello() {
   const el = $("#avviso-modello"); el.innerHTML = "";
+  const scaricando = !!(stato.download && stato.download.corre);
+  const proprio = scaricando ? null : (schedaProva() || schedaMotoreVecchio());
+  if (proprio) { el.style.display = "block"; el.appendChild(proprio); return; }
   const a = stato.avvio;
   // «Non ora» vale anche se la proposta cambia con la RAM libera: basta che il modello rifiutato sia
   // ancora fra le opzioni, altrimenti l'avviso tornerebbe a ogni oscillazione.
@@ -2161,6 +2276,82 @@ function disegnaAvvio() {
   disegnaAvvisoModello();
   disegnaDownloadCatalogo();
   if ((!stato.conv || !stato.conv.messaggi.length) && !stato.lavoro) mostra();
+}
+
+// ── Prova di avvio: dopo un download il server fa partire davvero il modello e controlla che funzioni. ──
+// L'utente legge «Funziona» o che cosa fare, mai i parametri; i numeri stanno nella Modalità avanzata.
+// Se intanto scrive un messaggio, il server ferma la prova da sé: la precedenza è la sua.
+function schedaProva() {
+  const p = stato.prova;
+  if (!p || (!p.corre && !p.avviso)) return null;
+  const box = nodo("div", "avviso-modello"), azioni = nodo("div", "azioni"), alt = p.alternativa || {};
+  box.appendChild(nodo("div", "", p.corre ? p.testo : `${p.modello}: ${p.testo}`));
+  if (p.corre) azioni.appendChild(bottone("Salta", annullaProva, true));
+  else {
+    if (alt.installato) box.appendChild(nodo("div", "piccolo", `Con la scelta automatica Verice usa ${alt.installato}.`));
+    if (alt.da_scaricare) {
+      const d = alt.da_scaricare;
+      box.appendChild(nodo("div", "piccolo", `Per questo computer c'è un modello più leggero: ${d.nome} (circa ${gb(d.byte)}).`));
+      azioni.appendChild(bottone("Scaricalo", () => { stato.prova = null; scaricaModello(d.tag); }));
+    }
+    azioni.appendChild(bottone("Chiudi", () => { stato.prova = null; disegnaAvvisoModello(); }, true));
+  }
+  box.appendChild(azioni);
+  return box;
+}
+
+// Versione del motore con un difetto noto che fa fallire le analisi: si dice prima che succeda.
+function schedaMotoreVecchio() {
+  const a = stato.avvisiMotore.find((x) => x.effetto === "json" && localStorage.getItem("verice.nascondi_motore") !== x.id);
+  if (!a) return null;
+  const box = nodo("div", "avviso-modello"), azioni = nodo("div", "azioni");
+  box.appendChild(nodo("div", "", a.testo));
+  azioni.appendChild(bottone("Non ora", () => { localStorage.setItem("verice.nascondi_motore", a.id); disegnaAvvisoModello(); }, true));
+  box.appendChild(azioni);
+  return box;
+}
+
+async function annullaProva() {
+  try { await api("/api/modelli/prova/annulla", { method: "POST" }); } catch (e) { /* finisce da sé */ }
+}
+
+async function provaModello(modello, motoreUrl = null, dopoDownload = false) {
+  if ((stato.prova && stato.prova.corre) || (stato.cal && stato.cal.corre)) return;
+  stato.prova = { modello, corre: true, testo: `Controllo che ${modello} funzioni…` };
+  disegnaAvvisoModello(); disegnaCalibrazione();
+  let esito = null;
+  try {
+    const r = await fetch("/api/modelli/prova", { method: "POST", headers: { "Content-Type": "application/json", "X-Verice": "1" },
+      body: JSON.stringify({ modello, motore_url: motoreUrl, dopo_download: dopoDownload }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
+    const lettore = r.body.getReader(), dec = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await lettore.read();
+      buffer += done ? dec.decode() : dec.decode(value, { stream: true });
+      const parti = buffer.split(/\r?\n\r?\n/);
+      buffer = done ? "" : parti.pop();
+      for (const p of parti) {
+        if (!p.trim().startsWith("data:")) continue;
+        const ev = JSON.parse(p.trim().slice(5));
+        if (["progresso", "stato"].includes(ev.tipo)) { stato.prova.testo = ev.testo; disegnaAvvisoModello(); }
+        else esito = ev;
+      }
+      if (done) break;
+    }
+    if (!esito) esito = { tipo: "errore", testo: "La prova si è interrotta prima della fine." };
+  } catch (e) {
+    esito = { tipo: "errore", testo: e.message };
+  }
+  const p = esito.prova, bene = !!p && p.testo === "Funziona.";
+  stato.prova = esito.tipo === "annullato" || bene ? null
+    : { modello, corre: false, avviso: true, testo: p ? p.testo : esito.testo, alternativa: esito.alternativa };
+  // L'esito può cambiare il modello scelto in automatico: si rileggono i vestiti, che lo dichiarano.
+  if (p) await caricaVestiti().catch(() => {});
+  disegnaAvvisoModello();
+  await aggiornaCalibrazione();
+  if (bene) $("#nota").textContent = "Il modello funziona: puoi scrivere." + (esito.seguito
+    ? " Quando il computer è libero, Verice lo prova ancora per qualche minuto." : "");
 }
 
 // Un download già partito (la pagina è stata ricaricata, o l'ha avviato un'altra finestra): la barra
@@ -2225,6 +2416,7 @@ async function scaricaModello(modello, ripresa = null) {
     await caricaVestiti().catch(() => {});
     if ($("#computer").style.display === "block") caricaComputer();
     $("#nota").textContent = "Modello pronto: ora puoi scrivere.";      // dopo impostaModo, che riscrive la nota
+    provaModello(modello, null, true);           // non si aspetta: intanto si può già scrivere
   } else {
     await caricaStato().catch(() => disegnaAvvio());
   }
@@ -2363,6 +2555,7 @@ async function invia() {
   const v = vestito(stato.modo) || CHAT;
   if (v.tipo_input === "lavoro") return inviaLavoro();
   if (stato.inCorso) { stato.inCorso.abort(); fermaTitoloInCorso(); return; }
+  if (convSpenta()) return;
   const testo = $("#testo").value.trim();
   const allegatiInviati = [...stato.allegati];
   const immaginiInviate = v.id === "chat" ? [...stato.immagini] : [];
@@ -2599,7 +2792,7 @@ function impostaAvanzata(attiva) {
 $("#avanzata").onchange = () => impostaAvanzata($("#avanzata").checked);
 
 // ── Il tuo computer: componenti, fascia, modelli consigliati e vestiti (GET /api/hardware) ──
-const DOVE = { gpu: "● GPU", mista: "◐ GPU + CPU", cpu: "○ solo CPU", non_entra: "✕ non entra", sconosciuto: "? sconosciuto" };
+const DOVE = { gpu: "● GPU", moe_offload: "◕ GPU, esperti in RAM", mista: "◐ GPU + CPU", cpu: "○ solo CPU", non_entra: "✕ non entra", sconosciuto: "? sconosciuto" };
 const STATI = { pronto: "pronto", limitato: "⚠ limitato", sotto_fascia: "sotto la fascia", bloccato: "✕ bloccato" };
 function gib(x) { return x == null ? "?" : x.toFixed(1) + " GiB"; }
 async function caricaComputer() {
@@ -2637,8 +2830,11 @@ async function caricaComputer() {
   h += `<h3>Modello consigliato per compito</h3><table><tr><th>Compito</th><th>Modello</th><th>Contesto</th><th>Dove gira</th><th>Prove</th></tr>`;
   for (const c of d.compiti) {
     const prove = c.evidenze.map((e) => `${t(e.esito)} <span class="nota-pc">(${t(e.dove)}, ${e.esecuzioni} esec.)</span>`).join("<br>");
+    // Il banco di riferimento è una prova, non un lavoro completo: non toglie il «non misurato».
+    const b = c.banco;
+    const banco = b ? `<div class="nota-pc" title="${t(b.fonte)}">Banco: ${t(b.esito)}, ${b.esecuzioni} varianti, ${t(b.dove_breve)}</div>` : "";
     h += `<tr><td>${t(c.nome)}</td><td>${t(c.modello || "—")}</td><td>${c.finestra ? t(c.finestra / 1024) + "k" : "—"}</td><td class="dove">${t(DOVE[c.dove] || "—")}</td>
-      <td>${prove || "<i>non misurato</i>"}${c.spiegazione ? `<div class="spiegazione-pc">${codiceInline(c.spiegazione)}</div>` : ""}<div class="nota-pc">${t(c.nota)}</div></td></tr>`;
+      <td>${prove || "<i>non misurato</i>"}${banco}${c.spiegazione ? `<div class="spiegazione-pc">${codiceInline(c.spiegazione)}</div>` : ""}<div class="nota-pc">${t(c.nota)}</div></td></tr>`;
   }
   h += "</table>";
   if (d.modelli.length) h += catalogo;
@@ -2689,10 +2885,61 @@ async function caricaComputer() {
 // punteggi né i tok/s né i pulsanti. La barra si aggiorna SUL POSTO, come quella del download:
 // ridisegnare la tabella a ogni evento faceva ripartire l'animazione e ballare i numeri.
 const STATI_CAL = { calibrato: "calibrato", stantio: "da rifare: prove aggiornate o modello riscaricato",
-  non_calibrato: "non calibrato" };
+  incompleto: "da completare: manca la prova di codice", non_calibrato: "non calibrato" };
 const PASSO_CALIBRAZIONE_MS = 100;
+// La prova di avvio in una cella: esito e finestra; velocità e memoria misurate stanno nel titolo.
+const ESITI_PROVA = { funziona: "funziona", lento: "lento", non_parte: "non parte" };
+const STRUMENTI_PROVA = { ok: "corretti", non_supportati: "non previsti dal modello", template_rotto: "formato sbagliato",
+  argomenti_errati: "argomenti sbagliati", non_chiamato: "non usati", errore: "errore" };
+function provaBreve(p) {
+  if (!p) return "—";
+  const f = p.finestra_fluida || p.finestra_max || p.finestra_provata;
+  return [ESITI_PROVA[p.esito] + (f ? ` · ${Math.round(f / 1024)}k` : ""), p.json === false ? "JSON no" : "",
+    p.da_riprovare ? "da riprovare" : ""].filter(Boolean).join(" · ");
+}
+function dettagliProva(p) {
+  if (!p) return "Mai provato: «Prova» fa partire il modello e controlla velocità, risposte JSON e strumenti.";
+  const v = (x, u) => (x == null ? null : `${x} ${u}`);
+  return [p.testo, ["caricamento", v(p.caricamento_s, "s")], ["lettura", v(p.lettura_tok_s, "tok/s")],
+    ["scrittura", v(p.tok_s, "tok/s")], ["memoria", v(p.memoria_gib, "GiB")], ["di cui in VRAM", v(p.vram_gib, "GiB")],
+    ["strumenti", STRUMENTI_PROVA[p.strumenti]],
+    ["altre finestre", (p.tentativi || []).slice(0, -1).map((x) => `${x.finestra}: ${ESITI_PROVA[x.esito]} ${x.motivo || ""}`.trim()).join("; ")],
+    ["nota", p.da_riprovare ? "il motore è stato aggiornato dopo questa prova" : ""]]
+    .map((x) => (Array.isArray(x) ? (x[1] ? `${x[0]}: ${x[1]}` : "") : x)).filter(Boolean).join("\n");
+}
 const puntoBreve = (x) => (x == null ? "—" : String(Math.round(x)));
-const puntiBrevi = (v) => `${puntoBreve(v.json)} · ${puntoBreve(v.codice)} · ${puntoBreve(v.fedelta)}`;
+// Le micro-prove che si fanno adesso: quella di codice c'è solo col pacchetto Sviluppo acceso.
+const NOMI_PROVE = { json: "JSON", codice: "Codice", fedelta: "Fedeltà" };
+const proveBrevi = () => (stato.calibrazione && stato.calibrazione.prove) || Object.keys(NOMI_PROVE);
+const puntiBrevi = (v) => proveBrevi().map((p) => puntoBreve(v[p])).join(" · ");
+// Prove lunghe: documento da 16K, da 32K e più passi con strumenti. «–» = provata ma non misurabile qui.
+const PROVE_LUNGHE = [["documento_16k", "documento"], ["documento_32k", "documento 32K"], ["strumenti", "strumenti"]];
+function lungheBrevi(v) {
+  const l = v.lunghe || {};
+  return PROVE_LUNGHE.filter(([k]) => l[k]).map(([k, n]) => `${n} ${l[k].punteggio == null ? "–" : Math.round(l[k].punteggio)}`).join(" · ");
+}
+// Ogni prova si fa su tre testi e conta la mediana: nel suggerimento anche il voto più basso e il più alto.
+const intervalloLunga = (e) => (e.esecuzioni > 1 && e.minimo != null
+  ? `mediana di ${e.esecuzioni} testi, da ${Math.round(e.minimo)} a ${Math.round(e.massimo)}; ` : "");
+const dettagliLunghe = (v) => PROVE_LUNGHE.filter(([k]) => (v.lunghe || {})[k])
+  .map(([k, n]) => `${n}: ${intervalloLunga(v.lunghe[k])}${v.lunghe[k].motivo || "nessun errore"}`).join("\n");
+async function proveLunghe(azione) {
+  try {
+    const r = await api("/api/modelli/prove-lunghe" + (azione === "ferma" ? "/annulla" : ""), { method: "POST",
+      body: JSON.stringify({ modello: null }) });
+    if (azione !== "ferma" && !r.sottofondo) $("#nota").textContent = "Nessun altro modello può fare le prove lunghe su questo computer.";
+  } catch (e) { $("#nota").textContent = e.message; }
+  await aggiornaCalibrazione();
+}
+// Le prove vanno avanti nel server: finché ce ne sono e la sezione si vede, lo stato si rilegge ogni tanto.
+function seguiProveLunghe() {
+  clearTimeout(seguiProveLunghe.timer);
+  if (!stato.calibrazione || !stato.calibrazione.sottofondo) return;
+  seguiProveLunghe.timer = setTimeout(() => {
+    const el = $("#calibrazione-pc");
+    if (el && el.offsetParent && !(stato.cal && stato.cal.corre)) aggiornaCalibrazione(); else seguiProveLunghe();
+  }, 5000);
+}
 const testoStatoCalibrazione = (c) => (c && c.testo) || "Preparo la calibrazione…";
 const percentualeCalibrazione = (c) => (c && c.totale ? Math.min(100, Math.round((100 * (c.fatte || 0)) / c.totale)) : 0);
 
@@ -2719,6 +2966,7 @@ async function aggiornaCalibrazione() {
   if (!$("#calibrazione-pc")) return;
   try { stato.calibrazione = await api("/api/modelli/calibrazione"); } catch (e) { stato.calibrazione = null; }
   disegnaCalibrazione();
+  seguiProveLunghe();
 }
 
 function disegnaCalibrazione() {
@@ -2726,12 +2974,21 @@ function disegnaCalibrazione() {
   if (!el) return;
   const d = stato.calibrazione, c = stato.cal, t = (x) => esc(String(x ?? ""));
   if (!d) { el.innerHTML = `<div class="nota-pc">Stato della calibrazione non disponibile.</div>`; return; }
-  const corre = !!(c && c.corre), voci = d.modelli || [];
-  const daFare = voci.filter((v) => v.stato !== "calibrato").length;
+  const corre = !!(c && c.corre) || !!(stato.prova && stato.prova.corre), voci = d.modelli || [];
+  const daFare = voci.filter((v) => v.stato !== "calibrato").length, sotto = d.sottofondo;
+  const prove = proveBrevi(), quante = prove.length === 3 ? "tre" : "due";
+  const senzaLunghe = voci.filter((v) => v.motore_tipo === "ollama" && Object.keys(v.lunghe || {}).length < PROVE_LUNGHE.length).length;
   let h = `<div class="cal-azioni"><button class="scarica" data-calibra-nuovi="1"${corre || !daFare ? " disabled" : ""}
-      title="Prova i modelli non ancora calibrati con tre micro-prove brevi, tutte sul tuo computer: nessun dato esce dalla macchina.">Calibra nuovi</button>
-    <span class="nota-pc">${daFare ? t(daFare + (daFare > 1 ? " da calibrare" : " da calibrare")) : "tutti calibrati"}</span></div>`;
-  if (corre) {
+      title="Prova i modelli non ancora calibrati con ${quante} micro-prove brevi, tutte sul tuo computer: nessun dato esce dalla macchina.">Calibra nuovi</button>
+    <span class="nota-pc">${daFare ? t(daFare + (daFare > 1 ? " da calibrare" : " da calibrare")) : "tutti calibrati"}</span>
+    <button class="scarica" data-lunghe="avvia"${corre || sotto || !senzaLunghe ? " disabled" : ""}
+      title="Un documento lungo e un compito in più passi, per ogni modello a cui mancano. Partono quando il computer è libero e si fermano se usi Verice: alcuni minuti per modello.">Prove lunghe</button></div>`;
+  if (sotto) {
+    h += `<div class="cal-corsa" data-sottofondo="1"><span class="cal-stato" title="${t(sotto.testo)}">${t(sotto.testo)}</span>
+      ${sotto.in_coda > 1 ? `<span class="cal-perc">${t(sotto.in_coda)} in coda</span>` : ""}
+      <button class="bottone secondario" data-lunghe="ferma">Ferma</button></div>`;
+  }
+  if (c && c.corre) {
     h += `<div class="cal-corsa" data-calibrazione="${t(c.modello || "nuovi")}">
       <div class="barra"><div style="width:${percentualeCalibrazione(c)}%"></div></div>
       <span class="cal-stato" title="${t(testoStatoCalibrazione(c))}">${t(testoStatoCalibrazione(c))}</span>
@@ -2744,26 +3001,31 @@ function disegnaCalibrazione() {
     el.innerHTML = h + `<div class="nota-pc">Nessun modello installato da calibrare.</div>`;
     return;
   }
-  h += `<table class="cal-tabella"><tr><th>Modello</th><th>tok/s</th><th>JSON · Codice · Fedeltà</th><th>Stato</th><th></th></tr>`;
+  h += `<table class="cal-tabella"><tr><th>Modello</th><th>tok/s</th><th>${prove.map((p) => NOMI_PROVE[p]).join(" · ")}</th><th>Stato</th><th>Prova di avvio</th><th></th></tr>`;
   for (const v of voci) {
     const lento = v.lento ? ` <span class="cal-lento" title="Meno di ${t(d.soglia_lento)} token al secondo: il modello potrebbe non entrare in memoria e finire in parte sul disco (swap). Provane uno più piccolo.">⚠ lento</span>` : "";
     const quando = v.aggiornato ? ` title="Calibrato il ${t(dataBreve(v.aggiornato))}"` : "";
     h += `<tr${quando}><td>${t(etichettaModello(v.nome, modelliInstallati()))}</td>
       <td class="cal-num">${v.tok_s == null ? "—" : t(v.tok_s.toFixed(1))}${lento}</td>
-      <td class="cal-num">${t(puntiBrevi(v))}</td>
+      <td class="cal-num">${t(puntiBrevi(v))}${lungheBrevi(v) ? `<div class="cal-lunghe" title="${t(dettagliLunghe(v))}">${t(lungheBrevi(v))}</div>` : ""}</td>
       <td>${t(STATI_CAL[v.stato] || v.stato)}</td>
-      <td><button class="scarica" data-calibra="${t(v.nome)}"${corre ? " disabled" : ""}>Calibra</button></td></tr>`;
+      <td title="${t(dettagliProva(v.prova))}">${t(provaBreve(v.prova))}</td>
+      <td><button class="scarica" data-calibra="${t(v.nome)}"${corre ? " disabled" : ""}>Calibra</button>
+        <button class="scarica" data-prova="${t(v.nome)}" data-url="${t(v.motore_url)}"${corre ? " disabled" : ""}>Prova</button></td></tr>`;
   }
-  h += `</table><div class="nota-pc">Tre micro-prove brevi e sempre uguali — un oggetto JSON con una lista da ordinare e un
-    conteggio da far tornare, una funzione Python messa alla prova su sei casi limite, e la fedeltà a un documento che
+  h += `</table><div class="nota-pc">${quante === "tre" ? "Tre" : "Due"} micro-prove brevi e sempre uguali — un oggetto JSON con una lista da ordinare e un
+    conteggio da far tornare, ${prove.includes("codice") ? "una funzione Python messa alla prova su sei casi limite, " : ""}e la fedeltà a un documento che
     contiene una regola generale e una deroga che la ribalta — valutate qui sul tuo computer, in modo deterministico e senza
     nessun giudice esterno. I tok/s sono misurati sulle risposte vere, non stimati. Un modello riscaricato con lo stesso nome
     ha pesi diversi, e prove aggiornate non sono confrontabili con le vecchie: in tutti e due i casi le misure risultano «da
-    rifare». I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
+    rifare». Le prove lunghe sono due: otto domande su un regolamento che riempie tre quarti della finestra, e due compiti in
+    più passi su file finti. Ognuna si fa su tre testi diversi e conta la mediana. Partono da sole dopo un download, a computer libero. I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
   el.innerHTML = h;
   el.querySelectorAll("button[data-calibra]").forEach((b) => { b.onclick = () => calibraModelli(b.dataset.calibra); });
+  el.querySelectorAll("button[data-prova]").forEach((b) => { b.onclick = () => provaModello(b.dataset.prova, b.dataset.url); });
   const nuovi = el.querySelector("button[data-calibra-nuovi]");
   if (nuovi) nuovi.onclick = () => calibraModelli(null);
+  el.querySelectorAll("button[data-lunghe]").forEach((b) => { b.onclick = () => proveLunghe(b.dataset.lunghe); });
   const ferma = el.querySelector("button[data-cal-ferma]");
   if (ferma) ferma.onclick = fermaCalibrazione;
 }
@@ -2820,7 +3082,7 @@ async function calibraModelli(modello) {
 // ── Catalogo dei modelli: quale è in uso, consenso online (spento di default), aggiornamento e ricerca ──
 // Solo nella Modalità avanzata (#computer). Con il consenso spento la pagina non chiama né
 // /api/catalogo/aggiorna né /api/catalogo/cerca, e il server le rifiuterebbe comunque (403).
-const BADGE_DOVE = { gpu: "GPU", mista: "Mista", cpu: "CPU", non_entra: "Non entra", sconosciuto: "?" };
+const BADGE_DOVE = { gpu: "GPU", moe_offload: "GPU, esperti in RAM", mista: "Mista", cpu: "CPU", non_entra: "Non entra", sconosciuto: "?" };
 function codiceInline(s) { return esc(String(s ?? "")).replace(/`([^`]+)`/g, "<code>$1</code>"); }
 function dataBreve(iso) {
   const d = iso ? new Date(iso) : null;
@@ -2833,9 +3095,10 @@ function dataGiorno(iso) {                // «2026-12-15» è un giorno, non un
 const adatti = (n) => n === 1 ? "1 modello adatto a questo PC" : `${n} modelli adatti a questo PC`;
 
 // ── Vetrina: i modelli scaricabili, con i filtri. La lista arriva già ordinata dal server ──
-const COMPATIBILITA = { gpu: "GPU", mista: "GPU + CPU", cpu_veloce: "CPU veloce", cpu: "CPU", poca_ram: "Poca RAM libera",
+const COMPATIBILITA = { gpu: "GPU", moe_offload: "GPU + RAM", mista: "GPU + CPU", cpu_veloce: "CPU veloce", cpu: "CPU", poca_ram: "Poca RAM libera",
   non_entra: "Non entra" };
-const COMPATIBILITA_SPIEGATA = { gpu: "Lavora tutto sulla scheda video", mista: "In parte sulla scheda video, in parte sul processore: più lento",
+const COMPATIBILITA_SPIEGATA = { gpu: "Lavora tutto sulla scheda video",
+  moe_offload: "Usa insieme la scheda video e la RAM, nel modo adatto a questo modello (stima)", mista: "In parte sulla scheda video, in parte sul processore: più lento",
   cpu_veloce: "Lavora sul processore, con risposte scorrevoli", cpu: "Lavora sul processore: funziona, ma è più lento",
   poca_ram: "Entra nella RAM di questo PC, ma non in quella libera adesso: chiudi qualche applicazione prima di usarlo",
   non_entra: "Serve più memoria di quella di questo PC" };

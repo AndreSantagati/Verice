@@ -22,15 +22,19 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         except V.ErroreVestito as e:
             raise HTTPException(e.stato_http, str(e))
 
-    def _lavoro(vid) -> V.Vestito:
+    def _lavoro(vid, avvia: bool = False) -> V.Vestito:
+        """`avvia`: la rotta fa partire o alimenta un lavoro, quindi vuole lo strumento acceso. Stato,
+        annullamento e scarico no."""
         v = ctx.registro.vestiti.get(vid)
+        if avvia:
+            ctx.esigi_attivo(v)
         if v is None or v.tipo_input != "lavoro":
             raise HTTPException(404, "vestito inesistente")
         return v
 
     @router.post("/api/vestiti/{vid}/lavori")
     def crea_lavoro(vid: str, r: RichiestaLavoro):
-        _lavoro(vid)
+        _lavoro(vid, avvia=True)
         v = ctx.vestito_ammesso(vid, "lavoro", automatico=not r.modello)
         compito = v.manifest["compito_hardware"]
         motore, modello, _ = ctx.scelta_modello(r, compito)
@@ -38,6 +42,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             conv = ctx.archivio.leggi(r.conversazione)
         except KeyError:
             raise HTTPException(404, "conversazione inesistente")
+        ctx.esigi_scrivibile(conv)
         testo, avvisi_progetto, file_progetto = r.testo, [], []
         pid = conv.get("progetto_id")
         if pid and v.manifest.get("contesto_progetto") and ctx.progetti.esiste(pid):
@@ -72,7 +77,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
 
     @router.put("/api/vestiti/{vid}/lavori/{lid}/file")
     async def carica_file(vid: str, lid: str, nome: str, request: Request):
-        v = _lavoro(vid)
+        v = _lavoro(vid, avvia=True)
         massimo = min(v.istanza.max_byte_file() if v.ha("max_byte_file") else srv.MAX_BYTE_FILE_DEFAULT,
                       srv.MAX_BYTE_FILE_ASSOLUTO)
         troppo = HTTPException(413, f"file più grande di {massimo // 2**20} MB")
@@ -92,7 +97,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
 
     @router.post("/api/vestiti/{vid}/lavori/{lid}/avvia")
     def avvia_lavoro(vid: str, lid: str):
-        v = _lavoro(vid)
+        v = _lavoro(vid, avvia=True)
         risposta = _chiama(v.istanza.avvia, lid)
         cid = risposta.get("conversazione") if isinstance(risposta, dict) else None
         if isinstance(cid, str):

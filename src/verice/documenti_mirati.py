@@ -276,6 +276,82 @@ def _formatta_blocco(bid: str, n: dict, ruolo: str) -> str:
     return f"[{bid}] ({n['file']} · {n['sezione']}{pag}{tag_ruolo})\n{(n.get('testo') or '').strip()}"
 
 
+# Fase 7c: una tabella che non entra nel budget di un recupero si mostra per righe pertinenti alla domanda invece di
+# troncarla in testa. Con il troncamento il modello vedeva solo le prime righe del catalogo e dichiarava inesistenti
+# i controlli delle righe tagliate (misura 7b: 35B con Verice, 15 falsi positivi su 23 frasi oltre il taglio).
+# L'interruttore serve al braccio «Verice prima» del benchmark.
+ESTRATTO_TABELLE_PER_RIGHE = True
+QUOTA_ESTRATTO_TABELLA = 0.5    # quota massima del budget del recupero per l'estratto di una tabella
+MIN_BUDGET_ESTRATTO = 600       # sotto questo spazio residuo un estratto non serve: resta il comportamento di prima
+_RE_SEPARATORE_MD = re.compile(r"^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?$")
+_FILE_PSEUDO_RIGA = "\x00riga"  # nome che non compare in nessuna domanda: niente bonus «file citato» alle righe
+
+
+def _prima_cella(riga: str) -> str:
+    return riga.strip().strip("|").split("|")[0].strip()
+
+
+def _avviso_estratto(tid: str, mostrate: int, totali: int, prima: str, ultima: str) -> str:
+    estremi = f" (prima riga: {prima}; ultima riga: {ultima})" if prima and ultima else ""
+    return (f"[Estratto di {tid}: {mostrate} righe su {totali}{estremi}, scelte per pertinenza. Le righe non mostrate "
+            "esistono nel documento: non dedurre da questo estratto che una riga o un controllo manchi.]")
+
+
+def estratto_tabella(testo: str, domanda: str, max_caratteri: int) -> dict | None:
+    """Le righe di una tabella Markdown più pertinenti alla domanda, entro `max_caratteri`.
+
+    Tiene le righe del titolo (`[Tabella T1 — …]`), l'intestazione e il separatore; dà un punteggio a ogni riga
+    di dati (sigla della domanda presente nella riga: +18, come `_punteggi_ibridi`; poi BM25 sulle righe come
+    pseudo-blocchi) e prende le righe con punteggio > 0 dalla più pertinente finché entrano, rimesse nell'ordine
+    originale. Se nessuna riga ha punteggio, prende le prime. Chiude con un avviso che dice quante righe mostra
+    su quante e che le altre esistono. None se il testo non è una tabella o non entra nemmeno una riga.
+    """
+    righe = (testo or "").splitlines()
+    i_int = next((i for i, r in enumerate(righe) if r.lstrip().startswith("|")), None)
+    if i_int is None:
+        return None
+    testa = [r for r in righe[:i_int] if r.strip()] + [righe[i_int]]
+    j = i_int + 1
+    if j < len(righe) and _RE_SEPARATORE_MD.match(righe[j].strip()):
+        testa.append(righe[j])
+        j += 1
+    dati = [r for r in righe[j:] if r.strip()]
+    if not dati:
+        return None
+    totali = len(dati)
+    m_tid = _RE_MARCATORE_TAB_TESTO.search("\n".join(testa))
+    tid = m_tid.group(1).upper() if m_tid else "tabella"
+    prima, ultima = _prima_cella(dati[0]), _prima_cella(dati[-1])
+
+    base = IP._punteggi_bm25([{"file": _FILE_PSEUDO_RIGA, "sezione": "", "testo": r} for r in dati], domanda)
+    sigle_q = {m.group(1).lower() for m in _RE_SIGLA.finditer(domanda or "")}
+    punteggi = []
+    for r, b in zip(dati, base):
+        sigle_r = {m.group(1).lower() for m in _RE_SIGLA.finditer(r)}
+        punteggi.append(b + (18.0 if sigle_q & sigle_r else 0.0))
+    candidati = [i for i in sorted(range(totali), key=lambda i: (-punteggi[i], i)) if punteggi[i] > 0.0]
+    if not candidati:
+        candidati = list(range(totali))
+
+    riserva = len(_avviso_estratto(tid, totali, totali, prima, ultima)) + 1
+    disp = max_caratteri - sum(len(r) + 1 for r in testa) - riserva
+    scelte: list[int] = []
+    for i in candidati:
+        costo = len(dati[i]) + 1
+        if costo <= disp:
+            scelte.append(i)
+            disp -= costo
+    if not scelte:
+        return None
+    scelte.sort()
+    avviso = _avviso_estratto(tid, len(scelte), totali, prima, ultima)
+    return {
+        "testo": "\n".join(testa + [dati[i] for i in scelte] + [avviso]),
+        "righe_mostrate": len(scelte),
+        "righe_totali": totali,
+    }
+
+
 def recupera_mirato(
     indice: dict,
     domanda: str,
@@ -371,6 +447,48 @@ def recupera_mirato(
                 "testo": testo_n,
             })
             return True
+        resto = budget_caratteri - usati - sep
+        if tipo_b == "tabella" and ESTRATTO_TABELLE_PER_RIGHE and resto >= MIN_BUDGET_ESTRATTO:
+            testo_orig = n.get("testo") or ""
+            intestazione = len(_formatta_blocco(bid, n | {"testo": ""}, ruolo))
+            tetto = min(int(budget_caratteri * QUOTA_ESTRATTO_TABELLA), resto) - intestazione
+            est = estratto_tabella(testo_orig, domanda, tetto)
+            if est is not None:
+                formattato = _formatta_blocco(bid, n | {"testo": est["testo"]}, ruolo)
+                car_tot = max(int(n.get("caratteri_totali") or len(testo_orig)), len(testo_orig))
+                av_n = list(n.get("avvisi_copertura") or ())
+                av_est = (f"{n['file']} ({n['sezione']}): letti {est['righe_mostrate']} righe su "
+                          f"{est['righe_totali']} (estratto per pertinenza)")
+                if av_est not in av_n:
+                    av_n.append(av_est)
+                for av in av_n:
+                    if av and av not in avvisi_copertura:
+                        avvisi_copertura.append(av)
+                parti_testo.append(formattato)
+                usati += sep + len(formattato)
+                scelti_set.add(nid)
+                blocchi.append({
+                    "bid": bid,
+                    "id": nid,
+                    "id_provenienza": id_prov,
+                    "tipo_blocco": tipo_b,
+                    "colonne": list(n.get("colonne") or ()),
+                    "n_righe": int(n.get("n_righe") or 0),
+                    "righe_lette": est["righe_mostrate"],
+                    "righe_totali": est["righe_totali"],
+                    "caratteri_letti": len(est["testo"]),
+                    "caratteri_totali": car_tot,
+                    "troncato": True,
+                    "estratto_per_righe": True,
+                    "avvisi_copertura": av_n,
+                    "da_verificare": da_ver,
+                    "file": n["file"],
+                    "sezione": n["sezione"],
+                    "pagina": n.get("pagina") or "",
+                    "ruolo": ruolo,
+                    "testo": est["testo"],
+                })
+                return True
         if forza_taglio and budget_caratteri - usati - sep >= 160:
             pag = f" · {n['pagina']}" if n.get("pagina") else ""
             testa = f"[{bid}] ({n['file']} · {n['sezione']}{pag})\n"
@@ -691,11 +809,37 @@ def _blocco_e_estratto_visivo(blocco: dict) -> bool:
     return "estratto visivo" in (blocco.get("testo") or "").lower()
 
 
-def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict]) -> dict:
+def _numero_presente(val_num: str, raw: set[str], norm: set[str]) -> bool:
+    return val_num in raw or bool(_normalizza_numeri_varianti(val_num) & norm)
+
+
+def _numeri_di(testi) -> tuple[set[str], set[str]]:
+    raw: set[str] = set()
+    norm: set[str] = set()
+    for t in testi:
+        r, n = _numeri_nel_testo(t)
+        raw |= r
+        norm |= n
+    return raw, norm
+
+
+def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict], testi_noti=()) -> dict:
     """Verifica deterministicamente tutte le citazioni ``[B#]``, ``[T#]`` e ``[IMG#]`` e gli
     eventuali valori numerici attribuiti a una tabella, distinguendo i blocchi certi da quelli
-    provenienti da ``estratto_visivo (da verificare)``."""
+    provenienti da ``estratto_visivo (da verificare)``.
+
+    Un numero di una frase che cita una sola tabella si cerca in quella tabella. Se lì non c'è, non si segnala
+    in due casi soltanto: compare in un altro blocco citato nella stessa frase, oppure la frase è un confronto
+    (contiene anche un valore che nella tabella c'è) e il numero compare in ``testi_noti``, cioè nella bozza in
+    revisione. È la forma di ogni rilievo giusto in «Revisiona bozza»: «la bozza dice 24 ore, [T1] impone 4 ore»
+    (21/12/2026: prima veniva marcato «non riscontrato»). Resta segnalato «[T1] impone 30 giorni» quando 30 è
+    solo nella bozza: attribuire alla tabella il numero della bozza è l'errore da trovare. Se nella frase non c'è
+    nessun valore vero della tabella, si segnalano anche i numeri della bozza (la frase è sbagliata comunque).
+    Rischio residuo noto:
+    in «[T1] impone 30 giorni invece di 180», con 180 nella tabella e 30 nella bozza, i numeri invertiti non si
+    vedono."""
     mappa = _mappa_blocchi_provenienza(blocchi_forniti)
+    noti_raw, noti_norm = _numeri_di(t for t in testi_noti or () if isinstance(t, str))
     citazioni_certe: list[str] = []
     citazioni_visive: list[str] = []
     citazioni_inesistenti: list[str] = []
@@ -728,13 +872,18 @@ def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict]) ->
         tid = tags_tab[0]
         testo_tab = mappa[tid].get("testo") or ""
         raw_tab, norm_tab = _numeri_nel_testo(testo_tab)
-        for mv in _RE_VALORE_NUM_UNITA.finditer(frase):
-            val_num = mv.group("num_pre") or mv.group("num") or ""
-            varianti = _normalizza_numeri_varianti(val_num)
-            if val_num not in raw_tab and not (varianti & norm_tab):
-                voce = {"tabella": f"[{tid}]", "valore": mv.group(0).strip()}
-                if voce not in valori_tabella_non_riscontrati:
-                    valori_tabella_non_riscontrati.append(voce)
+        altri = {id(b): b for t in dict.fromkeys(m.group(1).upper() for m in _RE_TAG_STRUTT.finditer(frase))
+                 if (b := mappa.get(t)) is not None and b is not mappa[tid]}
+        raw_altri, norm_altri = _numeri_di((b.get("testo") or "") for b in altri.values())
+        valori = [(mv, mv.group("num_pre") or mv.group("num") or "") for mv in _RE_VALORE_NUM_UNITA.finditer(frase)]
+        confronto = any(_numero_presente(n, raw_tab, norm_tab) for _mv, n in valori)
+        for mv, val_num in valori:
+            if _numero_presente(val_num, raw_tab, norm_tab) or _numero_presente(val_num, raw_altri, norm_altri) \
+                    or (confronto and _numero_presente(val_num, noti_raw, noti_norm)):
+                continue
+            voce = {"tabella": f"[{tid}]", "valore": mv.group(0).strip()}
+            if voce not in valori_tabella_non_riscontrati:
+                valori_tabella_non_riscontrati.append(voce)
 
     return {
         "ok": (not citazioni_inesistenti) and (not valori_tabella_non_riscontrati),
@@ -745,9 +894,9 @@ def verifica_riferimenti_strutturati(testo: str, blocchi_forniti: list[dict]) ->
     }
 
 
-def postcontrollo_output(testo: str, blocchi: list[dict], *, segreti=()) -> dict:
+def postcontrollo_output(testo: str, blocchi: list[dict], *, segreti=(), testi_noti=()) -> dict:
     """Post-controllo deterministico su citazioni (`[fonte: ...]`, `[Bn]`, `[Tn]`, `[IMGn]`),
-    provenienza visiva e igiene segreti."""
+    provenienza visiva e igiene segreti. `testi_noti`: vedi verifica_riferimenti_strutturati."""
     pulito, n_segreti = igiene_segreti(testo, segreti)
     mappa = _mappa_blocchi_provenienza(blocchi)
     verificate: list[str] = []
@@ -781,7 +930,7 @@ def postcontrollo_output(testo: str, blocchi: list[dict], *, segreti=()) -> dict
 
     out = _RE_FONTE_PARENTESI.sub(_sost_fonte, pulito)
     out = _RE_TAG_STRUTT.sub(_sost_tag, out)
-    verifica_strutt = verifica_riferimenti_strutturati(pulito, blocchi)
+    verifica_strutt = verifica_riferimenti_strutturati(pulito, blocchi, testi_noti)
     return {
         "testo": out,
         "ok": not non_riscontrate,

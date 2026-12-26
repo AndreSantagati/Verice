@@ -640,3 +640,21 @@ def test_compatibilita_ast_python_311_file_modificati():
     ]
     for p in file_controllati:
         ast.parse(p.read_text(encoding="utf-8"), filename=str(p), feature_version=(3, 11))
+
+
+def test_revisione_un_rilievo_bozza_tabella_corretto_non_e_marcato_non_riscontrato():
+    """21/12/2026: «la bozza dice 24 ore, [T1] impone 4 ore» usciva con «[VALORE NON RISCONTRATO IN [T1]: 24 ore]»
+    e contava come citazione inventata. Un valore davvero assente da bozza e tabella resta marcato."""
+    bozza = "Il tempo massimo di ripristino (RTO sistema core) è stabilito in 24 ore."
+    rev = RFA.RevisoreBozza(lambda *a, **k: None, {"sla.md": "x"}, "bozza.md", bozza, METODOLOGIA_DUE_SEZIONI,
+                            "Sistema", "Ambito", documenti_testo={"sla.md": "x"})
+    t1 = {"bid": "B2", "id_provenienza": "T1", "testo": "[Tabella T1] | Parametro | Valore |\n| RTO sistema core | 4 ore |"}
+    giusto = {"tipo": "errore", "problema": "La bozza indica un RTO di 24 ore, mentre la tabella [T1] impone 4 ore.",
+              "correzione": "Portare l'RTO a 4 ore come richiesto da [T1].", "fonti_id": ["T1"]}
+    r = rev.valida({"rilievi": [giusto], "giudizio": "La sezione non rispetta [T1]."}, set(), [t1], ["T1"])
+    assert "NON RISCONTRATO" not in r["rilievi"][0]["problema"]
+    assert rev.telemetria_ia()["valori_tabella_non_riscontrati"] == []
+    sbagliato = {**giusto, "problema": "La bozza indica un RTO di 24 ore, mentre la tabella [T1] impone 8 ore."}
+    r = rev.valida({"rilievi": [sbagliato], "giudizio": "La sezione non rispetta [T1]."}, set(), [t1], ["T1"])
+    assert "[VALORE NON RISCONTRATO IN [T1]: 8 ore]" in r["rilievi"][0]["problema"]
+    assert {"tabella": "[T1]", "valore": "8 ore"} in rev.telemetria_ia()["valori_tabella_non_riscontrati"]

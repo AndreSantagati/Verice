@@ -812,6 +812,7 @@ def test_scanner_chiamato_come_prima_non_cambia(libreria, modello):
     assert m.richieste_sintesi == [] and "grafo" not in json.loads(ev[-1]["artefatti"][1]["contenuto"])
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_dal_server_grafo_scaricabile_e_cancellato_con_la_conversazione(tmp_path, progetto, comandi, modello):
     comandi(presenti=())
     modello()
@@ -1067,6 +1068,7 @@ def leggi_insicuro(db, utente, ids):
     assert righe_sqli == [4, 5, 7], righe_sqli
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_endpoint_api_sicurezza_motori_offline_senza_leak(tmp_path, monkeypatch):
     monkeypatch.setattr(
         AM, "rileva_motori_locali",

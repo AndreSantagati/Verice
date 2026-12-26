@@ -22,7 +22,7 @@ OLLAMA = "http://127.0.0.1:11434"
 E4B = motori.Motore("ollama", "Ollama", OLLAMA, ["gemma4:e4b"], {"gemma4:e4b": int(8.9 * GIB)})
 GERGO = ("vram", "gib", "num_ctx", " kv", "gguf", "mista", "sandbox", "container", "token")
 MANIFEST = {"nome": "Prova", "descrizione": "un vestito di prova", "versione": "0.1.0", "fascia_minima": "T1",
-            "richiede_docker": False, "tipo_input": "chat", "compito_hardware": "chat"}
+            "richiede_docker": False, "pacchetto": "documenti", "tipo_input": "chat", "compito_hardware": "chat"}
 # Un vestito che ripete il blocco del progetto ricevuto: così si vede chi lo riceve e chi no.
 PLUGIN_PROGETTO = '''
 def esegui(contesto):
@@ -346,6 +346,7 @@ def test_manifest_interni_dichiarano_chi_riceve_il_progetto():
     assert server.CHAT["contesto_progetto"] is True
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_codice_mette_il_progetto_in_triage_e_generazione(tmp_path, monkeypatch):
     from verice.vestiti.codice import codice
     visti = []
@@ -364,6 +365,7 @@ def test_codice_mette_il_progetto_in_triage_e_generazione(tmp_path, monkeypatch)
     assert all("Usa solo la libreria standard." in s for s in visti)
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_pentester_mette_il_progetto_nelle_istruzioni_con_le_credenziali_mascherate(tmp_path, monkeypatch):
     from verice.vestiti.pentester import pentester as PT
     visti = []
@@ -564,6 +566,7 @@ def test_su_ollama_senza_la_finestra_usata_niente_titolo(tmp_path, monkeypatch):
     assert len(chiamate) == 1
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_titolo_deterministico_arriva_prima_della_fine_senza_modello(tmp_path, monkeypatch):
     base = tmp_path / "vestiti"
     d = base / "pentester"
@@ -624,6 +627,7 @@ def test_contesto_progetto_dev_essere_booleano():
         V.valida_manifest(MANIFEST | {"id": "prova", "contesto_progetto": "sì"}, "prova")
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_tutti_i_vestiti_interni_hanno_una_guida_senza_gergo(tmp_path):
     voci = _app(tmp_path).get("/api/vestiti").json()["vestiti"]
     assert {v["id"] for v in voci} == {"chat", "codice", "grc", "pentester", "ai_pentester", "vuln_scanner"}

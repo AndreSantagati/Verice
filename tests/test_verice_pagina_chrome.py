@@ -188,6 +188,12 @@ def modello_senza_vista(monkeypatch):
 
 
 @pytest.fixture
+def dati_pagina(tmp_path):
+    """La cartella dati dell'app che la pagina sta usando."""
+    return tmp_path / "dati"
+
+
+@pytest.fixture
 def verice(tmp_path, monkeypatch):
     import uvicorn
 
@@ -336,7 +342,7 @@ def pagina(tmp_path, verice):
                     # Durante la navigazione il contesto JavaScript cambia: «Execution context was
                     # destroyed» è un passaggio normale, non un errore della pagina.
                     if p.valuta("document.readyState === 'complete' && typeof stato !== 'undefined' && "
-                                "stato.vestiti.length > 0"):
+                                "stato.caricati && stato.vestiti.length > 0"):
                         break
                 except AssertionError:
                     pass
@@ -456,6 +462,7 @@ def test_allegati_ui_chip_invio_rollback_e_layout_responsive(pagina):
         assert trabocco is False, f"trabocco orizzontale a {larghezza}px"
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_ai_pentester_v2_selettori_dal_manifest_senza_trabocco_errori_ne_gergo(pagina):
     """AI Pentester v2 nella Modalità standard: i quattro bottoni della suite e i due del giudice escono dal
     manifest, si premono, non fanno traboccare la pagina a 1280/900/520 px; nessun errore in console (pagina
@@ -533,6 +540,7 @@ def test_ai_pentester_v2_selettori_dal_manifest_senza_trabocco_errori_ne_gergo(p
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_download_sequenziale_artefatti_md_e_json_subito_dopo_fine_senza_refresh(pagina, tmp_path, monkeypatch):
     from verice.vestiti.ai_pentester import pentester as P
 
@@ -733,6 +741,7 @@ def test_progetti_dalla_barra_pannello_file_azioni_chat_senza_trabocco_errori_ne
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_guida_dal_manifest_esempio_nel_messaggio_senza_trabocco_ne_gergo(pagina):
     errori = _ricarica_con_errori(pagina)
     esito = json.loads(pagina.valuta("""(async () => {
@@ -864,7 +873,9 @@ def test_catalogo_online_spento_di_default_solo_in_avanzata_senza_rete_ne_gergo(
       return JSON.stringify({ ricerca: !!document.querySelector("#cerca-hf, .badge-dove"),
                               impostazioni: await api("/api/impostazioni") });
     })()"""))
-    assert esito == {"ricerca": False, "impostazioni": {"aggiornamenti_catalogo_attivi": False}}
+    assert esito == {"ricerca": False, "impostazioni": {
+        "aggiornamenti_catalogo_attivi": False, "pacchetto_sviluppo_attivo": False,
+        "pacchetto_sicurezza_attivo": False, "avviso_pacchetti_visto": False}}
     pagina.valuta("impostaAvanzata(false)")
     assert errori == [], errori
 
@@ -975,6 +986,7 @@ def test_guida_escape_focus_mutua_esclusione_computer_e_doppio_clic_progetto(pag
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_banner_in_progetto_si_aggiorna_su_vestito_escluso(pagina):
     esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
       await api("/api/progetti", { method: "POST", body: JSON.stringify({ nome: "Alfa" }) });
@@ -1050,6 +1062,7 @@ def test_titolo_residuo_non_distrugge_rinomina_e_si_abortisce_su_secondo_invio(p
 
 # ── Programmatore v2: «Analisi repo», guida con PATH: e analisi dalla pagina ─────────────────
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_programmatore_analisi_repo_selettore_guida_e_risposta_senza_trabocco_errori_ne_gergo(pagina, tmp_path,
                                                                                             monkeypatch):
     """Il terzo valore «Analisi repo» esce dal manifest e si preme; la guida di Programmatore mostra le tre
@@ -1237,6 +1250,7 @@ def test_progetto_cartella_locale_nel_modale_senza_gergo_ne_trabocco(pagina, tmp
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_barra_senza_documenti_e_vecchia_conversazione_documenti_in_chat(pagina):
     from verice.conversazioni import Archivio
 
@@ -1286,6 +1300,7 @@ def test_barra_senza_documenti_e_vecchia_conversazione_documenti_in_chat(pagina)
 
 # ── Rifiniture di Chat per v0.1: «Ragionamento» e immagini per i modelli che vedono ─────────────
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_ragionamento_interruttore_solo_in_chat_blocco_chiuso_escapato_e_ricaricato(pagina, monkeypatch):
     """L'interruttore c'è solo in Chat, spento di default e ricordato; il ragionamento arriva in un
     <details class="pensiero"> chiuso sopra la risposta, escapato, e torna uguale riaprendo la chat."""
@@ -1342,6 +1357,7 @@ def test_ragionamento_interruttore_solo_in_chat_blocco_chiuso_escapato_e_ricaric
 PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_immagini_chip_miniatura_rimozione_incolla_invio_e_badge_senza_errori(pagina, monkeypatch):
     """Due immagini e un file camuffato: due chip con miniatura, il falso rifiutato con una nota; × ne toglie
     una; un incolla aggiunge uno screenshot; l'invio manda le immagini, la bolla mostra solo nome e
@@ -1467,6 +1483,7 @@ def test_ragionamento_chiusura_orfana_sposta_il_testo_nel_blocco(pagina, monkeyp
 
 # ── Giro 2 UX: benvenuto del vestito, tema Chiaro/Scuro/Sistema, layout nei due temi ──────────────
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_benvenuto_carte_dal_manifest_compilano_senza_inviare_e_spariscono_dopo_invio(pagina):
     """Schermata vuota: titolo, descrizione e carte di avvio rapido prese da guida.esempi del vestito
     attivo; un clic scrive l'esempio nella casella con il fuoco pronto, senza inviare; cambiando
@@ -2293,10 +2310,15 @@ SCARICA_E_OSSERVA_JS = """(async (tag) => {
       const w = barre[0] && barre[0].firstElementChild.style.width;
       if (w && !r.larghezze.includes(w)) r.larghezze.push(w);
       const s = td.querySelector(".dl-stato"); if (s) r.statoVisto = s.textContent;
-      // Lo stato lungo resta nel suo riquadro, troncato con «…» (riga HF e pannello dell'avviso).
+      // Lo stato lungo resta nel suo riquadro, troncato con «…» se supera la larghezza (riga HF e pannello dell'avviso).
       r.contenuti = [[s, td], [document.querySelector("#avviso-modello .dl-stato"), document.querySelector("#avviso-modello .download")]]
-        .map(([n, box]) => !!n && n.scrollWidth > n.clientWidth && n.getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5
-             && getComputedStyle(n).textOverflow === "ellipsis");
+        .map(([n, box]) => {
+          if (!n || !box) return false;
+          const st = getComputedStyle(n);
+          return n.getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5
+            && st.textOverflow === "ellipsis" && st.overflow === "hidden" && st.whiteSpace === "nowrap"
+            && (n.scrollWidth > n.clientWidth || n.scrollWidth <= box.clientWidth + 0.5);
+        });
       const p = td.querySelector(".dl-perc"); if (p) r.perc = p.textContent;
       r.tabulari = [...document.querySelectorAll("td.dl-catalogo .dl-perc, #avviso-modello .dl-quanto")]
         .map((n) => getComputedStyle(n).fontVariantNumeric);
@@ -2342,6 +2364,12 @@ def test_download_hf_sse_rapido_barra_stabile_senza_trabocchi_poi_installato_ed_
                 assert esito["contenuti"] == [True, True], esito
             assert esito["tabulari"] and set(esito["tabulari"]) == {"tabular-nums"}, esito
             assert esito["installato"] == "Installato" and esito["scaricaAttivi"] == 0 and esito["copia"] is True, esito
+            # Aspetta che scaricaModello lanci e completi la prova di avvio prima di togliere il modello.
+            pagina.valuta(ASPETTA_JS + """(async () => {
+              await aspetta(() => stato.prova || $("#nota").textContent.startsWith("Modello pronto")
+                || $("#nota").textContent.startsWith("Il modello funziona"), 10000);
+              await aspetta(() => !stato.prova || !stato.prova.corre, 10000);
+              stato.prova = null; return 1; })()""")
             # Per il giro successivo: il modello torna «non installato».
             MODELLI_IN_PIU.remove(TAG_HF)
             pagina.valuta("caricaStato().then(() => 1)")
@@ -2381,6 +2409,7 @@ def test_download_hf_sse_rapido_barra_stabile_senza_trabocchi_poi_installato_ed_
 
 # ── calibrazione locale: barra sul posto, punteggi e tok/s, zero tracce in Standard ──
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_calibrazione_barra_sul_posto_senza_flickering_e_punteggi_aggiornati(pagina):
     """«Calibra nuovi» in Modalità avanzata: la barra e il testo si aggiornano SUL POSTO (il
     contenitore non si ricostruisce a ogni evento), «Ferma» c'è mentre corre, e alla fine la
@@ -2490,7 +2519,7 @@ def test_nessun_elemento_di_calibrazione_in_modalita_standard(pagina):
         calibrazioneVisibile: visibile("#calibrazione-pc"),
         bottoniVisibili: [...document.querySelectorAll("button[data-calibra], button[data-calibra-nuovi], button[data-cal-ferma]")]
           .filter((e) => e.offsetParent !== null).length,
-        parole: ["calibra", "tok/s", "fedeltà", "micro-prove"].filter((w) => testoVisibile.includes(w)),
+        parole: ["calibra", "tok/s", "fedeltà", "micro-prove", "prove lunghe"].filter((w) => testoVisibile.includes(w)),
       });
     })()"""))
     assert esito["esisteInAvanzata"] and esito["gergoInAvanzata"]
@@ -2500,8 +2529,102 @@ def test_nessun_elemento_di_calibrazione_in_modalita_standard(pagina):
     assert esito["parole"] == [], f"gergo di calibrazione visibile in Standard: {esito['parole']}"
 
 
+# ── prova di avvio: parte dopo il download, dice «funziona» o che cosa fare ──
+
+def _motore_di_prova(monkeypatch, errore=None, pausa=0.15):
+    from verice import server
+
+    def chat_stream(motore, modello, messaggi, *, schema_json=None, tools=None, **kw):
+        time.sleep(pausa)                       # dà alla pagina il tempo di mostrare l'avanzamento
+        if errore:
+            raise RuntimeError(errore)
+        yield {"tipo": "testo", "testo": '{"porta": 8443, "cifrato": true, "gravita": "bassa"}' if schema_json else "ok"}
+        yield {"tipo": "fine", "motivo": "stop", "avvisi": [], "token_letti": 2200, "token_generati": 128,
+               "lettura_tok_s": 5000.0, "tok_s": 70.0, "caricamento_ms": 3000.0,
+               **({"tool_calls": [{"name": "controlla_porta", "arguments": {"host": "srv-prova", "porta": 8443}}]}
+                  if tools else {})}
+    monkeypatch.setattr(server, "chat_stream", chat_stream)
+
+
+def test_dopo_il_download_la_prova_parte_da_sola_e_dice_che_funziona(pagina, monkeypatch):
+    _motore_di_prova(monkeypatch)
+
+    def scarica(motore, modello, controllo):
+        MODELLI_IN_PIU.append(modello)
+        yield {"tipo": "fine", "modello": modello}
+    SCARICA_FINTA["fn"] = scarica
+    esito = json.loads(pagina.valuta("""(async () => {
+      impostaAvanzata(false);
+      await scaricaModello("qwen3.5:9b");
+      const visti = new Set();
+      for (let i = 0; i < 400 && stato.prova; i++) {
+        visti.add($("#avviso-modello").textContent);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      const nota = $("#nota").textContent;
+      impostaAvanzata(true); await caricaComputer();
+      const riga = [...document.querySelectorAll("#calibrazione-pc tr")].find((r) => r.querySelector('[data-prova="qwen3.5:9b"]'));
+      return JSON.stringify({ visti: [...visti], nota, riga: riga ? riga.textContent : null });
+    })()"""))
+    assert any("Controllo che qwen3.5:9b funzioni" in v and "Salta" in v for v in esito["visti"]), esito
+    assert esito["nota"] == ("Il modello funziona: puoi scrivere. Quando il computer è libero, Verice lo prova ancora "
+                             "per qualche minuto.")
+    assert "funziona" in esito["riga"]
+
+
+def test_prove_lunghe_stato_ferma_e_voti_nella_tabella(pagina, dati_pagina):
+    from verice import calibrazione as C
+    for prova, voto in (("documento_16k", 87.5), ("documento_32k", None), ("strumenti", 70.0)):
+        C.salva_prova_lunga(dati_pagina, "gemma4:e4b", prova, {"punteggio": voto, "motivo": "un motivo"})
+    esito = json.loads(pagina.valuta("""(async () => {
+      impostaAvanzata(true); $("#chip-pc").click();
+      await caricaComputer(); await aggiornaCalibrazione();
+      const cont = $("#calibrazione-pc"), riga = cont.querySelector(".cal-lunghe");
+      const voti = { testo: riga.textContent, titolo: riga.title };
+      stato.calibrazione.modelli.forEach((v) => { v.lunghe = {}; });
+      stato.calibrazione.sottofondo = null;
+      disegnaCalibrazione();
+      const attivo = !cont.querySelector('[data-lunghe="avvia"]').disabled;
+      return JSON.stringify({ voti, attivo });
+    })()"""))
+    assert esito["voti"]["testo"] == "documento 88 · documento 32K – · strumenti 70" and esito["attivo"]
+    assert "un motivo" in esito["voti"]["titolo"]
+    C.segna_attesa(dati_pagina, "gemma4:e4b", False, da_capo=True)
+    esito = json.loads(pagina.valuta("""(async () => {
+      const cont = $("#calibrazione-pc");
+      await proveLunghe("avvia");
+      const coda = cont.querySelector("[data-sottofondo]").textContent.replace(/\\s+/g, " ");
+      const fermo = cont.querySelector('[data-lunghe="avvia"]').disabled;
+      cont.querySelector('[data-lunghe="ferma"]').click();
+      for (let i = 0; i < 100 && cont.querySelector("[data-sottofondo]"); i++) await new Promise((r) => setTimeout(r, 20));
+      return JSON.stringify({ coda, fermo, finito: !cont.querySelector("[data-sottofondo]") });
+    })()"""))
+    assert "aspetto che il computer sia libero" in esito["coda"] and "Ferma" in esito["coda"], esito
+    assert esito["fermo"] and esito["finito"]
+
+
+def test_la_prova_fallita_spiega_in_parole_semplici_e_propone_un_altro_modello(pagina, monkeypatch):
+    _motore_di_prova(monkeypatch, errore="model requires more system memory", pausa=0)
+    esito = json.loads(pagina.valuta("""(async () => {
+      impostaAvanzata(false);
+      await provaModello("gemma4:e4b");
+      const box = $("#avviso-modello"), testo = box.textContent;
+      const bottoni = [...box.querySelectorAll("button")].map((b) => b.textContent);
+      [...box.querySelectorAll("button")].find((b) => b.textContent === "Chiudi").click();
+      return JSON.stringify({ testo, bottoni, dopo: $("#avviso-modello").textContent });
+    })()"""))
+    assert "gemma4:e4b: Non parte: a questo computer non basta la memoria." in esito["testo"], esito
+    assert "modello più leggero" in esito["testo"] and esito["bottoni"] == ["Scaricalo", "Chiudi"]
+    assert not any(g in esito["testo"].lower() for g in ("token", "vram", "json", "finestra"))
+    assert "Non parte" not in esito["dopo"]
+
+
 @pytest.mark.parametrize("tema", ["chiaro", "scuro"])
-def test_calibrazione_senza_trabocchi_a_tre_larghezze_nei_due_temi(pagina, tema):
+def test_calibrazione_senza_trabocchi_a_tre_larghezze_nei_due_temi(pagina, dati_pagina, tema):
+    from verice import calibrazione as C
+    for prova in C.PROVE_LUNGHE:
+        C.salva_prova_lunga(dati_pagina, "gemma4:e4b", prova, {"punteggio": 100.0, "motivo": ""})
     pagina.valuta(f"impostaTema({tema!r}); impostaAvanzata(true); $('#chip-pc').click()")
     pagina.valuta("(async () => { await caricaComputer(); await calibraModelli(null); })()")
     for larghezza in (1280, 900, 520):
@@ -2650,6 +2773,7 @@ def _senza_trabocchi_nei_due_temi(pagina, selettori: str):
         pagina.valuta("impostaTema('sistema')")
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_rivedi_solo_gli_ambigui_appare_si_preme_e_sparisce_a_revisione_finita(pentester_finto, pagina):
     """AI Pentester in Modalità standard: con una prova «da rivedere» la bolla offre «Rivedi solo gli
     ambigui (1)»; il clic avvia la revisione (pulsante disabilitato, una sola riga di avanzamento) e al
@@ -2707,6 +2831,7 @@ def test_rivedi_solo_gli_ambigui_appare_si_preme_e_sparisce_a_revisione_finita(p
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_riprova_in_approfondita_dopo_una_rapida_senza_test_superati(docker_acceso, pagina):
     """Programmatore · Rapida che finisce con 0 test superati: la bolla offre «Riprova in Approfondita»
     a un clic; premerlo sposta il selettore su Approfondita e rimanda la stessa richiesta, e la nuova
@@ -2761,6 +2886,7 @@ def test_riprova_in_approfondita_dopo_una_rapida_senza_test_superati(docker_acce
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_riprova_con_automatico_solo_se_il_modello_era_forzato(docker_acceso, pagina):
     """Modalità avanzata con un modello scelto a mano diverso dallo specialista: accanto a «Riprova in
     Approfondita» compare «Riprova con Automatico», e premerlo riporta il selettore su Automatico e
@@ -3061,6 +3187,7 @@ def test_primo_avvio_standard_tre_opzioni_senza_gergo_ne_trabocchi(pc_nuovo, pag
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_console_grafo_sicurezza_filtri_ricevute_xss_avanzata_e_layout(pagina, monkeypatch):
     """Fase 3A: modulo verice_grafo_sicurezza.js senza errori console, apertura pannello «Esplora grafo
     sicurezza» (live e dopo ricarica), filtri severità e multi-motore, espansione ricevute, catene
@@ -3292,6 +3419,7 @@ def test_audit_llm_solo_avanzata_xss_dialog_svuota_e_layout(pagina, verice):
     assert errori == [], errori
 
 
+@pytest.mark.usefixtures("pacchetti_attivi")
 def test_grafo_sicurezza_console_pentester_e_ai_pentester_xss_e_layout(pagina, verice, monkeypatch):
     """Suite Cybersecurity unificata: la console «Esplora grafo sicurezza» si apre e rende
     senza errori console, XSS-safe e senza trabocchi (1280/900/520 px, Chiaro e Scuro) sui
@@ -3400,3 +3528,240 @@ def test_grafo_sicurezza_console_pentester_e_ai_pentester_xss_e_layout(pagina, v
     assert "giudice" in esito_aip["telTesto"].lower() and "bassa" in esito_aip["telTesto"].lower(), esito_aip
     _senza_trabocchi_nei_due_temi(pagina, ".grafo-sicurezza-pannello, .grafo-sicurezza-pannello > *, .gs-fatto")
     assert errori == [], errori
+
+
+# ── Pacchetti: di serie Chat, Progetti e Documenti; Sviluppo e Sicurezza si accendono ───────────────
+
+RILANCIO = {"modalita": "approfondita", "richiesta": "rifai la scansione", "motivo": "m", "consiglio": "c", "modello_consigliato": "gemma4:e4b"}
+VECCHIO_REPORT = {"nome": "sonde.json", "contenuto": "{}", "mime": "application/json"}
+STATO_PACCHETTI_JS = """globalThis.fotografa = () => ({
+  strumenti: [...document.querySelectorAll("#modi button")].map((b) => b.textContent),
+  banner: $("#avviso-vestito").style.display === "none" ? "" : $("#avviso-vestito").innerText,
+  avviso: $("#avviso-pacchetti").hidden ? "" : $("#avviso-pacchetti").innerText,
+  bloccata: $("#testo").disabled, invia: !$("#invia").disabled, allega: !$("#allega").disabled, modo: stato.modo,
+  meta: [...document.querySelectorAll("#messaggi .meta")].map((n) => n.textContent),
+  voci: [...document.querySelectorAll("#elenco .voce")].map((n) => [n.querySelector(".t").textContent, n.querySelector(".m").textContent]),
+  azioni: [...document.querySelectorAll(".azioni-risposta .bottone")].map((b) => [b.textContent, b.disabled]),
+  serve: (document.querySelector(".serve-pacchetto") || {}).textContent || "" });"""
+
+
+def _vecchia(dati, modo, *messaggi, titolo):
+    """Una conversazione già sul disco: `messaggi` = [(modo della risposta, dettagli, artefatti)]."""
+    from verice.artefatti import Artefatti
+    from verice.conversazioni import Archivio
+    a = Archivio(dati)
+    cid = a.nuova(modo)["id"]
+    for m, dettagli, artefatti in messaggi:
+        salvati, avvisi = Artefatti(dati).salva(cid, artefatti)
+        assert avvisi == []
+        if dettagli.get("rivedi_ambigui"):
+            dettagli = {"rivedi_ambigui": {"ambigui": 2, "artefatto": salvati[0]["nome"]}}
+        a.aggiungi(cid, "utente", "domanda", modo=m)
+        a.aggiungi(cid, "assistente", "risposta", modo=m, modello="gemma4:e4b", dettagli=dettagli, artefatti=salvati)
+    a.aggiorna(cid, titolo=titolo)
+    return cid
+
+
+def _apri(pagina, cid, *dopo):
+    return json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + "(async () => { await apri(%s); "
+                                    "await aspetta(() => document.querySelectorAll('#elenco .voce').length === stato.voci.length); %s "
+                                    "return JSON.stringify(fotografa()); })()" % (json.dumps(cid), "".join(dopo))))
+
+
+def test_pagina_di_serie_chat_e_documenti_senza_docker_ne_strumenti_sperimentali(pagina):
+    # Larghezza fissa: sotto i 760 px la barra laterale si apre dal menu, e la finestra predefinita di Chrome cambia col sistema.
+    pagina.manda("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
+    errori = _ricarica_con_errori(pagina)
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
+      const r = fotografa();
+      r.testo = document.body.innerText; r.pulsante = $("#pacchetti-btn").getClientRects().length > 0;
+      impostaAvanzata(true); $("#chip-pc").click();
+      await aspetta(() => document.querySelector("#calibrazione-pc table"));
+      r.docker = $("#chip-docker").getClientRects().length;
+      r.compiti = [...document.querySelectorAll("#computer h3")].find((h) => h.textContent.startsWith("Modello consigliato"))
+        .nextElementSibling.innerText;
+      r.calibrazione = $("#calibrazione-pc").innerText;
+      impostaAvanzata(false);
+      return JSON.stringify(r);
+    })()"""))
+    assert esito["strumenti"] == ["Chat", "Rapporto di rischio"] and esito["modo"] == "chat"
+    assert esito["avviso"] == "" and esito["banner"] == "" and esito["bloccata"] is False and esito["pulsante"] is True
+    for nome in ("Programmatore", "Scanner", "Pentest", "Penetration", "Docker"):
+        assert nome not in esito["testo"], nome
+    assert esito["docker"] == 0
+    assert "Chat" in esito["compiti"] and "Codice" not in esito["compiti"] and "icurezza" not in esito["compiti"]
+    assert "JSON · Fedeltà" in esito["calibrazione"] and "Due micro-prove" in esito["calibrazione"]
+    assert "odice" not in esito["calibrazione"] and "funzione Python" not in esito["calibrazione"]
+    assert errori == [], errori
+
+
+def test_pacchetti_si_accendono_e_spengono_senza_ricaricare(pagina):
+    """La finestra «Pacchetti»: due interruttori veri, con effetto subito; Escape la chiude e basta."""
+    errori = _ricarica_con_errori(pagina)
+    pagina.valuta("window.stessa = true; $('#pacchetti-btn').click()")
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
+      await aspetta(() => $("#pacchetti").open);
+      const r = { titolo: $("#pacchetti-titolo").textContent, testo: $("#pacchetti").innerText };
+      const casella = (p) => document.querySelector(`#pacchetti [data-pacchetto="${p}"]`);
+      r.prima = ["sviluppo", "sicurezza"].map((p) => casella(p).checked);
+      const premi = async (p) => { casella(p).click(); await aspetta(() => !casella(p).disabled); return fotografa().strumenti; };
+      r.sviluppo = await premi("sviluppo");
+      r.chip = $("#chip-docker").hidden;
+      r.tutti = await premi("sicurezza");
+      impostaModo("vuln_scanner"); r.scelto = stato.modo;
+      r.senzaSicurezza = await premi("sicurezza"); r.modo = stato.modo;
+      r.nessuno = await premi("sviluppo"); r.chipDopo = $("#chip-docker").hidden;
+      r.salvate = await api("/api/impostazioni"); r.stessa = window.stessa === true;
+      return JSON.stringify(r);
+    })()"""))
+    assert esito["titolo"] == "Pacchetti" and esito["prima"] == [False, False]
+    for t in ("Programmatore", "Vulnerability Scanner", "AI Pentester", "Penetration Tester", "sperimentali", "autorizzazione scritta",
+              "esegue sul tuo computer"):
+        assert t in esito["testo"], t
+    assert set(esito["sviluppo"]) == {"Chat", "Rapporto di rischio", "Programmatore"} and esito["chip"] is False
+    assert len(esito["tutti"]) == len(esito["sviluppo"]) + 1 and esito["scelto"] == "vuln_scanner"
+    assert esito["senzaSicurezza"] == esito["sviluppo"] and esito["modo"] == "chat"         # lo strumento scelto è sparito
+    assert esito["nessuno"] == ["Chat", "Rapporto di rischio"] and esito["chipDopo"] is True
+    assert esito["salvate"]["pacchetto_sviluppo_attivo"] is esito["salvate"]["pacchetto_sicurezza_attivo"] is False
+    assert esito["stessa"] is True
+    _senza_trabocchi_nei_due_temi(pagina, "#pacchetti, #pacchetti p, #pacchetti label, #pacchetti-btn")
+    pagina.manda("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+    pagina.valuta(ASPETTA_JS + "aspetta(() => !$('#pacchetti').open)")
+    assert errori == [], errori
+
+
+def test_nome_vero_anche_se_la_barra_si_disegna_prima_degli_strumenti(pagina, dati_pagina):
+    """All'avvio le conversazioni possono arrivare prima di /api/vestiti: la barra si corregge da sé."""
+    _vecchia(dati_pagina, "vuln_scanner", ("vuln_scanner", {}, []), titolo="Vecchia")
+    esito = json.loads(pagina.valuta(STATO_PACCHETTI_JS + """(async () => {
+      stato.caricati = false; stato.spenti = []; await caricaElenco();
+      const prima = fotografa().voci; await caricaVestiti();
+      return JSON.stringify([prima, fotografa().voci]); })()"""))
+    assert esito == [[["Vecchia", "vuln_scanner"]], [["Vecchia", "Vulnerability Scanner"]]]
+
+
+def test_conversazione_di_uno_strumento_spento_in_sola_lettura_col_nome_vero(pagina, dati_pagina):
+    cid = _vecchia(dati_pagina, "vuln_scanner", ("vuln_scanner", {"rilancio_consigliato": RILANCIO}, [VECCHIO_REPORT]), titolo="Vecchia scansione")
+    errori = _ricarica_con_errori(pagina)
+    esito = _apri(pagina, cid)
+    assert esito["voci"] == [["Vecchia scansione", "Vulnerability Scanner"]]
+    assert "Vulnerability Scanner" in esito["meta"][0]
+    assert "Sola lettura" in esito["banner"] and "«Vulnerability Scanner»" in esito["banner"] and "Accendi Sicurezza" in esito["banner"]
+    assert esito["bloccata"] is True and esito["invia"] is False and esito["allega"] is False
+    assert esito["strumenti"] == ["Chat", "Rapporto di rischio"]                   # aprirla non riporta lo strumento
+    assert esito["azioni"] == [["Riprova in Approfondita", True], ["Riprova con Automatico", True]]
+    _senza_trabocchi_nei_due_temi(pagina, "#avviso-vestito, .riga-pacchetti, .riga-pacchetti .bottone")
+    # Nemmeno forzando la mano: niente messaggio, niente richiesta, i file si scaricano ancora.
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
+      const r = {}, vere = window.fetch, chiamate = [];
+      window.fetch = (u, o) => { chiamate.push(String(u)); return vere(u, o); };
+      $("#testo").value = "continua"; aggiornaInvia(); await invia();
+      const m = stato.conv.messaggi[stato.conv.messaggi.length - 1];
+      await riprovaRichiesta(null, m, { modalita: "approfondita" });
+      impostaModo("chat"); r.modo = stato.modo; r.bloccata = $("#testo").disabled;
+      r.chat = chiamate.filter((u) => u.includes("/api/chat")).length;
+      const carta = document.querySelector("[data-artefatto-id]");
+      r.file = (await vere(`/api/artefatti/${stato.conv.id}/${carta.dataset.artefattoId}`, { headers: { "X-Verice": "1" } })).status;
+      window.fetch = vere; $("#testo").value = "";
+      // Scegliere Chat dalla barra comincia una conversazione nuova: quella vecchia non cambia.
+      document.querySelector('#modi [data-modo="chat"]').click();
+      r.dopo = fotografa(); r.conv = stato.conv;
+      return JSON.stringify(r);
+    })()"""))
+    assert esito["modo"] == "vuln_scanner" and esito["bloccata"] is True and esito["chat"] == 0 and esito["file"] == 200
+    assert esito["conv"] is None and esito["dopo"]["bloccata"] is False and esito["dopo"]["banner"] == "" and esito["dopo"]["modo"] == "chat"
+    # Il pulsante del banner accende il pacchetto e la conversazione continua, senza ricaricare.
+    esito = _apri(pagina, cid, """
+      [...document.querySelectorAll("#avviso-vestito button")].find((b) => b.textContent === "Accendi Sicurezza").click();
+      await aspetta(() => !$("#testo").disabled); await aspetta(() => !document.querySelector(".azioni-risposta .bottone:disabled"));""")
+    assert esito["banner"] == "" and esito["modo"] == "vuln_scanner" and len(esito["strumenti"]) == 3
+    assert all(spento is False for _, spento in esito["azioni"]) and esito["serve"] == ""
+    assert errori == [], errori
+
+
+@pytest.mark.parametrize("come", ["nuova", "elimina", "avanti"])
+def test_lasciando_una_conversazione_in_sola_lettura_si_torna_a_scrivere(pagina, dati_pagina, come):
+    cid = _vecchia(dati_pagina, "codice", ("codice", {}, []), titolo="Vecchio codice")
+    chat = _vecchia(dati_pagina, "chat", ("chat", {}, []), titolo="Una chat")
+    _ricarica_con_errori(pagina)
+    assert _apri(pagina, cid)["bloccata"] is True
+    azione = {"nuova": "$('#nuova').click();", "avanti": f"await apri('{chat}');",
+              "elimina": "eliminaConversazione(stato.conv); await aspetta(() => $('#conferma').open);"
+                         "document.querySelector('.conferma-si').click(); await aspetta(() => !stato.conv);"}[come]
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + "(async () => { %s await aspetta(() => !$('#testo').disabled);"
+                                     "$('#testo').value = 'ciao'; aggiornaInvia(); return JSON.stringify(fotografa()); })()" % azione))
+    assert esito["bloccata"] is False and esito["banner"] == "" and esito["modo"] == "chat" and esito["invia"] is True
+
+
+def test_riprova_di_un_vecchio_messaggio_dello_scanner_in_chat_non_ricade_sulla_chat(pagina, dati_pagina):
+    """Nata in Chat: resta scrivibile. Il solo messaggio dello Scanner ha i pulsanti spenti e dice che cosa accendere."""
+    cid = _vecchia(dati_pagina, "chat", ("chat", {}, []), ("vuln_scanner", {"rilancio_consigliato": RILANCIO}, []), titolo="Mista")
+    errori = _ricarica_con_errori(pagina)
+    esito = _apri(pagina, cid)
+    assert esito["bloccata"] is False and esito["banner"] == "" and esito["modo"] == "chat"
+    assert "Vulnerability Scanner" not in esito["meta"][0] and "Vulnerability Scanner" in esito["meta"][1]
+    assert esito["azioni"] == [["Riprova in Approfondita", True], ["Riprova con Automatico", True]]
+    assert "«Vulnerability Scanner»" in esito["serve"] and "Sicurezza" in esito["serve"]
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
+      const prima = stato.conv.messaggi.length, m = stato.conv.messaggi[prima - 1];
+      for (const b of document.querySelectorAll(".azioni-risposta .bottone")) b.click();
+      await riprovaRichiesta(null, m, { automatico: true });
+      const r = { fermo: stato.conv.messaggi.length === prima, casella: $("#testo").value };
+      $("#testo").value = "e adesso?"; await invia(); await aspetta(() => !stato.inCorso);
+      r.dopo = stato.conv.messaggi.length - prima; r.modo = stato.conv.messaggi[stato.conv.messaggi.length - 1].modo;
+      return JSON.stringify(r);
+    })()"""))
+    assert esito == {"fermo": True, "casella": "", "dopo": 2, "modo": "chat"}
+    assert errori == [], errori
+
+
+def test_rivedi_ambigui_di_un_vecchio_messaggio_spento_finche_non_si_accende(pagina, dati_pagina):
+    cid = _vecchia(dati_pagina, "chat", ("ai_pentester", {"rivedi_ambigui": True}, [VECCHIO_REPORT]), titolo="Sonde")
+    errori = _ricarica_con_errori(pagina)
+    esito = _apri(pagina, cid)
+    assert esito["azioni"] == [["Rivedi solo gli ambigui (2)", True]] and "«AI Pentester»" in esito["serve"] and esito["bloccata"] is False
+    esito = _apri(pagina, cid, """
+      $("#pacchetti-btn").click(); await aspetta(() => $("#pacchetti").open);
+      document.querySelector('#pacchetti [data-pacchetto="sicurezza"]').click();
+      await aspetta(() => document.querySelector(".azioni-risposta .bottone:not(:disabled)"));""")
+    assert esito["azioni"] == [["Rivedi solo gli ambigui (2)", False]] and esito["serve"] == ""
+    assert errori == [], errori
+
+
+@pytest.mark.parametrize("modo,strumento", [("codice", "codice"), ("chat", "codice")])
+def test_avviso_di_aggiornamento_una_volta_sola(pagina, dati_pagina, modo, strumento):
+    _vecchia(dati_pagina, modo, (strumento, {}, []), titolo="Vecchia")
+    errori = _ricarica_con_errori(pagina)
+    esito = json.loads(pagina.valuta(STATO_PACCHETTI_JS + "JSON.stringify(fotografa())"))
+    assert "del pacchetto Sviluppo" in esito["avviso"] and "Una tua conversazione" in esito["avviso"] and "Sicurezza" not in esito["avviso"]
+    _senza_trabocchi_nei_due_temi(pagina, "#avviso-pacchetti, .riga-pacchetti, .riga-pacchetti .bottone")
+    _ricarica_con_errori(pagina)                                     # ricaricare non lo chiude
+    esito = json.loads(pagina.valuta(ASPETTA_JS + STATO_PACCHETTI_JS + """(async () => {
+      const prima = fotografa().avviso;
+      [...document.querySelectorAll("#avviso-pacchetti button")].find((b) => b.textContent === "Ho capito").click();
+      await aspetta(() => $("#avviso-pacchetti").hidden);
+      return JSON.stringify({ prima, salvato: (await api("/api/impostazioni")).avviso_pacchetti_visto });
+    })()"""))
+    assert esito["prima"] and esito["salvato"] is True
+    _ricarica_con_errori(pagina)
+    assert json.loads(pagina.valuta(STATO_PACCHETTI_JS + "JSON.stringify(fotografa())"))["avviso"] == ""
+    assert errori == [], errori
+
+
+def test_calibrazione_con_sviluppo_acceso_chiede_la_prova_che_manca(pagina, dati_pagina):
+    from verice import calibrazione
+    calibrazione.scrivi_voce(dati_pagina, "gemma4:e4b", {"json": 100, "fedelta": 90}, digest="")
+    _ricarica_con_errori(pagina)
+    esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      impostaAvanzata(true); $("#chip-pc").click();
+      await aspetta(() => document.querySelector("#calibrazione-pc table"));
+      const spento = $("#calibrazione-pc").innerText, fermo = document.querySelector("[data-calibra-nuovi]").disabled;
+      await impostaPacchetto("sviluppo", true);
+      await aspetta(() => $("#calibrazione-pc") && $("#calibrazione-pc").innerText.includes("da completare"));
+      const r = { spento, fermo, acceso: $("#calibrazione-pc").innerText, attivo: !document.querySelector("[data-calibra-nuovi]").disabled };
+      impostaAvanzata(false);
+      return JSON.stringify(r);
+    })()"""))
+    assert "100 · 90" in esito["spento"] and "tutti calibrati" in esito["spento"] and esito["fermo"] is True
+    assert "100 · — · 90" in esito["acceso"] and "JSON · Codice · Fedeltà" in esito["acceso"] and "Tre micro-prove" in esito["acceso"]
+    assert "manca la prova di codice" in esito["acceso"] and esito["attivo"] is True

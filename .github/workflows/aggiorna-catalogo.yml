@@ -1,5 +1,6 @@
 # Ogni lunedì rigenera src/verice/catalogo_modelli.json dai benchmark pubblici e apre (o aggiorna)
 # una PR. Verice in uso non contatta nessuna di queste sorgenti: la raccolta avviene solo qui.
+# Il riepilogo del job elenca ogni settimana anche le fonti vecchie e i modelli nuovi, da valutare a mano.
 #
 # La PR si unisce da sola soltanto se il gate anti-degrado di scripts/genera_catalogo.py dà il via
 # libera E i test sono verdi; altrimenti prende l'etichetta «revisione-manuale» e aspetta.

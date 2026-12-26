@@ -18,6 +18,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
     @router.post("/api/conversazioni")
     def nuova(corpo: dict | None = None):
         modo = ctx.alias.get((corpo or {}).get("modo", "chat"), (corpo or {}).get("modo", "chat"))
+        ctx.esigi_attivo(ctx.registro.vestiti.get(modo) if isinstance(modo, str) else None)
         pid = (corpo or {}).get("progetto_id")
         if pid is not None and not ctx.progetti.esiste(pid):
             raise HTTPException(404, "progetto inesistente")

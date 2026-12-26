@@ -30,13 +30,14 @@ RADICE = Path(__file__).resolve().parents[1]
 SVILUPPO = (RADICE / "requirements-verice.txt").is_file()     # altrimenti: la repo pubblica esportata
 REQUISITI = "requirements-verice.txt" if SVILUPPO else "requirements.txt"
 RILASCIO = "rilascio/" if SVILUPPO else ""
-RADICE_PUBBLICA = ("README.md", "README.it.md", "LICENSE", ".gitignore", ".gitattributes")
+RADICE_PUBBLICA = ("README.md", "README.it.md", "CHANGELOG.md", "LICENSE", ".gitignore", ".gitattributes")
 
 # Il perimetro pubblico: cartelle (tutto il contenuto) e file singoli, relativi alla radice.
 CARTELLE = ("src/verice", "src/regia", "scripts", ".github/workflows", "docs/misure")
 FILE = ("src/lexical.py", "tests/conftest.py", "tests/test_regia.py", "tests/test_regia_intera.py",
         "tests/test_lexical.py", "tests/test_genera_catalogo.py", "tests/test_prova_fase1.py",
         "tests/test_benchmark_ab_sicurezza.py", "tests/test_benchmark_ab_documenti.py",
+        "tests/test_benchmark_ab_documenti_duri.py", "tests/test_casi_documenti_duri.py",
         "avvia_verice.sh", "avvia_verice.bat", "avvia_verice.command",
         REQUISITI, "requirements-dev.txt", "docs/GUIDA.md") + tuple(RILASCIO + f for f in RADICE_PUBBLICA)
 # Solo nella repo di sviluppo: il diario tecnico, che non si esporta ma si controlla lo stesso.

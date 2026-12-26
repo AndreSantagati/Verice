@@ -61,5 +61,8 @@ python scripts/prova_fase1.py --modelli granite4.2:3b qwen3.5:4b lfm3:1.7b
 3. Il giro di prova con `--limite 3` va scritto altrove, con `--uscita`.
 4. Risposte (`.jsonl`) e rapporto (`.md`) finiscono in `fase1_risultati/`.
 
+In tutta `docs/misure/` le risposte grezze (`.jsonl`) restano sul computer di chi misura e non si pubblicano: qui
+ci sono casi, risultati aggregati e rapporti.
+
 Prima di cambiare il controllo dopo una misura servono casi nuovi: ritoccarlo sugli stessi testi
 misurerebbe la memoria di chi lo scrive.

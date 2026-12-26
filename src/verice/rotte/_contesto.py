@@ -14,19 +14,22 @@ from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request
 
-from .. import allegati, calibrazione, catalogo_remoto, hardware, titoli
+from .. import allegati, calibrazione, catalogo_remoto, hardware, prova_avvio, prove_lunghe, titoli
 from .. import vestiti as V
 from ..artefatti import Artefatti
 from ..conversazioni import Archivio
 from ..impostazioni import Impostazioni
 from ..locale import URLNonLocaleError
-from ..motori import (KEEP_ALIVE_AMMESSI, SERVER_NOTI, Motore, keep_alive_ollama, scarica_tutti)
+from ..motori import (KEEP_ALIVE_AMMESSI, SERVER_NOTI, Motore, esperti_in_ram, keep_alive_ollama,
+                      scarica_tutti)
 from ..progetti import Progetti, budget_caratteri
 from ..registratore_llm import RegistratoreLLM
 from ..sessione import Sessione
+from ..sottofondo import ASPETTA, PRONTO, TOGLI, Sottofondo
 from ._schemi import (AllegatoChat, ImmagineChat, RichiestaCalibrazione, RichiestaChat,
                       RichiestaConversazione, RichiestaLavoro, RichiestaMemoria,
-                      RichiestaProgetto, RichiestaRevisioneAmbigui, RichiestaScarica, SceltaModello)
+                      RichiestaProgetto, RichiestaProva, RichiestaRevisioneAmbigui, RichiestaScarica,
+                      SceltaModello)
 
 _log = logging.getLogger(__name__)
 
@@ -123,7 +126,6 @@ class ContestoApp:
     remoto: catalogo_remoto.Remoto
     registro: Any
     alias: dict
-    categorie: list
     registratore_llm: RegistratoreLLM
     sessione: Sessione
     memoria: MemoriaSessione
@@ -146,11 +148,78 @@ class ContestoApp:
         "lock": threading.Lock(), "corrente": None, "modello": None, "progresso": None,
         "esito": None, "esito_di": None, "pagine": set(),
     })
-    calibrazione_stato: dict = field(default_factory=lambda: {"lock": threading.Lock(), "corrente": None, "modelli": None})
+    calibrazione_stato: dict = field(default_factory=lambda: {"lock": threading.Lock(), "corrente": None, "modelli": None, "prova": None})
     cache_motori_sicurezza: dict = field(default_factory=lambda: {"scadenza": 0.0, "dati": None})
     lock_motori_sicurezza: threading.Lock = field(default_factory=threading.Lock)
+    sottofondo: Sottofondo | None = None
+
+    def __post_init__(self):
+        if self.sottofondo is None:
+            self.sottofondo = Sottofondo(self.lavora_sottofondo, self.posto_sottofondo)
+
+    # ---------- pacchetti: quali strumenti sono accesi ----------
+
+    def attivo(self, v: V.Vestito) -> bool:
+        """L'unico posto che decide se uno strumento è acceso. Si rilegge ogni volta: accendere o spegnere un
+        pacchetto vale subito, senza riavvio."""
+        pacchetto = v.manifest.get("pacchetto")
+        return pacchetto not in V.PACCHETTI_OPZIONALI or self.impostazioni.pacchetto_attivo(pacchetto)
+
+    def vestiti_attivi(self) -> list[V.Vestito]:
+        return [v for v in self.registro.vestiti.values() if self.attivo(v)]
+
+    def spenti(self) -> list[dict]:
+        return [{"id": v.id, "nome": v.manifest["nome"], "pacchetto": v.manifest["pacchetto"]}
+                for v in self.registro.vestiti.values() if not self.attivo(v)]
+
+    def esigi_attivo(self, v: V.Vestito | None) -> None:
+        """409 se lo strumento è spento. Va in ogni rotta che avvia un lavoro o usa uno strumento; leggere,
+        annullare e scaricare restano sempre possibili."""
+        if v is not None and not self.attivo(v):
+            raise HTTPException(409, f"«{v.manifest['nome']}» fa parte del pacchetto "
+                                     f"{V.PACCHETTI[v.manifest['pacchetto']]}, che è spento: accendilo in «Pacchetti».")
+
+    def esigi_scrivibile(self, conv: dict) -> None:
+        """409 se la conversazione è nata con uno strumento spento: si legge, ma non continua, nemmeno in Chat
+        (la storia dell'altro strumento finirebbe nel prompt)."""
+        modo = conv.get("modo")
+        self.esigi_attivo(self.registro.vestiti.get(self.alias.get(modo, modo)))
+
+    def categorie(self) -> list[dict]:
+        return V.raggruppa([{"id": "chat", "categoria": V.CATEGORIA_CHAT}] +
+                           [{"id": v.id, "categoria": v.manifest.get("categoria")} for v in self.vestiti_attivi()])
+
+    def compiti_in_uso(self) -> set[str]:
+        """I compiti per cui serve un modello: la chat e quelli degli strumenti accesi."""
+        return {"chat"} | {c for v in self.vestiti_attivi()
+                           for c in (v.manifest["compito_hardware"], v.manifest.get("modello_secondario")) if c}
+
+    def avviso_pacchetti(self) -> dict | None:
+        """Per chi arriva dalla v0.1: ha conversazioni o messaggi di strumenti ora spenti. None se non ce ne sono
+        o se l'avviso è già stato chiuso."""
+        if self.impostazioni.leggi()["avviso_pacchetti_visto"]:
+            return None
+        di = {v["id"]: v["pacchetto"] for v in self.spenti()}
+        if not di:
+            return None
+        pacchetti, quante = set(), 0
+        for voce in self.archivio.elenco_con_modi():
+            suoi = {di.get(self.alias.get(m, m)) for m in [voce["modo"], *voce["modi_messaggi"]] if isinstance(m, str)} - {None}
+            pacchetti |= suoi
+            quante += bool(suoi)
+        return {"pacchetti": [p for p in V.PACCHETTI_OPZIONALI if p in pacchetti], "conversazioni": quante} if quante else None
+
+    def con_codice(self) -> bool:
+        """La prova di codice della calibrazione esegue codice scritto dal modello: solo con Sviluppo acceso."""
+        return self.impostazioni.pacchetto_attivo("sviluppo")
+
+    def docker_serve(self) -> bool:
+        return any(v.manifest["richiede_docker"] for v in self.vestiti_attivi())
 
     def docker_stato(self) -> tuple[bool, str]:
+        # Prima di tutto il resto: se nessuno strumento acceso usa Docker, nessuna rotta lo interroga.
+        if not self.docker_serve():
+            return False, "nessuno strumento acceso usa Docker"
         if self.docker is not None:
             return self.docker, "" if self.docker else "Docker non disponibile"
 
@@ -223,9 +292,162 @@ class ContestoApp:
             "online_attivo": self.impostazioni.catalogo_online(), "url_aggiornamento": catalogo_remoto.url_catalogo(),
             "modelli": len(c["cat"]["modelli"]), "catalogo_del": c["cat"].get("aggiornato_il")}
 
+    def configurazione_prova(self, tipo: str, digest: str = "", versione: str = "") -> dict:
+        """Ciò da cui dipende una prova di avvio: se cambia, la prova salvata non vale più."""
+        hw = self.hw()
+        g = hardware.gpu_dedicata(hw) or {}
+        return {"digest": digest, "motore": tipo, "versione": versione, "kv": self.kv()["tipo"],
+                "hardware": f"{g.get('nome') or 'nessuna GPU'}, {round(g.get('vram_gib') or 0)} GiB, "
+                            f"RAM {round(hw.get('ram_gib') or 0)} GiB"}
+
+    def prove_avvio(self, motore: Motore) -> dict[str, dict]:
+        """Le prove di avvio valide adesso per `motore`, per nome normalizzato."""
+        with self.lock_cache:
+            digests = {calibrazione.normalizza(n): (v["info"] or {}).get("verice.digest") or ""
+                       for (url, n), v in self.cache["modelli"].items() if url == motore.url}
+        prove = {}
+        for nome, voce in calibrazione.leggi(self.dati)["modelli"].items():
+            if "prova_avvio" in voce:
+                p = calibrazione.prova_avvio_di(voce, self.configurazione_prova(
+                    motore.tipo, digests.get(nome, ""), getattr(motore, "versione", "")))
+                if p:
+                    prove[nome] = p
+        return prove
+
+    def applica_limiti(self, motore: Motore) -> None:
+        if motore.tipo == "ollama":
+            motore.finestre_massime = {n: p["finestra_max"] for n, p in self.prove_avvio(motore).items()
+                                       if p.get("finestra_max")}
+
+    def ferma_prova(self) -> None:
+        """Interrompe la prova di avvio in corso e quelle in sottofondo: la precedenza è di chi usa Verice."""
+        with self.calibrazione_stato["lock"]:
+            controllo = self.calibrazione_stato.get("prova")
+        if controllo is not None:
+            controllo.annulla()
+        self.sottofondo.cedi()
+
+    # ---------- prove lunghe in sottofondo ----------
+
+    def _ollama_con(self, modello: str) -> tuple[list[Motore], Motore | None, str]:
+        """(gli Ollama accesi, quello che ha `modello`, il nome com'è scritto lì). La coda può avere il nome
+        normalizzato con cui il file della calibrazione indicizza le voci."""
+        accesi = [m for m in self.scopri_motori() if m.tipo == "ollama"]
+        for m in accesi:
+            for n in m.modelli:
+                if calibrazione.normalizza(n) == calibrazione.normalizza(modello):
+                    return accesi, m, n
+        return accesi, None, modello
+
+    def finestre_lunghe(self, motore: Motore, modello: str) -> list[int]:
+        """Le finestre in cui `modello` può fare le prove lunghe: ci sta secondo la stima, e la prova di avvio
+        non ha trovato un limite più basso. Serve la cache riempita da consiglio()."""
+        with self.lock_cache:
+            voce = self.cache["modelli"].get((motore.url, modello))
+        if voce is None or hardware.analizza_tag(modello, voce["info"])["non_generativo"]:
+            return []
+        p = self.prove_avvio(motore).get(calibrazione.normalizza(modello)) or {}
+        if p.get("esito") == "non_parte":
+            return []
+        limite = p.get("finestra_fluida") or p.get("finestra_max") or max(prove_lunghe.FINESTRE.values())
+        return [f for f in prova_avvio.finestre_da_provare(
+            lambda f: hardware.dove_gira(voce, self.hw(), f, self.kv()["tipo"]) != "non_entra",
+            hardware.analizza_tag(modello, voce["info"])["contesto"])
+            if f <= limite and f in prove_lunghe.FINESTRE.values()]
+
+    def prove_da_fare(self, modello: str, digest: str) -> bool:
+        v = calibrazione.voce(self.dati, modello) or {}
+        return calibrazione.stato_voce(v, digest, self.con_codice()) != "calibrato" or \
+            len(calibrazione.prove_lunghe_di(v, digest)) < len(calibrazione.PROVE_LUNGHE)
+
+    def accoda_prove(self, motore: Motore, modelli: list[str], da_capo: bool = False) -> None:
+        for n in modelli:
+            calibrazione.segna_attesa(self.dati, n, True, (motore.digests or {}).get(n, ""), da_capo=da_capo)
+        self.sottofondo.accoda(modelli)
+
+    def riprendi_prove(self) -> None:
+        """All'avvio: le prove rimaste a metà quando Verice si è chiuso."""
+        self.sottofondo.accoda([n for n, v in calibrazione.leggi(self.dati)["modelli"].items()
+                                if calibrazione.lunghe_in_attesa(v)])
+
+    def ferma_sottofondo(self) -> None:
+        """«Ferma»: si toglie tutto dalla coda, anche per i prossimi avvii. Le prove già finite restano."""
+        for n in self.sottofondo.svuota():
+            v = calibrazione.voce(self.dati, n) or {}
+            calibrazione.segna_attesa(self.dati, n, False, (v.get("prove_lunghe") or {}).get("digest") or "")
+
+    def posto_sottofondo(self, modello: str) -> str:
+        with self.calibrazione_stato["lock"]:
+            if self.calibrazione_stato["corrente"] is not None:
+                return ASPETTA
+        accesi, motore, _nome = self._ollama_con(modello)
+        if not accesi:
+            return ASPETTA
+        if motore is None:
+            return TOGLI
+        # Un modello caricato che Verice non ha usato è di un altro programma: caricarne un secondo gli
+        # toglierebbe la memoria a metà lavoro, e falserebbe le misure.
+        miei = {calibrazione.normalizza(n) for u, n in self.memoria.usati() if u == motore.url}
+        altrui = [v["nome"] for v in self.in_memoria(motore)["modelli"] if calibrazione.normalizza(v["nome"]) not in miei]
+        return ASPETTA if altrui else PRONTO
+
+    def lavora_sottofondo(self, modello: str, controllo, avanza) -> None:
+        """Le micro-prove, se mancano, poi le prove lunghe non ancora fatte. Senza le prime le seconde non
+        conterebbero: nel confronto fra modelli entra solo chi ha il punteggio breve."""
+        self.consiglio()                             # riempie la cache con i metadati che servono alla stima
+        _accesi, motore, modello = self._ollama_con(modello)
+        if motore is None:
+            return
+        digest = (motore.digests or {}).get(modello, "")
+        finestre = self.finestre_lunghe(motore, modello)
+        if not finestre:
+            calibrazione.segna_attesa(self.dati, modello, False, digest)
+            return
+        pulito = Motore(motore.tipo, motore.nome, motore.url)
+        pulito.keep_alive = keep_alive_ollama(hardware.keep_alive_predefinito(self.hw()))
+        gia_caricato = any(calibrazione.normalizza(v["nome"]) == calibrazione.normalizza(modello)
+                           for v in self.in_memoria(motore)["modelli"])
+
+        def chat(*a, **kw):
+            return self.srv._chat_completa_server(*a, **{"traccia": controllo.traccia, **kw})
+
+        self.memoria.registra(pulito, modello)
+        self.prepara_memoria(pulito, modello, "rapporto", max(finestre))
+        eventi = []
+        voce = calibrazione.voce(self.dati, modello) or {}
+        con_codice = self.con_codice()
+        if calibrazione.stato_voce(voce, digest, con_codice) != "calibrato":
+            eventi.append(calibrazione.calibra_modello(pulito, modello, digest=digest, cartella=self.dati,
+                                                       annulla=controllo.annullato, chat=chat,
+                                                       con_codice=con_codice))
+        eventi.append(prove_lunghe.esegui(pulito, modello, finestre, digest=digest,
+                                          versione=getattr(motore, "versione", ""), cartella=self.dati, controllo=controllo,
+                                          chat=chat, gia=tuple(calibrazione.prove_lunghe_di(voce, digest)),
+                                          parziali=calibrazione.parziali_di(voce, digest)))
+        for serie in eventi:
+            for ev in serie:
+                if ev["tipo"] == "progresso":
+                    avanza(ev["testo"])
+                elif ev["tipo"] == "annullato":
+                    return
+                elif ev["tipo"] == "errore":         # resta in attesa sul disco: riprova al prossimo avvio
+                    _log.warning("prove in sottofondo di %s interrotte: %s", modello, ev["testo"])
+                    return
+        calibrazione.segna_attesa(self.dati, modello, False, digest)
+        if not gia_caricato:
+            self.scarica_memoria(motore, modello)
+
+    def avvisi_motore(self, motori: list[Motore]) -> list[dict]:
+        try:
+            return [a for m in motori
+                    for a in prova_avvio.avvisi_motore(m, lambda nome, m=m: self.capacita_modello(m, nome))]
+        except Exception:  # noqa: BLE001 — un avviso in meno non deve fermare la pagina
+            _log.warning("avvisi sulla versione del motore non calcolati", exc_info=True)
+            return []
+
     def consiglio(self) -> tuple[list[Motore], dict]:
         motori = self.scopri_motori()
-        modelli = []
+        modelli, voci = [], calibrazione.leggi(self.dati)["modelli"]
         for m in motori:
             digests = getattr(m, "digests", {}) or {}
             for n in m.modelli:
@@ -238,11 +460,15 @@ class ContestoApp:
                         dettagli = self.cache["info"].setdefault(chiave, dettagli)
                 if digests.get(n):
                     dettagli = {**dettagli, "verice.digest": digests[n]}
-                modelli.append({"nome": n, "dimensione": m.dimensioni.get(n), "info": dettagli})
+                modelli.append({"nome": n, "dimensione": m.dimensioni.get(n), "info": dettagli,
+                                "esperti_in_ram": esperti_in_ram(m, n, dettagli),
+                                "prova": calibrazione.prova_avvio_di(
+                                    voci.get(calibrazione.normalizza(n)),
+                                    self.configurazione_prova(m.tipo, digests.get(n, ""), getattr(m, "versione", "")))})
                 with self.lock_cache:
                     self.cache["modelli"][(m.url, n)] = modelli[-1]
         return motori, hardware.consiglia(self.hw(), modelli, self.kv()["tipo"], self.catalogo_attivo()["cat"],
-                                          calibrazione=calibrazione.leggi(self.dati)["modelli"])
+                                          calibrazione=voci, con_codice=self.con_codice())
 
     def ambiente_richiesta(self, fascia: str | None = None) -> dict:
         if fascia is None:
@@ -273,6 +499,8 @@ class ContestoApp:
             motore, modello, auto = Motore(trovato.tipo, trovato.nome, trovato.url), scelta["nome"], scelta
         if motore.tipo == "ollama":
             motore.keep_alive = keep_alive_ollama(ka)
+        self.applica_limiti(motore)
+        self.ferma_prova()
         self.memoria.registra(motore, modello)
         return motore, modello, auto
 
@@ -392,6 +620,7 @@ class ContestoApp:
         v = self.registro.vestiti.get(modo)
         if v is None or v.tipo_input != tipo:
             raise HTTPException(400 if tipo == "chat" else 404, f"modo sconosciuto per la {tipo}: {modo}")
+        self.esigi_attivo(v)
         s = self.stato_di(v)
         if s["stato"] == "bloccato":
             raise HTTPException(409, s["motivo"])
@@ -425,7 +654,8 @@ class ContestoApp:
         ollama = next((m for m in motori if m.tipo == "ollama"), None)
         installati = [n for m in motori for n in m.modelli]
         suggerito = hardware.suggerisci_primo_modello(
-            self.hw_adesso(), installati, self.kv()["tipo"], self.catalogo_attivo()["cat"]
+            self.hw_adesso(), installati, self.kv()["tipo"], self.catalogo_attivo()["cat"],
+            any(esperti_in_ram(m) for m in motori)
         )
         if not motori:
             caso = "nessun_motore"

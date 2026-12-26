@@ -227,7 +227,6 @@ def stima_voce(voce: dict, hw: dict, kv_type: str = "f16") -> dict | None:
             "pagina": f"https://huggingface.co/{repo}"}
 
 
-_ORDINE_DOVE_RICERCA = {"gpu": 0, "mista": 1, "cpu": 2, "sconosciuto": 3, "non_entra": 4}
 
 
 def cerca_gguf(testo: str, hw: dict, remoto: Remoto, kv_type: str = "f16") -> list[dict]:
@@ -240,5 +239,5 @@ def cerca_gguf(testo: str, hw: dict, remoto: Remoto, kv_type: str = "f16") -> li
     if not isinstance(dati, list):
         raise ErroreRemoto("risposta di Hugging Face inattesa")
     voci = [v for v in (stima_voce(x, hw, kv_type) for x in dati[:RISULTATI_RICERCA * 2]) if v]
-    voci.sort(key=lambda v: (_ORDINE_DOVE_RICERCA.get(v["dove"], 9), -(v["download"] or 0)))
+    voci.sort(key=lambda v: (hardware._ORDINE_DOVE.get(v["dove"], 9), -(v["download"] or 0)))
     return voci[:RISULTATI_RICERCA]

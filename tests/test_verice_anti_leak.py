@@ -30,7 +30,7 @@ RADICE = Path(__file__).resolve().parents[1]
 SVILUPPO = (RADICE / "requirements-verice.txt").is_file()     # altrimenti: la repo pubblica esportata
 REQUISITI = "requirements-verice.txt" if SVILUPPO else "requirements.txt"
 RILASCIO = "rilascio/" if SVILUPPO else ""
-RADICE_PUBBLICA = ("README.md", "README.it.md", "LICENSE", ".gitignore", ".gitattributes")
+RADICE_PUBBLICA = ("README.md", "README.it.md", "CHANGELOG.md", "LICENSE", ".gitignore", ".gitattributes")
 
 # Il perimetro pubblico: cartelle (tutto il contenuto) e file singoli, relativi alla radice.
 CARTELLE = ("src/verice", "src/regia", "scripts", ".github/workflows", "docs/misure")

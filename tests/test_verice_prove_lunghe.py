@@ -684,8 +684,11 @@ def test_dopo_il_download_con_sviluppo_spento_niente_prova_di_codice(tmp_path, m
     assert set(C.prove_lunghe_di(v, "d-alfa")) == set(P.PROVE)
     client.post("/api/modelli/prove-lunghe", json={})
     assert s.stato() is None                                          # non manca niente
+    s.attesa = 3600    # qui conta solo che si rimetta in coda, non che parta
     client.patch("/api/impostazioni", json={"pacchetto_sviluppo_attivo": True})
     assert client.post("/api/modelli/prove-lunghe", json={}).json()["sottofondo"]["modello"] == "alfa9:7b"
+    s.chiudi()
+    assert s.aspetta_fine()
 
 
 def test_la_prova_chiesta_a_mano_non_fa_partire_altro(tmp_path, monkeypatch):

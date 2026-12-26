@@ -13,7 +13,7 @@ codice e per la sicurezza sono sperimentali e spenti: si accendono da «Pacchett
 Verificabile vuol dire che puoi risalire alla frase del documento, non che il modello abbia
 ragione: il giudizio finale resta a una persona.
 
-Versione v0.1. L'interfaccia è in italiano.
+Versione v0.2.0. L'interfaccia è in italiano.
 
 ## Cos'è
 

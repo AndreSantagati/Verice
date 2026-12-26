@@ -13,7 +13,7 @@ security are experimental and off by default: you turn them on from "Pacchetti" 
 Verifiable means you can trace a statement back to the sentence in the document, not that the
 model is right: the final judgement stays with a person.
 
-Version v0.1. The interface is in Italian.
+Version v0.2.0. The interface is in Italian.
 
 ## What it is
 

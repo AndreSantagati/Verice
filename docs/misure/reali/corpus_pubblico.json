@@ -1,0 +1,215 @@
+{
+  "version": "0.3.0",
+  "description": "Public multi-format EN+IT evaluation workspaces testing spreadsheets (>1,000 rows), PDF coordinates & scanned pages, DOCX revision supersession, multi-hop waivers, and Trivy/Nmap/Bandit correlation.",
+  "cases": [
+    {
+      "id": "en_01_nis2_incident_and_scanned_annex",
+      "locale": "en",
+      "title": "NIS2 Incident Notification PDF + Scanned Annex Coverage Gate",
+      "pdf_files": {
+        "nis2_incident_standard.pdf": [
+          "Section 1. Scope\nThis standard governs NIS2 incident reporting across essential entities.",
+          "Section 2. Notification Deadlines\nControl IR-01: Early warning notification to CSIRT must be submitted within 24 hours of becoming aware of a significant incident.\nControl IR-02: Full incident notification must be submitted within 72 hours.",
+          ""
+        ]
+      },
+      "checks": [
+        {
+          "claim": "Control IR-01 requires early warning notification to CSIRT within 1 day.",
+          "expected_verdict": "VERIFIED"
+        },
+        {
+          "claim": "Control IR-01 early warning notification deadline is 72 hours.",
+          "expected_verdict": "CONFIRMED_CONFLICT"
+        },
+        {
+          "claim": "Offline maritime satellite fallback frequencies are defined as 14.2 GHz.",
+          "expected_verdict": "COVERAGE_UNKNOWN"
+        }
+      ]
+    },
+    {
+      "id": "en_02_enterprise_1200_row_xlsx_inventory",
+      "locale": "en",
+      "title": "1,200-Row Multi-Sheet XLSX Asset & Patch SLA Matrix (Beyond 500-Row Cap)",
+      "xlsx_bulk": {
+        "filename": "enterprise_cmdb.xlsx",
+        "sheet": "Assets",
+        "headers": ["Asset_ID", "Tier", "Patch_Window", "MFA_Status", "Owner"],
+        "row_count": 1200,
+        "special_rows": {
+          "950": ["AST-0950", "Critical", "4 hours", "Enabled", "secops@example.com"],
+          "1140": ["AST-1140", "High", "7 days", "Disabled", "infra@example.com"]
+        }
+      },
+      "checks": [
+        {
+          "claim": "Asset AST-0950 has a Patch_Window of 240 minutes.",
+          "expected_verdict": "VERIFIED"
+        },
+        {
+          "claim": "Asset AST-1140 MFA_Status is Enabled.",
+          "expected_verdict": "CONFIRMED_CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "en_03_docx_revision_supersession_and_waiver",
+      "locale": "en",
+      "title": "DOCX Rev 1 vs Rev 2 Supersession + Annex B Waiver Traversal",
+      "docx_files": {
+        "crypto_policy_rev1.docx": {
+          "paragraphs": [
+            ["h1", "Cryptography Standard Rev 1"],
+            ["p", "Control CR-04: Database backups must rotate encryption keys every 90 days."]
+          ],
+          "tables": [
+            [["Control", "Rotation", "Status"], ["CR-04", "90 days", "Enabled"]]
+          ]
+        },
+        "crypto_policy_rev2.docx": {
+          "paragraphs": [
+            ["h1", "Cryptography Standard Rev 2"],
+            ["p", "Control CR-04: Database backups must rotate encryption keys every 30 days."],
+            ["h2", "Annex B Approved Waivers"],
+            ["p", "Waiver EX-21 waives CR-04 for cold tape archive VLT-02, allowing 180 days key rotation until 2027-12-31."]
+          ],
+          "tables": [
+            [["Control", "Rotation", "Status"], ["CR-04", "30 days", "Enabled"]]
+          ]
+        }
+      },
+      "checks": [
+        {
+          "claim": "Control CR-04 key rotation interval in the active policy is 90 days.",
+          "expected_verdict": "CONFIRMED_CONFLICT"
+        },
+        {
+          "claim": "Control CR-04 key rotation interval is 30 days.",
+          "expected_verdict": "VERIFIED"
+        }
+      ]
+    },
+    {
+      "id": "en_04_vuln_assessment_nmap_trivy_multihop",
+      "locale": "en",
+      "title": "Vulnerability Assessment: Nmap Perimeter + Trivy CVEs + Asset CSV",
+      "text_files": {
+        "dmz_scan.nmap": "Starting Nmap 7.94\nNmap scan report for edge-gw-01 (10.20.0.10)\nPORT     STATE SERVICE VERSION\n443/tcp  open  https   nginx 1.24.0\n6379/tcp open  redis   Redis key-value store 7.0.4\n",
+        "trivy_dmz.json": "{\"SchemaVersion\": 2, \"Results\": [{\"Target\": \"container\", \"Vulnerabilities\": [{\"VulnerabilityID\": \"CVE-2026-4040\", \"PkgName\": \"redis\", \"InstalledVersion\": \"7.0.4\", \"FixedVersion\": \"7.0.15\", \"Severity\": \"CRITICAL\", \"Title\": \"Remote heap overflow\"}]}]}",
+        "cmdb_dmz.csv": "Host,Criticality,Exposure,SLA\nedge-gw-01,Critical,Internet,24 hours\n"
+      },
+      "checks": [
+        {
+          "claim": "Host edge-gw-01 remediation SLA in the asset register is 1 day.",
+          "expected_verdict": "VERIFIED"
+        },
+        {
+          "claim": "Host edge-gw-01 remediation SLA in the asset register is 30 days.",
+          "expected_verdict": "CONFIRMED_CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "it_05_nis2_procedura_notifica_pdf",
+      "locale": "it",
+      "title": "Procedura NIS2 Notifica Incidenti PDF + Equivalenza Unita Italiane",
+      "pdf_files": {
+        "procedura_nis2_csirt.pdf": [
+          "Articolo 4. Tempistiche di Notifica\nControllo NI-01: La pre-notifica al CSIRT Italia deve avvenire entro 24 ore dal rilevamento.\nControllo NI-02: La relazione finale deve essere inviata entro 1 mese."
+        ]
+      },
+      "checks": [
+        {
+          "claim": "Il controllo NI-01 prevede la pre-notifica entro un giorno.",
+          "expected_verdict": "VERIFIED"
+        },
+        {
+          "claim": "Il controllo NI-01 prevede la pre-notifica entro 72 ore.",
+          "expected_verdict": "CONFIRMED_CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "it_06_inventario_controlli_xlsx_1100_righe",
+      "locale": "it",
+      "title": "Inventario Controlli ISO 27001 XLSX da 1.100 Righe",
+      "xlsx_bulk": {
+        "filename": "registro_controlli_iso.xlsx",
+        "sheet": "Controlli",
+        "headers": ["Codice", "Ambito", "Frequenza", "Soglia", "Stato"],
+        "row_count": 1100,
+        "special_rows": {
+          "820": ["ISO-0820", "Backup", "Settimanale", "4 ore", "Attivo"],
+          "1050": ["ISO-1050", "Accessi", "Trimestrale", "30 giorni", "Disabilitato"]
+        }
+      },
+      "checks": [
+        {
+          "claim": "Il controllo ISO-0820 ha soglia di ripristino pari a 240 minuti.",
+          "expected_verdict": "VERIFIED"
+        },
+        {
+          "claim": "Il controllo ISO-1050 risulta in stato Attivo.",
+          "expected_verdict": "CONFIRMED_CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "it_07_policy_fornitori_rev1_rev2_docx",
+      "locale": "it",
+      "title": "Policy Terze Parti DOCX Rev 1 vs Rev 2 + Deroga Allegato B",
+      "docx_files": {
+        "terze_parti_rev1.docx": {
+          "paragraphs": [
+            ["h1", "Gestione Fornitori Critici Rev 1"],
+            ["p", "Controllo TP-03: Gli audit sui fornitori cloud si svolgono con frequenza biennale."]
+          ],
+          "tables": [
+            [["Controllo", "Periodicita", "Stato"], ["TP-03", "Biennale", "Attivo"]]
+          ]
+        },
+        "terze_parti_rev2.docx": {
+          "paragraphs": [
+            ["h1", "Gestione Fornitori Critici Rev 2"],
+            ["p", "Controllo TP-03: Gli audit sui fornitori cloud si svolgono con frequenza annuale."],
+            ["h2", "Allegato B Deroghe Approvate"],
+            ["p", "La deroga EX-08 esenta TP-03 per i fornitori di sola cancelleria non connessi alla rete."]
+          ],
+          "tables": [
+            [["Controllo", "Periodicita", "Stato"], ["TP-03", "Annuale", "Attivo"]]
+          ]
+        }
+      },
+      "checks": [
+        {
+          "claim": "Il controllo TP-03 richiede audit con frequenza annuale.",
+          "expected_verdict": "VERIFIED"
+        },
+        {
+          "claim": "Il controllo TP-03 richiede audit con frequenza mensile.",
+          "expected_verdict": "CONFIRMED_CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "en_08_bandit_and_prose_paraphrase_trap",
+      "locale": "en",
+      "title": "Bandit SAST Report + Accurate Paraphrase False-Positive Trap",
+      "text_files": {
+        "bandit_api.json": "{\"metrics\": {}, \"results\": [{\"filename\": \"auth_service.py\", \"line_number\": 44, \"test_id\": \"B307\", \"issue_severity\": \"HIGH\", \"issue_cwe\": {\"id\": 78}, \"issue_text\": \"Use of possibly insecure eval\", \"code\": \"eval(payload)\"}]}",
+        "sdlc_gate.md": "# Release Security Gate\n\nControl SG-05: Every production release must pass automated SAST with zero HIGH severity issues within 48 hours prior to deployment, and archive build attestations.\n"
+      },
+      "checks": [
+        {
+          "claim": "Control SG-05 requires automated SAST checks within 2 days prior to deployment.",
+          "expected_verdict": "VERIFIED"
+        },
+        {
+          "claim": "Control SG-05 allows SAST checks up to 14 days prior to deployment.",
+          "expected_verdict": "CONFIRMED_CONFLICT"
+        }
+      ]
+    }
+  ]
+}

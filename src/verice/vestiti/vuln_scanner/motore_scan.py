@@ -34,7 +34,7 @@ from ...utilita_verifica import (CATEGORIE, CONTROLLI, MIN_REGOLE, ORDINE_SEVERI
                                  SEVERITA, ErroreRegole, Libreria, carica_regole, valida_regole)
 from .._sicurezza import nmap as NMAP
 from .._sicurezza.grafo_fatti import CLASSE_CREDENZIALI, Mascheratore, classe_di, nascondi_valori
-from ..pentester.evidenze import maschera_credenziali
+from .._sicurezza.evidenze import maschera_credenziali
 
 AMBITI = ("auto", "codice", "configurazioni", "output_tool")
 

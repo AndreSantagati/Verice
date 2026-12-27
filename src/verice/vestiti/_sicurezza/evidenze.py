@@ -17,7 +17,7 @@ vedono già dalle evidenze, con una gravità da regola fissa: indizi da verifica
 import re
 from urllib.parse import urlsplit
 
-from .._sicurezza import nmap as NMAP
+from . import nmap as NMAP
 
 ORDINE_SEVERITA = {"critica": 0, "alta": 1, "media": 2, "bassa": 3}
 

@@ -162,7 +162,4 @@ def test_schede_dichiarano_il_compito_atteso():
     """Il compito di ogni scheda viene dal manifest: qui si fissa la mappa che il routing usa."""
     compiti = {p.parent.name: json.loads(p.read_text(encoding="utf-8"))["compito_hardware"]
                for p in VESTITI.glob("*/manifest.json")}
-    assert compiti == {"ai_pentester": "chat", "codice": "codice", "grc": "rapporto",
-                       "pentester": "sicurezza_report", "vuln_scanner": "sicurezza_analisi"}
-    giudice = json.loads((VESTITI / "ai_pentester" / "manifest.json").read_text(encoding="utf-8"))
-    assert giudice["modello_secondario"] == "sicurezza_analisi"
+    assert compiti == {"grc": "rapporto", "vuln_scanner": "sicurezza_analisi"}

@@ -9,8 +9,6 @@ from verice import motori
 from verice import vestiti as V
 from verice.artefatti import MAX_ARTEFATTI, MAX_BYTE_ARTEFATTO, Artefatti, ErroreArtefatto, nome_sicuro
 from verice.server import crea_app
-from verice.vestiti.codice import codice
-from verice.vestiti.codice import plugin as plugin_codice
 
 GIB = 2 ** 30
 E4B = motori.Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["gemma4:e4b"], {"gemma4:e4b": int(8.9 * GIB)})
@@ -169,71 +167,3 @@ def test_la_chat_dello_scheletro_non_produce_artefatti(tmp_path, monkeypatch):
     cid = c.post("/api/conversazioni", json={}).json()["id"]
     _eventi(c.post("/api/chat", json={"conversazione": cid, "testo": "x"}))
     assert not (tmp_path / "dati" / "artefatti" / cid).exists()
-
-
-# ── Programmatore ─────────────────────────────────────────────────────────────
-
-RISPOSTA = """Ecco.
-
-```python file=soluzione.py
-def somma(a, b):
-    return a + b
-```
-
-```python file=test_soluzione.py
-import unittest
-from soluzione import *
-class T(unittest.TestCase):
-    def test_a(self):
-        self.assertEqual(somma(1, 2), 3)
-```
-"""
-
-
-def test_codice_emette_soluzione_e_test(monkeypatch):
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: (RISPOSTA, {"motivo": "stop"}))
-    fine = list(codice.risolvi(None, "m", "somma", docker=False, triage=False))[-1]
-    assert [(a["nome"], a["mime"]) for a in fine["artefatti"]] == [("soluzione.py", "text/x-python"),
-                                                                   ("test_soluzione.py", "text/x-python")]
-    assert "return a + b" in fine["artefatti"][0]["contenuto"] and "assertEqual" in fine["artefatti"][1]["contenuto"]
-
-
-def test_codice_verificato_emette_i_file_del_migliore(monkeypatch):
-    risposte = iter([RISPOSTA.replace("return a + b", f"return a + b  # C{i} ") for i in (1, 2, 3)])
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: (next(risposte), {"motivo": "stop"}))
-
-    def esegui(file, moduli):
-        i = int(file["soluzione.py"].split("# C")[1].split()[0])
-        return {"stato": "completato", "test": {f"{m}.T.test_a": {"esito": "passato" if i == 2 else "fallito"}
-                                                for m in moduli}}
-    fine = list(codice.risolvi(None, "m", "somma", docker=True, esegui=esegui, triage=False,
-                               modalita="approfondita"))[-1]
-    assert fine["dettagli"]["scelto"] == 2 and "# C2" in fine["artefatti"][0]["contenuto"]
-
-
-def test_codice_senza_soluzione_valida_non_emette_file(monkeypatch):
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: ("non so", {"motivo": "stop"}))
-    fine = list(codice.risolvi(None, "m", "somma", docker=False, triage=False))[-1]
-    assert "artefatti" not in fine or not fine["artefatti"]
-    assert codice.artefatti_di(codice.Candidato(1, "x", None)) == []
-
-
-def test_plugin_codice_passa_gli_artefatti_allo_scheletro(monkeypatch):
-    def finto(*a, **kw):
-        yield {"tipo": "risultato", "testo": "ok", "dettagli": {}, "artefatti": [{"nome": "soluzione.py", "contenuto": "x"}]}
-    monkeypatch.setattr(plugin_codice.codice, "risolvi", finto)
-    ev = list(plugin_codice.Programmatore().esegui(V.Contesto("c", "somma", [], E4B, "m", 4096)))
-    assert ev[-1]["artefatti"] == [{"nome": "soluzione.py", "contenuto": "x"}]
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_programmatore_dal_server_fino_al_download(tmp_path, monkeypatch):
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: (RISPOSTA, {"motivo": "stop"}))
-    c, _ = _app(tmp_path)
-    cid = c.post("/api/conversazioni", json={"modo": "codice"}).json()["id"]
-    fine = _eventi(c.post("/api/chat", json={"conversazione": cid, "testo": "somma", "modo": "codice"}))[-1]
-    nomi = {a["nome"]: a["id"] for a in fine["artefatti"]}
-    assert set(nomi) == {"soluzione.py", "test_soluzione.py"}
-    r = c.get(f"/api/artefatti/{cid}/{nomi['soluzione.py']}")
-    assert r.status_code == 200 and "def somma" in r.text
-    assert r.headers["content-disposition"] == 'attachment; filename="soluzione.py"'

@@ -68,10 +68,9 @@ NUM_CTX_MIN, NUM_CTX_MAX = 2048, 131072
 CATEGORIA_DEFAULT = "Altro"
 CATEGORIA_CHAT = "Generale"
 MAX_CATEGORIA = 24
-# Pacchetti: «documenti» è sempre acceso, gli altri si accendono dalle impostazioni
-# (`pacchetto_<id>_attivo`, vedi ContestoApp.attivo). Il nome è quello che legge l'utente.
-PACCHETTI = {"documenti": "Documenti", "sviluppo": "Sviluppo", "sicurezza": "Sicurezza"}
-PACCHETTI_OPZIONALI = ("sviluppo", "sicurezza")
+# All built-in v0.3 tools (Documents/GRC & Security Evidence) are active out of the box.
+PACCHETTI = {"documenti": "Documenti", "sicurezza": "Sicurezza"}
+PACCHETTI_OPZIONALI = ()
 MAX_BYTE_MANIFEST = 64 * 1024
 # Scelte per messaggio dichiarate nel manifest (selettori compatti accanto all'invio).
 MAX_OPZIONI_MESSAGGIO = 4

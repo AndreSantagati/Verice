@@ -13,8 +13,6 @@ from pathlib import Path
 
 import pytest
 
-from verice.vestiti.codice import grafo as G
-from verice.vestiti.codice import repo as R
 from verice.vestiti.vuln_scanner import motore_scan as MS
 from verice.vestiti.vuln_scanner import scanner as SC
 
@@ -171,129 +169,6 @@ def test_scanner_a_rovescio_senza_priorita_il_tetto_taglia_i_sorgenti(monorepo, 
     assert not {f"src/pkg/m{i:03}.py" for i in range(N_SRC)} <= letti
 
 
-# ── Analisi repo oltre i 250 file ───────────────────────────────────────────
-
-def test_analisi_repo_legge_la_monorepo_oltre_250_file_senza_rumore(monorepo):
-    lettura = R.leggi_percorso(str(monorepo))
-    attesi = N_SRC + 1 + N_JS + N_TEST + len(CONFIG)               # la documentazione non si legge
-    assert len(lettura.file) == attesi > 250 and lettura.scansione.trovati_totali == attesi
-    assert not [p for p in lettura.file if _rumoroso(p) or p.startswith("docs/")]
-    assert isinstance(lettura.file, R.TestiSuDisco) and lettura.file.riletture == [0]   # nessun testo tenuto
-    g = G.costruisci(lettura.file, lettura.tutti, analisi=lettura.analisi)
-    assert len(g.nodi) == N_SRC + 1 + N_JS + N_TEST
-    assert ("src/pkg/m001.py", "src/pkg/m000.py") in {(a["da"], a["a"]) for a in g.archi_di("importa")}
-    assert ("tests/test_m005.py", "src/pkg/m005.py") in {(a["da"], a["a"]) for a in g.archi_di("testa")}
-    assert ("app/web/c03.js", "app/web/c02.js") in {(a["da"], a["a"]) for a in g.archi_di("chiama")}
-    finding, per_file = R.sicurezza(lettura)
-    assert per_file["src/pkg/m150.py"] and not [f for f in finding if _rumoroso(f["file"])]
-    assert lettura.file.riletture == [0]
-
-
-def test_grafo_dallo_streaming_uguale_al_grafo_dai_testi(tmp_path):
-    file = {k: v for k, v in _monorepo().items() if k.startswith(("src/pkg/m00", "app/web/c0", "tests/test_m00"))}
-    lettura = R.leggi_percorso(str(_scrivi(tmp_path / "r", file)))
-    da_flusso = G.costruisci(lettura.file, lettura.tutti, analisi=lettura.analisi)
-    da_testi = G.costruisci({p: lettura.file[p] for p in lettura.file}, lettura.tutti)
-    assert da_flusso.nodi == da_testi.nodi and da_flusso.archi == da_testi.archi
-    assert da_flusso.analisi == da_testi.analisi
-
-
-def test_analisi_repo_con_il_tetto_prima_i_sorgenti_poi_config_e_a_rovescio(monorepo, monkeypatch):
-    monkeypatch.setattr(R, "MAX_FILE_GRAFO", N_SRC + 1 + N_JS + len(CONFIG))
-    lettura = R.leggi_percorso(str(monorepo))
-    assert not [p for p in lettura.file if p.startswith("tests/")] and set(CONFIG) <= set(lettura.file)
-    assert lettura.scansione.troncato_per_tetto
-    # a rovescio: il vecchio ordine (tutti i sorgenti per profondità) legge prima i test, meno profondi
-    monkeypatch.setattr(MS, "livello_priorita", lambda rel, focus=(): (0, len(rel.split("/")), rel))
-    vecchio = R.leggi_percorso(str(monorepo))
-    assert len([p for p in vecchio.file if p.startswith("tests/")]) == N_TEST
-    assert not {f"src/pkg/m{i:03}.py" for i in range(N_SRC)} <= set(vecchio.file)
-
-
-def test_analisi_repo_file_in_focus_entra_anche_oltre_il_tetto(monorepo, monkeypatch):
-    monkeypatch.setattr(R, "MAX_FILE_GRAFO", 20)
-    lettura = R.leggi_percorso(str(monorepo / "src" / "pkg" / "m299.py"))
-    assert lettura.focus == ["m299.py"] and "m299.py" in lettura.file
-
-
-class _Modello:
-    def __init__(self, risposta):
-        self.risposta, self.chiamate = risposta, []
-
-    def __call__(self, motore, modello, messaggi, **kw):
-        self.chiamate.append(messaggi)
-        return self.risposta, {"motivo": "stop", "avvisi": []}
-
-
-def test_analisi_repo_completa_nota_trasparente_e_patch_con_pochi_file_riletti(monorepo, monkeypatch):
-    monkeypatch.setattr(R, "MAX_FILE_GRAFO", 360)
-    m = _Modello("## Panoramica architetturale\n`src/pkg/m150.py:8` usa eval.\n"
-                 "<<<<<<< CERCA file=src/pkg/m150.py\n    return eval(dato)\n=======\n"
-                 "    return ast.literal_eval(dato)\n>>>>>>> SOSTITUISCI\n")
-    monkeypatch.setattr(R, "chat_completa", m)
-    riletture = []
-    originale = MS.leggi_relativo
-    monkeypatch.setattr(MS, "leggi_relativo", lambda radice, rel: riletture.append(rel) or originale(radice, rel))
-    fine = list(R.analizza(None, "m", R.Instradamento("percorso", "correggi pericolosa in m150.py",
-                                                       percorso=str(monorepo)), [], num_ctx=8192))[-1]
-    artefatti = {a["nome"]: a["contenuto"] for a in fine["artefatti"]}
-    trovati = N_SRC + 1 + N_JS + N_TEST + len(CONFIG)
-    nota = f"analizzati 360 file su {trovati} trovati"
-    assert nota in artefatti["analisi_repo.md"] and "PATH:" in artefatti["analisi_repo.md"]
-    dati = json.loads(artefatti["grafo_repo.json"])
-    assert dati["lettura"]["file_trovati"] == trovati and dati["lettura"]["file_letti"] == 360
-    assert dati["lettura"]["troncato_per_tetto"] is True and nota in dati["lettura"]["nota"]
-    assert dati["limiti"]["max_file"] == 360 and any(nota in a for a in fine["avvisi"])
-    assert "-    return eval(dato)" in artefatti["proposta.patch"] and "+    return ast.literal_eval(dato)" in artefatti["proposta.patch"]
-    # solo i file mandati al modello (e quello della patch) si rileggono dal disco, una volta ciascuno
-    contesto = fine["dettagli"]["contesto"]
-    mandati = set(contesto["interi"]) | {x["percorso"] for x in contesto["parziali"]} | set(contesto["intorno"])
-    assert set(riletture) <= mandati | {"src/pkg/m150.py"} and len(riletture) == len(set(riletture)) < 40
-
-
-def test_analisi_repo_senza_tetto_nessuna_nota(tmp_path, monkeypatch):
-    monkeypatch.setattr(R, "chat_completa", _Modello("## Panoramica architetturale\nok"))
-    base = _scrivi(tmp_path / "r", {"a.py": "def f():\n    return 1\n"})
-    fine = list(R.analizza(None, "m", R.Instradamento("percorso", "analizza", percorso=str(base)), []))[-1]
-    artefatti = {a["nome"]: a["contenuto"] for a in fine["artefatti"]}
-    assert "Cartella grande" not in artefatti["analisi_repo.md"]
-    assert json.loads(artefatti["grafo_repo.json"])["lettura"] == {"file_trovati": 1, "file_letti": 1,
-                                                                    "troncato_per_tetto": False, "nota": None}
-
-
-# ── rilettura dal disco: stesse difese, cambiamenti segnalati ───────────────
-
-def test_rilettura_file_cambiato_sparito_o_diventato_collegamento_esterno(tmp_path):
-    fuori = _scrivi(tmp_path / "fuori", {"segreto.py": "S = 1\n"})
-    base = _scrivi(tmp_path / "r", {"a.py": "x = 1\n", "b.py": "y = 2\n", "c.py": "z = 3\n", "d.py": "w = 4\n"})
-    lettura = R.leggi_percorso(str(base))
-    assert lettura.file["a.py"] == "x = 1\n" and lettura.file.cambiati == {}
-    (base / "b.py").write_text("y = 22\n", encoding="utf-8")
-    (base / "c.py").unlink()
-    (base / "d.py").unlink()
-    try:
-        os.symlink(fuori / "segreto.py", base / "d.py")
-    except (OSError, NotImplementedError):
-        pytest.skip("collegamenti simbolici non disponibili")
-    assert lettura.file["b.py"] == "y = 22\n" and lettura.file["c.py"] == "" and lettura.file["d.py"] == ""
-    assert lettura.file.cambiati == {"b.py": "cambiato durante l'analisi", "c.py": "non più leggibile",
-                                     "d.py": "non più leggibile"}
-    with pytest.raises(KeyError):
-        lettura.file["../fuori/segreto.py"]
-    for rel in ("../fuori/segreto.py", "/etc/hosts", "d.py"):
-        with pytest.raises(OSError):
-            MS.leggi_relativo(base, rel)
-
-
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO solo su macOS e Linux")
-def test_rilettura_rifiuta_una_fifo_al_posto_del_file(tmp_path):
-    base = _scrivi(tmp_path / "r", {"a.py": "x = 1\n"})
-    lettura = R.leggi_percorso(str(base))
-    (base / "a.py").unlink()
-    os.mkfifo(base / "a.py")
-    assert lettura.file["a.py"] == "" and lettura.file.cambiati == {"a.py": "non più leggibile"}
-
-
 # ── tetto vero a 2000 e tetto dei byte ──────────────────────────────────────
 
 @pytest.fixture(scope="module")
@@ -304,15 +179,15 @@ def duemila(tmp_path_factory) -> Path:
     return _scrivi(base, file)
 
 
-def test_tetto_predefinito_2000_file_in_entrambi_i_vestiti(duemila, libreria):
-    assert MS.MAX_FILE == R.MAX_FILE_GRAFO == 2000
+def test_tetto_predefinito_2000_file_nello_scanner(duemila, libreria):
+    assert MS.MAX_FILE == 2000
     s = MS.scansiona(f"PATH: {duemila}", "auto", libreria)
     assert len(s.analizzati) == s.letti == 2000 and s.trovati_totali == 2120 and s.troncato_per_tetto
     assert not [a for a in s.analizzati if a["nome"].startswith("docs/")]
     assert "analizzati 2000 file su 2120 trovati" in MS.nota_tetto(s)
-    lettura = R.leggi_percorso(str(duemila))
-    assert len(lettura.file) == 2000 and lettura.scansione.trovati_totali == 2100      # docs/ fuori ambito
-    assert "analizzati 2000 file su 2100 trovati" in MS.nota_tetto(lettura.scansione)
+    for rel in ("../fuori/segreto.py", "/etc/hosts"):
+        with pytest.raises(OSError):
+            MS.leggi_relativo(duemila, rel)
 
 
 def test_tetto_dei_byte_letti_in_tutto(tmp_path, libreria, monkeypatch):

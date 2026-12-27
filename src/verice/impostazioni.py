@@ -1,14 +1,11 @@
-"""Impostazioni dell'utente: <cartella dati>/impostazioni.json.
+"""User settings persisted atomically at <data_dir>/impostazioni.json.
 
-Tutte spente per impostazione predefinita:
-- «aggiornamenti_catalogo_attivi»: il consenso a scaricare elenchi pubblici di modelli
-  (catalogo_remoto.py);
-- «pacchetto_sviluppo_attivo» e «pacchetto_sicurezza_attivo»: gli strumenti sperimentali di quei
-  pacchetti (ContestoApp.attivo);
-- «avviso_pacchetti_visto»: chi arriva dalla v0.1 ha già letto che quegli strumenti ora si accendono.
+Defaults:
+- `locale`: `"en"` (`"en"` or `"it"` supported);
+- `aggiornamenti_catalogo_attivi`: `False` (opt-in online public catalog check);
+- `ocr_locale_attivo`: `False` (opt-in local OCR via Ollama Vision or Tesseract on scanned pages).
 
-Un file assente, rotto o con valori sbagliati vale come i predefiniti: lo spegnimento non dipende
-dalla salute del file.
+Missing, oversized, or malformed files safely fall back to defaults.
 """
 from __future__ import annotations
 
@@ -19,9 +16,14 @@ import tempfile
 import threading
 from pathlib import Path
 
+from .i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES
+
 NOME_FILE = "impostazioni.json"
-PREDEFINITE = {"aggiornamenti_catalogo_attivi": False, "pacchetto_sviluppo_attivo": False,
-               "pacchetto_sicurezza_attivo": False, "avviso_pacchetti_visto": False}
+PREDEFINITE = {
+    "locale": DEFAULT_LOCALE,
+    "aggiornamenti_catalogo_attivi": False,
+    "ocr_locale_attivo": False,
+}
 _log = logging.getLogger(__name__)
 
 
@@ -43,17 +45,24 @@ class Impostazioni:
             return valori
         if isinstance(dati, dict):
             for chiave, predefinito in PREDEFINITE.items():
-                if isinstance(dati.get(chiave), type(predefinito)):
-                    valori[chiave] = dati[chiave]
+                v = dati.get(chiave)
+                if chiave == "locale":
+                    if isinstance(v, str) and v in SUPPORTED_LOCALES:
+                        valori[chiave] = v
+                elif isinstance(v, type(predefinito)):
+                    valori[chiave] = v
         return valori
 
     def aggiorna(self, cambi: dict) -> dict:
-        """Solo chiavi note e del tipo giusto (ValueError altrimenti); scrittura atomica."""
+        """Only known keys with valid types/values are persisted (ValueError otherwise); atomic write."""
         ignote = sorted(set(cambi) - set(PREDEFINITE))
         if ignote:
             raise ValueError(f"impostazioni sconosciute: {', '.join(ignote)}")
         for chiave, valore in cambi.items():
-            if not isinstance(valore, type(PREDEFINITE[chiave])):
+            if chiave == "locale":
+                if not isinstance(valore, str) or valore not in SUPPORTED_LOCALES:
+                    raise ValueError(f"«locale» must be one of {', '.join(SUPPORTED_LOCALES)}")
+            elif not isinstance(valore, type(PREDEFINITE[chiave])):
                 raise ValueError(f"«{chiave}» dev'essere {type(PREDEFINITE[chiave]).__name__}")
         with self._lock:
             valori = {**self.leggi(), **cambi}
@@ -68,8 +77,15 @@ class Impostazioni:
                 raise
         return valori
 
+    def locale(self) -> str:
+        return self.leggi()["locale"]
+
     def catalogo_online(self) -> bool:
         return self.leggi()["aggiornamenti_catalogo_attivi"] is True
 
+    def ocr_attivo(self) -> bool:
+        return self.leggi()["ocr_locale_attivo"] is True
+
     def pacchetto_attivo(self, pacchetto: str) -> bool:
-        return self.leggi().get(f"pacchetto_{pacchetto}_attivo") is True
+        """All active built-in tools in v0.3 (Documents/GRC & Evidence/Vuln) are enabled by default."""
+        return True

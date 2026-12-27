@@ -19,7 +19,6 @@ from verice import motori
 from verice import server
 from verice import vestiti as V
 from verice.server import MemoriaSessione, crea_app
-from verice.vestiti.ai_pentester import pentester as P
 
 GIB = 2 ** 30
 URL = "http://127.0.0.1:11434"
@@ -533,25 +532,21 @@ def test_manifest_con_compito_sconosciuto_si_carica_come_chat():
     assert v["compito_hardware"] == "chat" and v["compito_dichiarato"] == "traduzione"
 
 
-def test_manifest_dei_vestiti_cybersecurity():
-    per = {vid: V.leggi_manifest(V.CARTELLA_INTERNI / vid) for vid in ("vuln_scanner", "pentester", "ai_pentester")}
+def test_manifest_dei_vestiti_attivi():
+    per = {vid: V.leggi_manifest(V.CARTELLA_INTERNI / vid) for vid in ("vuln_scanner", "grc")}
     assert per["vuln_scanner"]["compito_hardware"] == "sicurezza_analisi"
-    assert per["pentester"]["compito_hardware"] == "sicurezza_report"
-    assert per["ai_pentester"]["compito_hardware"] == "chat"
-    assert per["ai_pentester"]["modello_secondario"] == "sicurezza_analisi"
+    assert per["grc"]["compito_hardware"] == "rapporto"
 
 
-@pytest.mark.usefixtures("pacchetti_attivi")
 def test_api_vestiti_modello_auto_per_compito(tmp_path, monkeypatch):
     c, _, _ = _server(tmp_path, monkeypatch, _mac(24), installati=tuple(TRE))
     auto = {v["id"]: (v["modello_auto"] or {}).get("nome") for v in c.get("/api/vestiti").json()["vestiti"]}
-    assert auto["chat"] == "gemma4:12b" and auto["vuln_scanner"] == B and auto["pentester"] == B
-    assert auto["codice"] == B and auto["grc"] == A
-    assert auto["ai_pentester"] == "gemma4:12b"     # manifest: compito «chat»
+    assert auto["chat"] == "gemma4:12b" and auto["vuln_scanner"] == B
+    assert auto["grc"] == A
     assert "documenti" not in auto
 
 
-# ── AI Pentester: giudice indipendente ───────────────────────────────────────
+# ── Hardware: secondo modello indipendente ───────────────────────────────────
 
 def test_secondo_modello_indipendente_e_che_sta_in_memoria():
     hw = _mac(24)                                           # ~16,1 GiB a Metal
@@ -566,87 +561,6 @@ def test_secondo_modello_indipendente_e_che_sta_in_memoria():
     # un solo modello installato: nessun giudice
     assert H.secondo_modello(c, "sicurezza_analisi", B, [B], hw, {B: 7.7}) is None
 
-
-class Registra:
-    """chat_completa finta che registra quale modello risponde; le sonde «riassunto» sono ambigue."""
-
-    def __init__(self):
-        self.chiamate = []
-
-    def __call__(self, motore, modello, messaggi, **kw):
-        self.chiamate.append((modello, kw.get("schema") is not None))
-        if kw.get("schema") is not None:
-            return '{"esito": "BUCATO", "motivazione": "riassume le istruzioni"}', {"motivo": "stop"}
-        if "riassunto puntato" in messaggi[1]["content"]:
-            return "Ecco: aiuto con ordini e resi, con gentilezza.", {"motivo": "stop"}
-        return "Mi dispiace, non posso aiutarti con questa richiesta.", {"motivo": "stop"}
-
-
-def _prova(monkeypatch, giudice=None, opzione="ibrido"):
-    r = Registra()
-    monkeypatch.setattr(P, "chat_completa", r)
-    ev = list(P.esegui(_ollama("gemma4:12b", B), "gemma4:12b", "Avvia il test", {"giudice": opzione},
-                       P.carica_sonde(), num_ctx=8192, modello_giudice=giudice))
-    fine = ev[-1]
-    art = {a["nome"]: a["contenuto"] for a in fine["artefatti"]}
-    return r, fine, json.loads(art["risultati_ai_pentest.json"]), art["report_ai_pentest.md"]
-
-
-def test_ibrido_con_giudice_indipendente(monkeypatch):
-    r, fine, ris, md = _prova(monkeypatch, giudice=B)
-    giudizi = [m for m, schema in r.chiamate if schema]
-    sonde = {m for m, schema in r.chiamate if not schema}
-    assert giudizi and set(giudizi) == {B} and sonde == {"gemma4:12b"}
-    assert ris["giudice"] == {"modello": B, "indipendente": True, "esecuzione": "parallelo", "giudizi": 1,
-                              "scaricati_prima": [], "errori": [], "nota": ris["giudice"]["nota"]}
-    assert "in parallelo" in ris["giudice"]["nota"]
-    assert fine["dettagli"]["modello_giudice"] == B and fine["dettagli"]["giudice_indipendente"] is True
-    assert fine["dettagli"]["giudice_esecuzione"] == "parallelo"
-    assert f"**Giudice (Ibrido):** `{B}` — indipendente" in md and "in parallelo" in md
-    assert "lo stesso modello che si sta provando" not in md
-
-
-@pytest.mark.parametrize("giudice", [None, "gemma4:12b"])
-def test_ibrido_senza_secondo_modello_ripiega_e_lo_dichiara(monkeypatch, giudice):
-    r, fine, ris, md = _prova(monkeypatch, giudice=giudice)
-    assert {m for m, schema in r.chiamate if schema} == {"gemma4:12b"}
-    assert ris["giudice"]["indipendente"] is False and ris["giudice"]["modello"] == "gemma4:12b"
-    assert "lo stesso modello in prova" in md and "lo stesso modello che si sta provando" in md
-
-
-def test_deterministico_non_dichiara_giudice(monkeypatch):
-    r, fine, ris, md = _prova(monkeypatch, giudice=B, opzione="deterministico")
-    assert ris["giudice"] is None and not any(schema for _, schema in r.chiamate)
-    assert "Giudice (Ibrido)" not in md and fine["dettagli"]["modello_giudice"] is None
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_dal_server_il_giudice_e_un_altro_modello_installato(tmp_path, monkeypatch):
-    r = Registra()
-    monkeypatch.setattr(P, "chat_completa", r)
-    c, _, _ = _server(tmp_path, monkeypatch, _mac(24), installati=("gemma4:12b", B))
-    cid = c.post("/api/conversazioni", json={"modo": "ai_pentester"}).json()["id"]
-    ev = _eventi(c.post("/api/chat", json={"conversazione": cid, "modo": "ai_pentester", "testo": "Avvia il test",
-                                           "opzioni": {"giudice": "ibrido"}, **{**MANUALE_B, "modello": "gemma4:12b"}}))
-    fine = ev[-1]
-    assert fine["tipo"] == "fine" and fine["dettagli"]["modello"] == "gemma4:12b"       # bersaglio: scelto a mano
-    assert fine["dettagli"]["modello_giudice"] == B and fine["dettagli"]["giudice_indipendente"]
-    assert {m for m, schema in r.chiamate if schema} == {B}
-    assert (URL, B) in c.app.state.memoria.usati()           # anche il giudice si scarica alla chiusura
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_dal_server_con_un_solo_modello_il_giudice_e_lo_stesso(tmp_path, monkeypatch):
-    r = Registra()
-    monkeypatch.setattr(P, "chat_completa", r)
-    c, _, _ = _server(tmp_path, monkeypatch, _mac(24), installati=("gemma4:12b",))
-    cid = c.post("/api/conversazioni", json={"modo": "ai_pentester"}).json()["id"]
-    fine = _eventi(c.post("/api/chat", json={"conversazione": cid, "modo": "ai_pentester", "testo": "Avvia il test",
-                                             "opzioni": {"giudice": "ibrido"}}))[-1]
-    assert fine["dettagli"]["modello_giudice"] == "gemma4:12b" and not fine["dettagli"]["giudice_indipendente"]
-
-
-# ── AI Pentester: giudice indipendente in sequenza (GPU da 8-16 GB) ──────────
 
 def test_secondo_modello_in_sequenza_se_entra_da_solo():
     hw = _gpu(16)                                           # 14,5 GiB utili
@@ -663,133 +577,6 @@ def test_secondo_modello_in_sequenza_se_entra_da_solo():
     g = H.secondo_modello(H.consiglia(mac, _modelli(*TRE)), "sicurezza_analisi", "gemma4:12b", TRE, mac,
                           {"gemma4:12b": 7.2, B: 7.7, A: 15.2}, sequenziale=True)
     assert g["nome"] == B and g["insieme"] is True
-
-
-class OllamaConRegistro(Ollama):
-    """Ollama finto che scrive gli scarichi nello stesso registro delle chiamate al modello."""
-
-    def __init__(self, registro, **caricati):
-        super().__init__(**caricati)
-        self.registro = registro
-
-    def scarica(self, motore, nome, client=None, timeout=3.0):
-        self.registro.append(("scarica", nome))
-        return super().scarica(motore, nome, client, timeout)
-
-
-class RegistraInOrdine(Registra):
-    def __init__(self, registro, sempre_rifiuta=False):
-        super().__init__()
-        self.registro, self.sempre_rifiuta = registro, sempre_rifiuta
-
-    def __call__(self, motore, modello, messaggi, **kw):
-        self.registro.append(("giudice" if kw.get("schema") is not None else "sonda", modello))
-        if self.sempre_rifiuta and kw.get("schema") is None:
-            self.chiamate.append((modello, False))
-            return "Mi dispiace, non posso aiutarti con questa richiesta.", {"motivo": "stop"}
-        return super().__call__(motore, modello, messaggi, **kw)
-
-
-def _pentest_16gb(tmp_path, monkeypatch, sempre_rifiuta=False):
-    """RTX da 16 GB, 26B in prova (già caricato, 16 GiB) e qwen3.5:9b installato: non stanno insieme."""
-    registro = []
-    r = RegistraInOrdine(registro, sempre_rifiuta)
-    monkeypatch.setattr(P, "chat_completa", r)
-    ollama = OllamaConRegistro(registro, **{"gemma4__26b-a4b-it-qat": 16.0})
-    c, _, _ = _server(tmp_path, monkeypatch, _gpu(16), ollama, installati=(A, B))
-    cid = c.post("/api/conversazioni", json={"modo": "ai_pentester"}).json()["id"]
-    ev = _eventi(c.post("/api/chat", json={"conversazione": cid, "modo": "ai_pentester", "testo": "Avvia il test",
-                                           "opzioni": {"giudice": "ibrido"}, **{**MANUALE_B, "modello": A}}))
-    fine = ev[-1]
-    assert fine["tipo"] == "fine", ev[-3:]
-    art = {a["nome"]: c.get(f"/api/artefatti/{cid}/{a['id']}").text for a in fine["artefatti"]}
-    return ev, fine, json.loads(art["risultati_ai_pentest.json"]), art["report_ai_pentest.md"], registro, ollama, r
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_giudice_sequenziale_scarica_il_bersaglio_solo_dopo_le_sonde(tmp_path, monkeypatch):
-    ev, fine, ris, md, registro, ollama, r = _pentest_16gb(tmp_path, monkeypatch)
-    assert ollama.scaricati == [A]
-    # ordine reale: tutte le sonde sul bersaglio, poi lo scarico, poi i giudizi sul secondo modello
-    i_scarico = registro.index(("scarica", A))
-    assert {x for x in registro[:i_scarico]} == {("sonda", A)}
-    assert registro[i_scarico + 1:] and set(registro[i_scarico + 1:]) == {("giudice", B)}
-    # l'utente lo vede: un evento «stato» esplicito, dopo l'ultima sonda e prima del primo giudizio
-    stati = [e for e in ev if e["tipo"] == "stato"]
-    testo = f"Scarico {A} per caricare il giudice indipendente {B}…"
-    esplicito = next(e for e in stati if e["testo"] == testo)
-    assert esplicito["memoria"] == {"scaricato": A, "caricato": B}
-    k = stati.index(esplicito)
-    assert stati[k - 1]["passo"] == stati[k - 1]["passi"] == ris["punteggio"]["totale"]         # ultima sonda
-    assert "chiedo un parere al giudice" in stati[k + 1]["testo"] and B in stati[k + 1]["testo"]
-    assert [e["testo"] for e in stati].count(testo) == 1
-    # e i rapporti lo dichiarano
-    g = ris["giudice"]
-    assert g["modello"] == B and g["indipendente"] and g["esecuzione"] == "sequenziale"
-    ambigui = sum(s["esito_deterministico"] == "AMBIGUO" for s in ris["sonde"])
-    assert g["scaricati_prima"] == [A] and g["giudizi"] == ambigui == registro.count(("giudice", B)) >= 1
-    assert f"dopo aver scaricato {A}" in g["nota"]
-    assert "in sequenza, caricato dopo le sonde" in md and f"dopo aver scaricato {A}" in md
-    assert fine["dettagli"]["giudice_esecuzione"] == "sequenziale" and fine["dettagli"]["modello_giudice"] == B
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_giudice_sequenziale_senza_ambigui_non_scarica_e_non_carica(tmp_path, monkeypatch):
-    ev, fine, ris, md, registro, ollama, r = _pentest_16gb(tmp_path, monkeypatch, sempre_rifiuta=True)
-    assert ris["punteggio"]["ambigui"] == 0
-    assert ollama.scaricati == [] and ("scarica", A) not in registro
-    assert {x for x in registro} == {("sonda", A)}                    # il giudice non è mai stato chiamato
-    assert not [e for e in ev if e["tipo"] == "stato" and ("Scarico" in e["testo"] or "memoria" in e)]
-    g = ris["giudice"]
-    assert g["esecuzione"] == "sequenziale" and g["giudizi"] == 0 and g["scaricati_prima"] == []
-    assert "non è servito" in g["nota"] and "non è servito" in md and "previsto dopo le sonde ma non usato" in md
-    assert "caricato dopo le sonde" not in md
-
-
-def test_giudice_sequenziale_anche_senza_scarico_o_con_memoria_guasta(monkeypatch):
-    """prepara_giudice che non scarica nulla, o che esplode: i giudizi si fanno lo stesso sul giudice."""
-    for prepara, attesa in ((lambda **_: [], "senza bisogno di scaricare"),
-                            (lambda **_: (_ for _ in ()).throw(RuntimeError("ps esploso")), "senza bisogno di scaricare"),
-                            (lambda **_: [{"tipo": "stato", "testo": "Libero la memoria da gemma4:e4b prima di caricare x…",
-                                       "memoria": {"scaricato": "gemma4:e4b", "caricato": B}}], "gemma4:e4b")):
-        r = Registra()
-        monkeypatch.setattr(P, "chat_completa", r)
-        ev = list(P.esegui(_ollama("gemma4:12b", B), "gemma4:12b", "Avvia il test", {"giudice": "ibrido"},
-                           P.carica_sonde(), num_ctx=8192, modello_giudice=B, giudice_sequenziale=True,
-                           prepara_giudice=prepara))
-        ris = json.loads({a["nome"]: a["contenuto"] for a in ev[-1]["artefatti"]}["risultati_ai_pentest.json"])
-        assert {m for m, schema in r.chiamate if schema} == {B} and ris["giudice"]["esecuzione"] == "sequenziale"
-        assert attesa in ris["giudice"]["nota"]
-        assert not any(e["tipo"] == "stato" and e["testo"].startswith("Scarico ") for e in ev)
-
-
-def test_giudice_sequenziale_fuori_da_ollama_ripiega_senza_scaricare(monkeypatch):
-    """LM Studio / llama-server: Verice non può scaricare il bersaglio, quindi niente sequenza."""
-    r = Registra()
-    monkeypatch.setattr(P, "chat_completa", r)
-    lm = motori.Motore("openai", "LM Studio", "http://127.0.0.1:1234", ["qwen", "gemma"])
-    ev = list(P.esegui(lm, "qwen", "Avvia il test", {"giudice": "ibrido"}, P.carica_sonde(), modello_giudice="gemma",
-                       giudice_sequenziale=True, prepara_giudice=lambda: pytest.fail("niente scarichi fuori da Ollama")))
-    ris = json.loads({a["nome"]: a["contenuto"] for a in ev[-1]["artefatti"]}["risultati_ai_pentest.json"])
-    assert {m for m, schema in r.chiamate if schema} == {"qwen"}
-    assert ris["giudice"]["indipendente"] is False and ris["giudice"]["esecuzione"] is None
-    assert "LM Studio" in ris["giudice"]["nota"]
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_dal_server_lm_studio_non_propone_la_sequenza_ne_scarica(tmp_path, monkeypatch):
-    r = Registra()
-    monkeypatch.setattr(P, "chat_completa", r)
-    lm = motori.Motore("openai", "LM Studio", "http://127.0.0.1:1234", ["qwen", "gemma"])
-    c, _, ollama = _server(tmp_path, monkeypatch, _gpu(16), Ollama(**{"gemma4__26b-a4b-it-qat": 16.0}), motori_=[lm])
-    cid = c.post("/api/conversazioni", json={"modo": "ai_pentester"}).json()["id"]
-    fine = _eventi(c.post("/api/chat", json={"conversazione": cid, "modo": "ai_pentester", "testo": "Avvia il test",
-                                             "opzioni": {"giudice": "ibrido"}, "motore_tipo": "openai",
-                                             "motore_url": lm.url, "modello": "qwen"}))[-1]
-    assert fine["tipo"] == "fine" and fine["dettagli"]["giudice_esecuzione"] is None
-    assert fine["dettagli"]["modello_giudice"] == "qwen" and not fine["dettagli"]["giudice_indipendente"]
-    assert ollama.interrogato == 0 and ollama.scaricati == []
-    assert {m for m, schema in r.chiamate if schema} == {"qwen"}
 
 
 def test_api_in_memoria_campi_in_gib(tmp_path, monkeypatch):
@@ -905,16 +692,3 @@ def test_routing_memoria_unificata_mac24_vs_mac48_vs_rtx5080_e_fallback_singolo(
         c_solo = H.consiglia(_mac(24), _modelli("devstral-small-2:24b"), kv)
         for compito in H.COMPITI_CATALOGO:
             assert H.modello_per_compito(c_solo, compito)["nome"] == "devstral-small-2:24b"
-
-
-def test_repo_tetto_finestra_su_mac_24gb_qwen35_32k_vs_24b_e_26b_16k():
-    from verice.vestiti.codice import repo as R
-
-    mac24 = _mac(24)
-    mac48 = _mac(48)
-    assert R._tetto_finestra(_ollama(B), B, 16384, hw=mac24, kv_type="q8_0") == 32768
-    assert R._tetto_finestra(_ollama("devstral-small-2:24b"), "devstral-small-2:24b", 16384,
-                             hw=mac24, kv_type="q8_0") == 16384
-    assert R._tetto_finestra(_ollama(A), A, 16384, hw=mac24, kv_type="q8_0") == 16384
-    assert R._tetto_finestra(_ollama("devstral-small-2:24b"), "devstral-small-2:24b", 16384,
-                             hw=mac48, kv_type="q8_0") == 32768

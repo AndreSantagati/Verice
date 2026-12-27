@@ -23,12 +23,9 @@ sottofondo.ATTESA = float("inf")
 
 
 @pytest.fixture
-def pacchetti_attivi(monkeypatch):
-    """Sviluppo e Sicurezza accesi, come dopo i due interruttori di «Pacchetti»: per le prove dei loro strumenti.
-    Le altre girano con i predefiniti veri, cioè spenti. Vale anche per le app già create da fixture di modulo:
-    le impostazioni si rileggono a ogni richiesta."""
-    for p in ("sviluppo", "sicurezza"):
-        monkeypatch.setitem(impostazioni.PREDEFINITE, f"pacchetto_{p}_attivo", True)
+def pacchetti_attivi():
+    """Compatibility fixture: in v0.3 all built-in tools are active by default."""
+    return None
 
 
 @pytest.fixture(autouse=True)

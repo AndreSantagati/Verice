@@ -253,9 +253,18 @@ def test_hardware_rilevato_una_volta_anche_con_richieste_in_parallelo(tmp_path):
     assert risposte == [200] * 4 and len(chiamate) == 1
 
 
-@pytest.mark.usefixtures("pacchetti_attivi")
 def test_docker_lento_non_blocca_le_altre_rotte(tmp_path, monkeypatch):
     sblocca, dentro = threading.Event(), threading.Event()
+    vestiti_docker = tmp_path / "vestiti_docker"
+    (vestiti_docker / "sandbox_test").mkdir(parents=True)
+    (vestiti_docker / "sandbox_test" / "manifest.json").write_text(json.dumps({
+        "id": "sandbox_test", "nome": "Sandbox", "descrizione": "d", "versione": "0.1.0",
+        "fascia_minima": "T1", "richiede_docker": True, "pacchetto": "documenti",
+        "tipo_input": "chat", "compito_hardware": "chat",
+    }), encoding="utf-8")
+    (vestiti_docker / "sandbox_test" / "plugin.py").write_text(
+        "def esegui(c):\n    yield {'tipo': 'fine', 'avvisi': []}\n", encoding="utf-8",
+    )
 
     def docker_lento():
         dentro.set()
@@ -263,7 +272,7 @@ def test_docker_lento_non_blocca_le_altre_rotte(tmp_path, monkeypatch):
         return True, ""
 
     monkeypatch.setattr(server, "stato_docker", docker_lento)
-    app = _app(tmp_path, docker=None)
+    app = _app(tmp_path, docker=None, cartella_vestiti=vestiti_docker)
     t = threading.Thread(target=lambda: _client(app).get("/api/stato"))
     t.start()
     try:

@@ -341,46 +341,8 @@ def test_vestiti_ricevono_il_progetto_solo_se_lo_dichiarano(tmp_path):
 def test_manifest_interni_dichiarano_chi_riceve_il_progetto():
     flag = {d.name: V.leggi_manifest(d).get("contesto_progetto")
             for d in V.CARTELLA_INTERNI.iterdir() if (d / "manifest.json").is_file()}
-    assert flag == {"codice": True, "grc": True, "pentester": True,
-                    "ai_pentester": False, "vuln_scanner": False}
+    assert flag == {"grc": True, "vuln_scanner": False}
     assert server.CHAT["contesto_progetto"] is True
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_codice_mette_il_progetto_in_triage_e_generazione(tmp_path, monkeypatch):
-    from verice.vestiti.codice import codice
-    visti = []
-    risposta = "```python file=soluzione.py\ndef f():\n    return 1\n```\n```python file=test_soluzione.py\nimport unittest\n```"
-
-    def finto(motore, modello, messaggi, **kw):
-        visti.append(messaggi[0]["content"])
-        return risposta, {"motivo": "stop"}
-    monkeypatch.setattr(codice, "chat_completa", finto)
-    c = _app(tmp_path)
-    pid = c.post("/api/progetti", json={"nome": "Alfa", "istruzioni": "Usa solo la libreria standard."}).json()["id"]
-    cid = c.post("/api/conversazioni", json={"modo": "codice", "progetto_id": pid}).json()["id"]
-    c.post("/api/chat", json={"conversazione": cid, "testo": "f", "modo": "codice"})
-    assert len(visti) == 2                                           # triage e un candidato (senza Docker)
-    assert visti[0].startswith(codice.PROMPT_TRIAGE) and visti[1].startswith(codice.PROMPT_SISTEMA)
-    assert all("Usa solo la libreria standard." in s for s in visti)
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_pentester_mette_il_progetto_nelle_istruzioni_con_le_credenziali_mascherate(tmp_path, monkeypatch):
-    from verice.vestiti.pentester import pentester as PT
-    visti = []
-
-    def finto(motore, modello, messaggi, **kw):
-        visti.append(messaggi)
-        return "Piano.", {"motivo": "stop"}
-    monkeypatch.setattr(PT, "chat_completa", finto)
-    c = _app(tmp_path)
-    pid = c.post("/api/progetti", json={"nome": "Alfa", "istruzioni": "Cliente: ACME.\nAuthorization: Bearer Segreta123"}).json()["id"]
-    cid = c.post("/api/conversazioni", json={"modo": "pentester", "progetto_id": pid}).json()["id"]
-    c.post("/api/chat", json={"conversazione": cid, "testo": "perimetro: app.acme.local", "modo": "pentester"})
-    sistema = visti[0][0]["content"]
-    assert sistema.startswith(PT.PROMPT_SISTEMA) and "Cliente: ACME." in sistema and "Segreta123" not in sistema
-    assert "Cliente: ACME." not in visti[0][1]["content"]           # nel sistema, non nel messaggio
 
 
 def test_rapporto_di_rischio_in_un_progetto_riceve_istruzioni_e_file(tmp_path):
@@ -447,17 +409,9 @@ def _manifest(vid):
 
 
 @pytest.mark.parametrize("modo,opzioni,dettagli,testo,campi,atteso", [
-    ("ai_pentester", {"suite": "agenti"}, {"suite_eseguita": "agenti", "modello": "gemma4:12b"}, "Avvia il test", None,
-     "AI Pentester · Agenti · gemma4:12b"),
-    ("ai_pentester", {"suite": "rapida"}, {"suite_eseguita": "personalizzate", "modello": "gemma4:12b"}, "SONDA: x", None,
-     "AI Pentester · Personalizzate · gemma4:12b"),
     ("vuln_scanner", {}, {}, 'Controlla "C:\\progetti\\mio-sito"', None, "Scanner · mio-sito"),
     ("vuln_scanner", {}, {}, "/home/utente/app/", None, "Scanner · app"),
     ("vuln_scanner", {}, {}, "```python file=app.py\nimport os\n```", None, "Scanner · app.py"),
-    ("pentester", {"fase": "verifica", "perimetro": "api"}, {"fase": "verifica", "perimetro": "api"}, "x", None,
-     "Pentester · Verifica · API"),
-    ("codice", {"modalita": "rapida"}, {}, "```py\nx\n```\nScrivi una **funzione** per il CSV", None,
-     "Programmatore · Scrivi una funzione per il CSV"),
     ("grc", {}, None, "", {"sistema": "Drone PX4"}, "Rapporto di rischio · Drone PX4"),
 ])
 def test_titoli_deterministici_dei_vestiti(modo, opzioni, dettagli, testo, campi, atteso):
@@ -566,26 +520,24 @@ def test_su_ollama_senza_la_finestra_usata_niente_titolo(tmp_path, monkeypatch):
     assert len(chiamate) == 1
 
 
-@pytest.mark.usefixtures("pacchetti_attivi")
 def test_titolo_deterministico_arriva_prima_della_fine_senza_modello(tmp_path, monkeypatch):
     base = tmp_path / "vestiti"
-    d = base / "pentester"
+    d = base / "vuln_scanner"
     d.mkdir(parents=True)
-    (d / "manifest.json").write_text((V.CARTELLA_INTERNI / "pentester" / "manifest.json").read_text(encoding="utf-8"),
+    (d / "manifest.json").write_text((V.CARTELLA_INTERNI / "vuln_scanner" / "manifest.json").read_text(encoding="utf-8"),
                                      encoding="utf-8")
     (d / "plugin.py").write_text('''
 def esegui(contesto):
-    yield {"tipo": "testo", "testo": "piano"}
-    yield {"tipo": "fine", "avvisi": [], "dettagli": {"fase": contesto.opzioni["fase"], "perimetro": contesto.opzioni["perimetro"]}}
+    yield {"tipo": "testo", "testo": "esito"}
+    yield {"tipo": "fine", "avvisi": [], "dettagli": {}}
 ''', encoding="utf-8")
     monkeypatch.setattr(server, "TITOLO_DAL_MODELLO", True)
     c = _app(tmp_path, vestiti=base)
-    cid = c.post("/api/conversazioni", json={"modo": "pentester"}).json()["id"]
-    ev = _eventi(c.post("/api/chat", json={"conversazione": cid, "testo": "x", "modo": "pentester",
-                                           "opzioni": {"fase": "reporting", "perimetro": "rete"}}))
+    cid = c.post("/api/conversazioni", json={"modo": "vuln_scanner"}).json()["id"]
+    ev = _eventi(c.post("/api/chat", json={"conversazione": cid, "testo": "/home/utente/app/", "modo": "vuln_scanner"}))
     assert [e["tipo"] for e in ev][-3:] == ["testo", "titolo", "fine"]
-    assert ev[-2]["titolo"] == "Pentester · Rapporto · Rete"
-    assert c.get(f"/api/conversazioni/{cid}").json()["titolo"] == "Pentester · Rapporto · Rete"
+    assert ev[-2]["titolo"] == "Scanner · app"
+    assert c.get(f"/api/conversazioni/{cid}").json()["titolo"] == "Scanner · app"
 
 
 # ── 4. guide nei manifest ──────────────────────────────────────────────────────
@@ -627,10 +579,9 @@ def test_contesto_progetto_dev_essere_booleano():
         V.valida_manifest(MANIFEST | {"id": "prova", "contesto_progetto": "sì"}, "prova")
 
 
-@pytest.mark.usefixtures("pacchetti_attivi")
 def test_tutti_i_vestiti_interni_hanno_una_guida_senza_gergo(tmp_path):
     voci = _app(tmp_path).get("/api/vestiti").json()["vestiti"]
-    assert {v["id"] for v in voci} == {"chat", "codice", "grc", "pentester", "ai_pentester", "vuln_scanner"}
+    assert {v["id"] for v in voci} == {"chat", "grc", "vuln_scanner"}
     for v in voci:
         g = v["guida"]
         assert g and g["cosa_fa"] and g.get("esempi"), v["id"]
@@ -640,8 +591,6 @@ def test_tutti_i_vestiti_interni_hanno_una_guida_senza_gergo(tmp_path):
         testi += [x["etichetta"] + " " + x["testo"] for x in g.get("esempi", [])]
         for t in testi:
             assert not any(p in t.lower() for p in GERGO), (v["id"], t)
-    comandi = {x["prefisso"] for x in next(v for v in voci if v["id"] == "ai_pentester")["guida"]["comandi"]}
-    assert comandi == {"SYSTEM:", "CANARY:", "SONDA:", "SONDE:", "MUTA:", "MARCATORE:"}
 
 
 def test_contesto_ha_il_progetto_vuoto_per_default():
@@ -746,9 +695,6 @@ def test_pulisci_generato_gestisce_thinking_e_close_tag_nudo():
 def test_titoli_path_percorso_puliti_in_provvisorio_pulisci_e_deterministico():
     assert titoli.provvisorio("PATH: src/verice\nSpiegami l'architettura") == "Spiegami l'architettura"
     assert titoli.pulisci("PATH: C:\\Users\\utente\\repo\nSpiegami il codice") == "Spiegami il codice"
-    assert titoli.deterministico(
-        "codice", _manifest("codice"), {}, {"modalita": "analisi_repo"}, "PATH: src/verice\nanalizza"
-    ) == "Programmatore · Analisi verice"
 
 
 # QA dal vivo (14 dicembre 2026): il percorso relativo senza «./» dava il titolo del testo grezzo.
@@ -759,8 +705,3 @@ def test_titoli_path_percorso_puliti_in_provvisorio_pulisci_e_deterministico():
 ])
 def test_titolo_scanner_con_percorso_relativo(testo, atteso):
     assert titoli.deterministico("vuln_scanner", _manifest("vuln_scanner"), {}, {}, testo, "m") == atteso
-
-
-def test_titolo_analisi_repo_con_percorso_relativo():
-    assert titoli.deterministico("codice", _manifest("codice"), {}, {"modalita": "analisi_repo"},
-                                 "src/verice/locale.py") == "Programmatore · Analisi locale.py"

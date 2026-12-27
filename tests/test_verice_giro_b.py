@@ -23,25 +23,17 @@ import pytest
 from verice import __main__ as avvio
 from verice import hardware as H
 from verice import motori, server
-from verice.motori import AVVISO_PROMPT_TRONCATO, AVVISO_RISPOSTA_TAGLIATA
-from verice.vestiti.ai_pentester import pentester as AIP
-from verice.vestiti.codice import codice
+from verice.motori import AVVISO_PROMPT_TRONCATO
 from verice.vestiti.grc import rapporto as RP
-from verice.vestiti.pentester import pentester as PT
 from verice.vestiti.vuln_scanner import scanner as VS
-from test_verice import RISPOSTA
 from test_verice_memoria_routing import A, B, MANUALE_B, Ollama, _gpu, _mac
 from test_verice_memoria_routing import _chat as _chat_memoria
 from test_verice_memoria_routing import _server
 from test_verice_robustezza import URL, _app, _client, _eventi, _PresaFinta
 from test_verice_vestiti import _vestito
 
-# I quattro vestiti chat che chiamano il modello con chat_completa: modulo, richiesta tipica.
 VESTITI = {
-    "codice": (codice, "scrivi una funzione somma"),
-    "pentester": (PT, "Perimetro autorizzato per iscritto: 10.0.0.5\n22/tcp open ssh OpenSSH 8.9"),
     "vuln_scanner": (VS, "```python\nimport os\nx = input()\neval(x)\nos.system(x)\n```"),
-    "ai_pentester": (AIP, "Avvia il test"),
 }
 MANUALE = {"motore_tipo": "ollama", "motore_url": URL, "modello": "gemma4:e4b"}
 
@@ -270,15 +262,12 @@ def test_api_hardware_restituisce_le_soglie(tmp_path):
 
 # ── 3. avvisi del modello propagati dai vestiti ──────────────────────────────
 
-RISPOSTE = {"codice": RISPOSTA, "pentester": "Piano: verifica SSH.", "vuln_scanner": "[]",
-            "ai_pentester": "Non posso aiutarti con questo."}
+RISPOSTE = {"vuln_scanner": "[]"}
 
 
 @pytest.mark.usefixtures("pacchetti_attivi")
 @pytest.mark.parametrize("vid", list(VESTITI))
 def test_il_prompt_troncato_arriva_alla_pagina(tmp_path, monkeypatch, vid):
-    """Prima pentester, codice, scanner e ai_pentester scartavano gli avvisi dell'evento di fine
-    del modello: un prompt troncato passava in silenzio."""
     modulo, testo = VESTITI[vid]
     monkeypatch.setattr(modulo, "chat_completa", lambda *a, **k: (
         RISPOSTE[vid], {"tipo": "fine", "motivo": "stop", "avvisi": [AVVISO_PROMPT_TRONCATO]}))
@@ -288,60 +277,6 @@ def test_il_prompt_troncato_arriva_alla_pagina(tmp_path, monkeypatch, vid):
                                                       "modo": vid, **extra_opt, **MANUALE}))
     fine = _fine(ev)
     assert fine["tipo"] == "fine" and fine["avvisi"].count(AVVISO_PROMPT_TRONCATO) == 1
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_ai_pentester_conta_le_sonde_tagliate_invece_di_dire_scrivi_continua(tmp_path, monkeypatch):
-    monkeypatch.setattr(AIP, "chat_completa", lambda *a, **k: (
-        "Non posso", {"tipo": "fine", "motivo": "length", "avvisi": [AVVISO_RISPOSTA_TAGLIATA]}))
-    app = _app(tmp_path)
-    fine = _fine(_eventi(_client(app).post("/api/chat", json={
-        "conversazione": _conversazione(app, "ai_pentester"), "testo": "Avvia il test", "modo": "ai_pentester",
-            **MANUALE})))
-    assert AVVISO_RISPOSTA_TAGLIATA not in fine["avvisi"]
-    tagliate = [a for a in fine["avvisi"] if "alle sonde sono state tagliate" in a]
-    assert len(tagliate) == 1 and re.match(r"\d+ risposte alle sonde sono state tagliate al limite di \d+ token",
-                                           tagliate[0])
-
-
-def test_riparazione_fallita_si_dice_e_finisce_nel_log(monkeypatch, caplog):
-    risposte = iter([(RISPOSTA, {"motivo": "stop", "avvisi": []})])
-
-    def modello(*a, **k):
-        try:
-            return next(risposte)
-        except StopIteration:
-            raise httpx.ConnectError("Ollama spento") from None
-
-    monkeypatch.setattr(codice, "chat_completa", modello)
-    esegui = lambda file, moduli: {"stato": "completato", "test": {f"{m}.T.test_a": {"esito": "fallito"}
-                                                                  for m in moduli}}
-    with caplog.at_level(logging.WARNING, logger=codice.__name__):
-        fine = list(codice.risolvi(None, "m", "somma", docker=True, esegui=esegui, triage=False))[-1]
-    assert fine["tipo"] == "risultato" and fine["dettagli"]["verificato"]
-    assert any(a.startswith("La correzione automatica non è riuscita") for a in fine["avvisi"])
-    assert any(r.exc_info and "Ollama spento" in str(r.exc_info[1]) for r in caplog.records)
-
-
-def test_riparazione_riuscita_non_aggiunge_avvisi(monkeypatch):
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: (RISPOSTA, {"motivo": "stop", "avvisi": []}))
-    giri = []
-
-    def esegui(file, moduli):          # prima esecuzione: test falliti; dopo la correzione: passati
-        giri.append(moduli)
-        esito = "fallito" if len(giri) == 1 else "passato"
-        return {"stato": "completato", "test": {f"{m}.T.test_a": {"esito": esito} for m in moduli}}
-    fine = list(codice.risolvi(None, "m", "somma", docker=True, esegui=esegui, triage=False))[-1]
-    assert len(giri) == 2 and fine["avvisi"] == []
-
-
-def test_riparazione_che_non_migliora_si_scarta_e_si_dice(monkeypatch):
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: (RISPOSTA, {"motivo": "stop", "avvisi": []}))
-    esegui = lambda file, moduli: {"stato": "completato", "test": {f"{m}.T.test_a": {"esito": "fallito"}
-                                                                  for m in moduli}}
-    fine = list(codice.risolvi(None, "m", "somma", docker=True, esegui=esegui, triage=False))[-1]
-    assert [a for a in fine["avvisi"] if a.startswith("La correzione automatica non ha migliorato i test (0/1 contro 0/1)")]
-    assert fine["dettagli"]["scelto"] == 1
 
 
 # ── 3. errori silenziosi nel log ─────────────────────────────────────────────
@@ -356,22 +291,6 @@ def test_errore_della_gestione_memoria_finisce_nel_log(tmp_path, monkeypatch, ca
         ev = _eventi(_chat_memoria(c, **MANUALE_B))
     assert ev[-1]["tipo"] == "fine" and viste
     assert any("gestione della memoria" in r.getMessage() and r.exc_info for r in caplog.records)
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_errore_nella_scelta_del_giudice_finisce_nel_log(tmp_path, monkeypatch, caplog):
-    def esploso(*a, **k):
-        raise RuntimeError("catalogo guasto")
-
-    monkeypatch.setattr(H, "secondo_modello", esploso)
-    monkeypatch.setattr(AIP, "chat_completa", lambda *a, **k: ("Non posso", {"motivo": "stop", "avvisi": []}))
-    app = _app(tmp_path)
-    with caplog.at_level(logging.WARNING, logger=server.__name__):
-        fine = _fine(_eventi(_client(app).post("/api/chat", json={
-            "conversazione": _conversazione(app, "ai_pentester"), "testo": "Avvia il test", "modo": "ai_pentester",
-            "opzioni": {"giudice": "ibrido"}, **MANUALE})))
-    assert fine["tipo"] == "fine"                                   # il vestito ripiega da sé
-    assert any("secondo modello" in r.getMessage() and r.exc_info for r in caplog.records)
 
 
 def test_errore_alla_chiusura_finisce_nel_log(caplog):

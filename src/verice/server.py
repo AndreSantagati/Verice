@@ -184,7 +184,7 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
     )
     registra_rotte(app, ctx)
     _motori.ATTIVITA.al_primo_piano = ctx.sottofondo.cedi
-    ctx.riprendi_prove()
+    ctx.riprendi_compilazioni()
 
     app.state.sessione = sessione
     app.state.registro = registro

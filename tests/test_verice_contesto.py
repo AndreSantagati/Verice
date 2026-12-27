@@ -10,8 +10,6 @@ from verice import hardware, motori, server
 from verice import vestiti as V
 from verice.conversazioni import Archivio
 from verice.server import crea_app
-from verice.vestiti.codice import codice
-from verice.vestiti.codice import plugin as plugin_codice
 
 GIB = 2 ** 30
 OLLAMA = motori.Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["gemma4:e4b"], {"gemma4:e4b": int(8.9 * GIB)})
@@ -180,87 +178,10 @@ def test_num_ctx_non_valido_scarta_il_manifest(valore):
 
 
 def test_num_ctx_dei_vestiti_interni():
-    manifest = {vid: V.leggi_manifest(V.CARTELLA_INTERNI / vid) for vid in ("codice", "grc")}
-    assert {vid: m.get("num_ctx") for vid, m in manifest.items()} == {"codice": 16384, "grc": 32768}
+    manifest = {vid: V.leggi_manifest(V.CARTELLA_INTERNI / vid) for vid in ("vuln_scanner", "grc")}
+    assert {vid: m.get("num_ctx") for vid, m in manifest.items()} == {"vuln_scanner": 16384, "grc": 32768}
     from verice.vestiti.grc import rapporto
     assert manifest["grc"]["num_ctx"] == rapporto.FINESTRA      # il manifest dice il vero
-
-
-# ── Programmatore: una finestra sola per triage e candidati ───────────────────
-
-RISPOSTA = """Ecco.
-
-```python file=soluzione.py
-def somma(a, b):
-    return a + b
-```
-
-```python file=test_soluzione.py
-import unittest
-from soluzione import *
-class T(unittest.TestCase):
-    def test_a(self):
-        self.assertEqual(somma(1, 2), 3)
-```
-"""
-TRIAGE_OK = json.dumps({"procedi": True, "premesse_errate": [], "dati_mancanti": [], "limiti_sandbox": [],
-                        "risposta_utente": ""})
-
-
-def _modello_finto(monkeypatch, risposte=None):
-    chiamate = []
-    risposte = iter(risposte) if risposte else None
-
-    def finto(motore, modello, messaggi, **kw):
-        chiamate.append(kw)
-        if kw.get("schema") is not None:
-            return TRIAGE_OK, {"motivo": "stop"}
-        return (next(risposte) if risposte else RISPOSTA), {"motivo": "stop"}
-    monkeypatch.setattr(codice, "chat_completa", finto)
-    return chiamate
-
-
-def test_programmatore_usa_una_finestra_fissa(monkeypatch):
-    chiamate = _modello_finto(monkeypatch)
-    fine = list(codice.risolvi(OLLAMA, "m", "somma due numeri", docker=False, num_ctx=16384))[-1]
-    assert [c.get("finestra") for c in chiamate] == [16384, 16384]           # triage + candidato
-    assert fine["dettagli"]["num_ctx"] == 16384
-
-
-def test_programmatore_senza_num_ctx_lascia_decidere_motori(monkeypatch):
-    chiamate = _modello_finto(monkeypatch)
-    fine = list(codice.risolvi(OLLAMA, "m", "somma", docker=False))[-1]
-    assert all(c.get("finestra") is None for c in chiamate)
-    assert fine["dettagli"]["num_ctx"] is None
-
-
-def test_riparazione_sale_di_gradino_solo_se_serve(monkeypatch):
-    lungo = "    # " + "x" * 60000 + "\n"           # ~17k token di codice da correggere
-    candidati = [RISPOSTA.replace("return a + b", f"return a + b  # C{i} \n{lungo}") for i in (1, 2, 3)]
-    chiamate = _modello_finto(monkeypatch, candidati + [RISPOSTA.replace("return a + b", "return a + b  # C9 ")])
-
-    def esegui(file, moduli):
-        i = int(file["soluzione.py"].split("# C")[1].split()[0])
-        return {"stato": "completato", "test": {f"{m}.T.test_a": {"esito": "passato" if i == 9 else "fallito"}
-                                                for m in moduli}}
-    fine = list(codice.risolvi(OLLAMA, "m", "somma", docker=True, esegui=esegui, num_ctx=16384,
-                               modalita="approfondita"))[-1]
-    finestre = [c.get("finestra") for c in chiamate]
-    assert finestre[:4] == [16384] * 4 and finestre[4] == 32768             # triage, 3 candidati, riparazione
-    assert fine["dettagli"]["num_ctx"] == 32768
-
-
-@pytest.mark.parametrize("motore,atteso", [(OLLAMA, 16384), (LMSTUDIO, None)])
-def test_plugin_codice_passa_num_ctx_solo_a_ollama(monkeypatch, motore, atteso):
-    visti = {}
-
-    def finto(*a, **kw):
-        visti.update(kw)
-        yield {"tipo": "risultato", "testo": "ok", "dettagli": {"num_ctx": kw["num_ctx"]}}
-    monkeypatch.setattr(plugin_codice.codice, "risolvi", finto)
-    ev = list(plugin_codice.Programmatore().esegui(
-        V.Contesto("c", "somma", [], motore, "m", 4096, num_ctx=16384)))
-    assert visti["num_ctx"] == atteso and ev[-1]["num_ctx"] == atteso
 
 
 # ── cache KV ──────────────────────────────────────────────────────────────────

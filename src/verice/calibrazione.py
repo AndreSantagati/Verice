@@ -1168,35 +1168,11 @@ def tabella(voci: list[dict]) -> str:
     return "\n".join(fuori)
 
 
-def _lunghe_da_riga(motore, modelli, cartella, digests: dict, rifai: bool) -> None:
-    """Le prove lunghe di `modelli`, uno alla volta. Qui la finestra non si stima: se la memoria non basta, il
-    motore dà errore e la prova resta senza voto."""
-    from . import prove_lunghe
-    from .motori import scarica_modello
-
-    for nome in modelli:
-        digest = digests.get(nome, "")
-        v = voce(cartella, nome)
-        gia = () if rifai else tuple(prove_lunghe_di(v, digest))
-        if len(gia) == len(PROVE_LUNGHE):
-            continue
-        for ev in prove_lunghe.esegui(motore, nome, tuple(prove_lunghe.FINESTRE.values()), digest=digest,
-                                      versione=getattr(motore, "versione", ""), cartella=cartella, gia=gia,
-                                      parziali={} if rifai else parziali_di(v, digest)):
-            if ev["tipo"] in ("progresso", "errore"):
-                print(ev["testo"], flush=True)
-            elif ev["tipo"] == "prova":
-                e = ev["esito"]
-                print(f"  {ev['prova']}: {_num(e['punteggio'])} {e.get('motivo') or ''}".rstrip(), flush=True)
-        scarica_modello(motore, nome)
-
-
 def main(argv=None) -> int:
     """`python -m verice.calibrazione`: calibra i modelli di Ollama non ancora calibrati (o quelli
     chiesti) e stampa la tabella. `--stato` mostra soltanto quello che c'è già."""
     import argparse
 
-    from .impostazioni import Impostazioni
     from .locale import cartella_dati
     from .motori import scopri
 
@@ -1205,9 +1181,6 @@ def main(argv=None) -> int:
     p.add_argument("modelli", nargs="*", help="modelli da calibrare (vuoto = quelli non ancora calibrati)")
     p.add_argument("--stato", action="store_true", help="stampa solo la calibrazione già registrata")
     p.add_argument("--tutti", action="store_true", help="ricalibra anche i modelli già calibrati")
-    p.add_argument("--lunghe", action="store_true",
-                   help="esegue anche le prove lunghe che mancano (documento da 16K e 32K, strumenti): alcuni minuti "
-                        "per modello")
     p.add_argument("--dati", default=None, help="cartella dei dati (default: quella dell'utente)")
     a = p.parse_args(argv)
     cartella = Path(a.dati) if a.dati else cartella_dati()
@@ -1218,13 +1191,11 @@ def main(argv=None) -> int:
     motore = motori[0]
     digests = dict(getattr(motore, "digests", {}) or {})
     installati = list(motore.modelli)
-    con_codice = Impostazioni(cartella).pacchetto_attivo("sviluppo")
+    con_codice = False
 
     def stati() -> list[dict]:
         return stato_modelli(cartella, [(n, digests.get(n, "")) for n in installati], con_codice)
 
-    if not con_codice:
-        print("La prova di codice non si fa: il pacchetto Sviluppo è spento.")
     if a.stato:
         print(tabella(stati()))
         return 0
@@ -1237,7 +1208,7 @@ def main(argv=None) -> int:
     else:
         voci = {v["nome"]: v for v in stati()}
         da_fare = [n for n in installati if a.tutti or voci[n]["stato"] != "calibrato"]
-    if not da_fare and not a.lunghe:
+    if not da_fare:
         print("Tutti i modelli installati sono già calibrati (--tutti per rifarli).")
         print(tabella(stati()))
         return 0
@@ -1249,8 +1220,6 @@ def main(argv=None) -> int:
             print(ev["testo"], file=sys.stderr, flush=True)
         elif ev["tipo"] == "fine":
             print(f"Calibrati {len(ev['calibrati'])} modelli in {time.monotonic() - inizio:.0f} s.\n")
-    if a.lunghe:
-        _lunghe_da_riga(motore, a.modelli or installati, cartella, digests, rifai=a.tutti)
     print(tabella(stati()))
     return 0
 

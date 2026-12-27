@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ...utilita_verifica import ORDINE_SEVERITA, SEVERITA, Libreria, carica_regole
-from ..pentester.evidenze import maschera_credenziali
+from .evidenze import maschera_credenziali
 
 VERSIONE_SCHEMA = 1
 TIPI_ASSET = ("file", "dipendenza", "host", "porta", "servizio", "endpoint", "bersaglio", "categoria")

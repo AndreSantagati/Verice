@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 from verice import documenti_mirati, utilita_verifica as UV
-from verice.vestiti.codice import codice
 from verice.vestiti.vuln_scanner import motore_scan as MS
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -30,7 +29,7 @@ def test_il_nucleo_non_importa_nessun_vestito():
 
 def test_il_controllo_sulle_dipendenze_vede_anche_gli_import_dentro_le_funzioni(tmp_path):
     p = tmp_path / "x.py"
-    p.write_text("from . import vestiti\ndef f():\n    from .vestiti.codice.codice import a\n"
+    p.write_text("from . import vestiti\ndef f():\n    from .vestiti.vuln_scanner.scanner import a\n"
                  "import verice.vestiti.grc\n", encoding="utf-8")
     assert len(_vestiti_importati(p)) == 2
 
@@ -45,7 +44,6 @@ def test_calibrazione_e_documenti_mirati_non_caricano_vestiti():
 
 
 def test_i_vestiti_espongono_gli_stessi_oggetti_del_nucleo():
-    assert codice.funzioni_stub is UV.funzioni_stub and codice.e_stub is UV.e_stub
     for nome in ("Libreria", "carica_regole", "valida_regole", "ErroreRegole", "CATEGORIE", "SEVERITA", "CONTROLLI"):
         assert getattr(MS, nome) is getattr(UV, nome), nome
 

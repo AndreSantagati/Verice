@@ -30,9 +30,8 @@ locale; tutto il resto sono vestiti (plugin).
 - `prova_avvio.py`: dopo un download fa partire davvero il modello, ne controlla velocità, JSON e
   strumenti e, se serve, riduce la finestra o passa a un altro. `problemi_noti.json`: difetti dei
   motori già corretti, con la fonte. Regole, soglie e misure: [misure/prova_avvio.md](misure/prova_avvio.md).
-- `calibrazione.py`, `prove_lunghe.py`: voti presi su questo computer, che correggono la scelta del modello.
-  Dopo un download `sottofondo.py` li misura da solo, quando nessuno usa Verice: prove brevi, un documento
-  lungo, un compito in più passi. Pesi, regole e misure: [misure/calibrazione_lunga.md](misure/calibrazione_lunga.md).
+- `calibrazione.py`, `sottofondo.py`: micro-prove locali sui modelli installati (JSON, fedeltà, velocità, senza
+  esecuzione di codice generato sull'host) e coda in sottofondo che cede subito il passo all'utente.
 - `conversazioni.py`, `progetti.py`, `indice_progetto.py`, `memoria_chat.py`, `allegati.py`,
   `artefatti.py`, `titoli.py`, `impostazioni.py`: archivio, Progetti (sola lettura, grafo
   documentale, BM25), compressione delle chat lunghe, allegati.

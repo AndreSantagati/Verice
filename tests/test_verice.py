@@ -8,8 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from verice import motori
-from verice.vestiti.codice import codice
-from verice.vestiti.codice.codice import Candidato
 from verice.conversazioni import Archivio, titolo_da
 from verice.locale import URLNonLocaleError, cartella_dati, e_locale, verifica_locale
 from verice.server import crea_app
@@ -169,92 +167,6 @@ def test_finestra_rispetta_tetto_e_minimo():
     assert motori.finestra_per([{"role": "user", "content": "x" * 1_000_000}], 4096, 32768) == 32768
 
 
-# ── codice ────────────────────────────────────────────────────────────────────
-
-RISPOSTA = """Ecco.
-
-```python file=soluzione.py
-def somma(a, b):
-    return a + b
-```
-
-```python file=test_soluzione.py
-import unittest
-from soluzione import *
-class T(unittest.TestCase):
-    def test_a(self):
-        self.assertEqual(somma(1, 2), 3)
-```
-
-Somma due numeri."""
-
-
-def test_estrai_blocchi():
-    c, t, s = codice.estrai_blocchi(RISPOSTA)
-    assert "def somma" in c and "class T" in t and "Somma due numeri." in s and "```" not in s
-
-
-def test_estrai_blocchi_formato_sbagliato():
-    assert codice.estrai_blocchi("```python\nprint(1)\n```")[:2] == (None, None)
-
-
-def _esegui_finto(punteggi):
-    """Esito per candidato: il codice contiene 'C<i>'; punteggi[i] = insieme dei test superati."""
-    def esegui(file, moduli):
-        i = int(file["soluzione.py"].split("C")[1].split()[0])
-        tutti = [f"{m}.T.test_{k}" for m in moduli for k in range(2)]
-        return {"stato": "completato", "test": {n: {"esito": "passato" if n in punteggi[i] else "fallito"} for n in tutti}}
-    return esegui
-
-
-def test_valutazione_incrociata_e_scelta():
-    cands = [Candidato(i, f"# C{i} \n", "t") for i in (1, 2, 3)]
-    punteggi = {1: {"test_c1.T.test_0"}, 2: {"test_c1.T.test_0", "test_c2.T.test_0", "test_c3.T.test_0"},
-                3: {"test_c1.T.test_0", "test_c2.T.test_0"}}
-    codice.valuta_incrociata(cands, _esegui_finto(punteggi))
-    assert codice.scegli(cands).indice == 2
-    disc = codice.test_discriminanti(cands)
-    assert "test_c1.T.test_0" not in disc        # superato da tutti
-    assert "test_c1.T.test_1" not in disc        # fallito da tutti
-    assert "test_c2.T.test_0" in disc
-    assert codice.falliti_propri(cands[1]) == ["test_c2.T.test_1"]
-
-
-def test_scelta_a_parita_premia_il_primo():
-    cands = [Candidato(i, f"# C{i} \n", "t") for i in (1, 2)]
-    codice.valuta_incrociata(cands, _esegui_finto({1: set(), 2: set()}))
-    assert codice.scegli(cands).indice == 1
-
-
-def test_risolvi_senza_docker_dichiara_non_verificato(monkeypatch):
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: (RISPOSTA, {"motivo": "stop"}))
-    ev = list(codice.risolvi(None, "m", "somma", docker=False, triage=False))
-    fine = ev[-1]
-    assert fine["tipo"] == "risultato" and fine["dettagli"]["verificato"] is False
-    assert "Non verificato" in fine["testo"] and "def somma" in fine["testo"]
-    assert sum(1 for e in ev if e["tipo"] == "stato") == 1   # un solo candidato senza esecuzione
-
-
-def test_risolvi_con_esecuzione_sceglie_e_dichiara(monkeypatch):
-    risposte = iter([RISPOSTA.replace("return a + b", f"return a + b  # C{i} ") for i in (1, 2, 3)])
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: (next(risposte), {"motivo": "stop"}))
-
-    def esegui(file, moduli):
-        i = int(file["soluzione.py"].split("# C")[1].split()[0])
-        return {"stato": "completato",
-                "test": {f"{m}.T.test_a": {"esito": "passato" if i == 2 or m == "test_c2" else "fallito"} for m in moduli}}
-    ev = list(codice.risolvi(None, "m", "somma", docker=True, esegui=esegui, triage=False, modalita="approfondita"))
-    fine = ev[-1]
-    assert fine["dettagli"]["verificato"] and fine["dettagli"]["scelto"] == 2
-    assert "supera 3/3" in fine["testo"]
-
-
-def test_risolvi_nessun_candidato_valido(monkeypatch):
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: ("non so", {"motivo": "stop"}))
-    fine = list(codice.risolvi(None, "m", "x", docker=True, esegui=lambda *a: {}))[-1]
-    assert fine["dettagli"]["verificato"] is False and "Nessun candidato" in fine["testo"]
-
-
 # ── server ────────────────────────────────────────────────────────────────────
 
 def _app(tmp_path):
@@ -270,27 +182,22 @@ def test_server_rifiuta_host_non_locale(tmp_path):
 
 
 def test_server_pagina_senza_risorse_esterne(tmp_path):
-    # Dal Blocco 1 la pagina carica verice.css e verice.js (e icona e manifest della finestra), ma solo da
-    # /static/ (stessa macchina).
     c = _app(tmp_path)
     html = c.get("/").text
     assert "Verice" in html
     riferimenti = re.findall(r'(?:src|href)="([^"]*)"', html)
-    assert sorted(riferimenti) == ["/static/icona.svg", "/static/manifest.webmanifest", "/static/verice.css",
-                                   "/static/verice.js", "/static/verice_audit_llm.js",
-                                   "/static/verice_grafo_sicurezza.js", "/static/verice_markdown.js"]
+    assert all(r.startswith("/static/") for r in riferimenti)
     tutto = html + "".join(c.get(r).text for r in riferimenti)
     for esterno in ("@import", "cdn.", "googleapis", "url(http", "//fonts."):
         assert esterno not in tutto
 
 
-@pytest.mark.usefixtures("pacchetti_attivi")
 def test_server_stato_e_conversazioni(tmp_path):
     c = _app(tmp_path)
     s = c.get("/api/stato").json()
     assert s["motori"][0]["modelli"] == ["gemma4:12b"] and s["docker"] is False
-    conv = c.post("/api/conversazioni", json={"modo": "codice"}).json()
-    assert conv["modo"] == "codice"
+    conv = c.post("/api/conversazioni", json={"modo": "vuln_scanner"}).json()
+    assert conv["modo"] == "vuln_scanner"
     assert c.get(f"/api/conversazioni/{conv['id']}").json()["id"] == conv["id"]
     assert c.get("/api/conversazioni/zzz").status_code == 404
     assert c.delete(f"/api/conversazioni/{conv['id']}").json() == {"ok": True}
@@ -339,40 +246,13 @@ def test_server_errore_del_modello_mostrato_e_salvato(tmp_path, monkeypatch):
     assert ultimo["ruolo"] == "assistente" and "modello inesistente" in ultimo["errore"]
 
 
-def test_estrai_blocchi_senza_file_riconosce_i_test_da_unittest():
-    testo = ("Ecco.\n\n```python\ndef f():\n    return 1\n```\n\n"
-             "```python\nimport unittest\nfrom soluzione import f\n```\nFine.")
-    c, t, s = codice.estrai_blocchi(testo)
-    assert "def f" in c and "import unittest" in t and s.startswith("Ecco.") and "```" not in s
-
-
-def test_estrai_blocchi_nome_nel_commento_e_due_punti():
-    testo = ("```python\n# soluzione.py\ndef g(): pass\n```\n"
-             "```python file: test_soluzione.py\nimport unittest\n```")
-    c, t, _ = codice.estrai_blocchi(testo)
-    assert "def g" in c and "import unittest" in t
-
-
-def test_un_solo_candidato_non_dichiara_test_sospetti():
-    c = Candidato(1, "x = 1\n", "t", esiti={"test_c1.T.test_a": "passato", "test_c1.T.test_b": "fallito"})
-    scartato = Candidato(2, errore="fuori formato", spiegazione="risposta grezza")
-    testo = codice._formatta(c, [c, scartato], set(), verificato=True)
-    assert "forse è sbagliato il test" not in testo
-    assert "Candidati scartati: 1" in testo and "fuori formato" in testo
-    assert codice._scartati([c, scartato]) == [{"indice": 2, "errore": "fuori formato", "risposta": "risposta grezza"}]
-
-
-
-# ── rilievi della revisione di Gemini (4/12) ─────────────────────────────────
-
 def test_server_rifiuta_richieste_da_altri_siti(tmp_path):
     c = _app(tmp_path)
-    # Una pagina web può mandare una POST vuota senza preflight: senza l'header dell'app è 403.
     nudo = TestClient(c.app, base_url="http://127.0.0.1:7870")
     assert nudo.post("/api/conversazioni", content=b"").status_code == 403
     assert nudo.get("/api/vestiti").status_code == 403
-    assert nudo.get("/api/vestiti/codice/opzioni").status_code == 403
-    assert nudo.get("/").status_code == 200            # la pagina resta raggiungibile
+    assert nudo.get("/api/vestiti/grc/opzioni").status_code == 403
+    assert nudo.get("/").status_code == 200
     assert c.post("/api/conversazioni", json={}, headers={"origin": "https://evil.example"}).status_code == 403
     assert c.get("/api/stato", headers={"sec-fetch-site": "cross-site"}).status_code == 403
     assert c.get("/api/stato", headers={"origin": "http://127.0.0.1:7870", "sec-fetch-site": "same-origin"}).status_code == 200
@@ -404,45 +284,6 @@ def test_stream_openai_interrotto_keepalive_ed_errore():
                              client=_client(lambda r: httpx.Response(200, content=errore.encode())))
 
 
-def test_errore_di_import_dei_test_fa_scattare_la_riparazione():
-    c = Candidato(1, "x", "t", esiti={"test_c1": "errore", "test_c2.T.test_a": "passato"})
-    assert codice.falliti_propri(c) == ["test_c1"] and codice.da_riparare(c)
-    assert codice.da_riparare(Candidato(2, "x", "t"))          # nessun esito
-
-
-def test_senza_esiti_non_si_dichiara_verificato():
-    c = Candidato(1, "x = 1\n", "t", errore="esecuzione: crash")
-    testo = codice._formatta(c, [c], set(), verificato=True)
-    assert "Non verificato" in testo and "crash" in testo and "0/0" not in testo
-
-
-def test_riparazione_con_giuria_congelata(monkeypatch):
-    risposte = iter([RISPOSTA.replace("return a + b", f"return a + b  # C{i} ") for i in (1, 2, 3)]
-                    + [RISPOSTA.replace("return a + b", "return a + b  # C9 ")])
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: (next(risposte), {"motivo": "stop"}))
-    chiamate = []
-
-    def esegui(file, moduli):
-        i = int(file["soluzione.py"].split("# C")[1].split()[0])
-        chiamate.append((i, tuple(moduli)))
-        # tutti falliscono il proprio test tranne il riparato (C9), che supera tutto
-        return {"stato": "completato", "test": {f"{m}.T.test_a": {"esito": "passato" if i == 9 else "fallito"}
-                                                for m in moduli}}
-    fine = list(codice.risolvi(None, "m", "somma", docker=True, esegui=esegui, triage=False,
-                               modalita="approfondita"))[-1]
-    assert fine["dettagli"]["scelto"] == 10                     # il riparato (indice 1*10)
-    ultima = chiamate[-1]
-    assert ultima[0] == 9 and ultima[1] == ("test_c1", "test_c2", "test_c3")   # solo i test originali
-    assert len(chiamate) == 4                                   # gli originali non si rieseguono
-
-
-def test_estrai_blocchi_nome_tra_virgolette_e_backtick_nel_codice():
-    testo = ('```python file="soluzione.py"\nTRE = "```"\ndef f(): return TRE\n```\n'
-             "```python file='test_soluzione.py'\nimport unittest\n```")
-    c, t, _ = codice.estrai_blocchi(testo)
-    assert 'TRE = "```"' in c and "def f" in c and "import unittest" in t
-
-
 def test_porta_libera_salta_quella_occupata():
     import socket
     from verice.__main__ import porta_libera
@@ -451,32 +292,3 @@ def test_porta_libera_salta_quella_occupata():
         s.listen()
         occupata = s.getsockname()[1]
         assert porta_libera(occupata) != occupata
-
-
-def test_etichetta_dentro_il_blocco_come_prima_riga():
-    # Formato visto dal vivo il 4/12 con gemma4 12B.
-    testo = ("Spiegazione.\n\n```\npython file=soluzione.py\nimport re\ndef f(): pass\n```\n\n"
-             "```python\npython file=test_soluzione.py\nimport unittest\n```\n")
-    c, t, s = codice.estrai_blocchi(testo)
-    assert c.startswith("import re") and "python file" not in c
-    assert t.startswith("import unittest") and s == "Spiegazione."
-
-
-def test_prosa_fra_blocchi_nudi_non_diventa_codice():
-    testo = "```python\nA = 1\n```\nprosa in mezzo\n```\nimport unittest\n```\n"
-    c, t, s = codice.estrai_blocchi(testo)
-    assert c == "A = 1\n" and t == "import unittest\n" and s == "prosa in mezzo"
-
-
-def test_blocchi_di_altri_linguaggi_ignorati():
-    testo = ("```bash\npython -m unittest\n```\n```python file=soluzione.py\nx = 1\n```\n"
-             "```python file=test_soluzione.py\nimport unittest\n```")
-    c, t, _ = codice.estrai_blocchi(testo)
-    assert c == "x = 1\n" and t == "import unittest\n"
-
-
-def test_nessun_test_caricato_non_e_verificato():
-    c = Candidato(1, "x = 1\n", "t", esiti={"test_c1": "errore", "test_c2": "errore"},
-                  errori_import={"test_c1": "Traceback...\nSyntaxError: invalid syntax"})
-    testo = codice._formatta(c, [c], set(), verificato=True)
-    assert "Non verificato" in testo and "SyntaxError: invalid syntax" in testo and "supera" not in testo

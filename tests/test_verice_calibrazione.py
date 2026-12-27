@@ -1023,7 +1023,8 @@ def test_get_calibrazione_elenca_installati_calibrati_stantii_e_nuovi(tmp_path):
     assert set(voci) == set(MODELLI_FINTI)
     assert voci["alfa9:7b"]["stato"] == "calibrato" and voci["alfa9:7b"]["tok_s"] == pytest.approx(44.0)
     assert voci["alfa9:7b"]["json"] == 100 and voci["alfa9:7b"]["codice"] == 75
-    assert voci["alfa9:7b"]["punteggi"]["codice"] is not None
+    assert voci["alfa9:7b"]["punteggi"]["codice"] is None
+    assert voci["alfa9:7b"]["punteggi"]["sicurezza_analisi"] is not None
     assert voci["beta9:7b"]["stato"] == "non_calibrato" and voci["beta9:7b"]["json"] is None
     assert d["soglia_lento"] == C.VELOCITA_LENTA and d["gestibile"] is True
 
@@ -1181,19 +1182,18 @@ def test_una_calibrazione_alla_volta(tmp_path):
     assert esiti == [200]
 
 
-@pytest.mark.usefixtures("pacchetti_attivi")
 def test_il_routing_del_server_usa_la_calibrazione_su_disco(tmp_path):
     """`/api/hardware` instrada con la calibrazione letta dalla cartella dati."""
     dati = _dati(tmp_path)
     dati.mkdir(parents=True, exist_ok=True)
     with TestClient(_app(tmp_path), base_url=BASE) as client:
         prima = client.get("/api/hardware", headers={"X-Verice": "1"}).json()
-        assert _per_compito(prima, "codice")["modello"] == "alfa9:7b"
-        assert _per_compito(prima, "codice")["calibrato"] is False
-        C.scrivi_voce(dati, "beta9:7b", {"json": 95, "codice": 100, "fedelta": 95}, digest="sha256:beta")
+        assert _per_compito(prima, "sicurezza_analisi")["modello"] == "alfa9:7b"
+        assert _per_compito(prima, "sicurezza_analisi")["calibrato"] is False
+        C.scrivi_voce(dati, "beta9:7b", {"json": 95, "fedelta": 95}, digest="sha256:beta")
         C.registra_velocita(dati, "beta9:7b", 440, 10_000_000_000)
         dopo = client.get("/api/hardware", headers={"X-Verice": "1"}).json()
-    c = _per_compito(dopo, "codice")
+    c = _per_compito(dopo, "sicurezza_analisi")
     assert c["modello"] == "beta9:7b" and c["calibrato"] is True
     assert "calibrato:" in c["spiegazione"] and "44 tok/s" in c["spiegazione"]
 
@@ -1331,41 +1331,25 @@ def test_rifare_le_prove_senza_codice_tiene_il_voto_solo_se_vale_ancora(tmp_path
     assert C.scrivi_voce(tmp_path, "stesso:1", nuovi, digest="d1")["codice"] is None
 
 
-def test_accendere_sviluppo_chiede_la_prova_di_codice(tmp_path):
-    """Il giro intero sul server: spento non si chiede e il modello è a posto; acceso si torna a chiedere."""
+def test_server_calibra_sempre_senza_eseguire_codice(tmp_path):
+    """In v0.3 il server non esegue mai codice generato dal modello durante la calibrazione."""
     chieste = []
 
     def calibra(motore, modelli, cartella, *, digests=None, con_codice=True, **kw):
         chieste.append((list(modelli), con_codice))
         for m in modelli:
-            C.scrivi_voce(cartella, m, {"json": 100, "fedelta": 100} | ({"codice": 100} if con_codice else {}),
-                          digest=digests[m])
+            C.scrivi_voce(cartella, m, {"json": 100, "fedelta": 100}, digest=digests[m])
         yield {"tipo": "fine", "calibrati": list(modelli), "annullato": False}
 
     with TestClient(_app(tmp_path, calibra=calibra), base_url=BASE, headers={"X-Verice": "1"}) as client:
-        def stato():
-            d = client.get("/api/modelli/calibrazione").json()
-            return d["prove"], {v["stato"] for v in d["modelli"]}
-
-        def sviluppo(acceso):
-            assert client.patch("/api/impostazioni", json={"pacchetto_sviluppo_attivo": acceso}).status_code == 200
-
         client.post("/api/modelli/calibra", json={})
-        assert stato() == (["json", "fedelta"], {"calibrato"})
+        d = client.get("/api/modelli/calibrazione").json()
+        assert (d["prove"], {v["stato"] for v in d["modelli"]}) == (["json", "fedelta"], {"calibrato"})
         assert "già calibrati" in client.post("/api/modelli/calibra", json={}).text
-        sviluppo(True)
-        assert stato() == (["json", "codice", "fedelta"], {"incompleto"})
-        client.post("/api/modelli/calibra", json={})
-        assert stato()[1] == {"calibrato"}
-        sviluppo(False)
-        assert stato() == (["json", "fedelta"], {"calibrato"})
-    assert [c for _, c in chieste] == [False, True] and all(set(m) == set(MODELLI_FINTI) for m, _ in chieste)
+    assert [c for _, c in chieste] == [False] and all(set(m) == set(MODELLI_FINTI) for m, _ in chieste)
 
 
-@pytest.mark.parametrize("acceso", [True, False])
-def test_cli_segue_il_pacchetto_sviluppo(tmp_path, monkeypatch, capsys, acceso):
-    from verice.impostazioni import Impostazioni
-    Impostazioni(tmp_path).aggiorna({"pacchetto_sviluppo_attivo": acceso})
+def test_cli_calibra_senza_eseguire_codice(tmp_path, monkeypatch, capsys):
     registro = []
     motore = Motore("ollama", "Ollama", "http://127.0.0.1:11434", ["a:1"])
     monkeypatch.setattr("verice.motori.scopri", lambda *a, **k: [motore])
@@ -1373,8 +1357,8 @@ def test_cli_segue_il_pacchetto_sviluppo(tmp_path, monkeypatch, capsys, acceso):
     monkeypatch.setattr("verice.motori.scarica_modello", lambda m, n, **k: {"ok": True})
     assert C.main(["--dati", str(tmp_path)]) == 0
     fuori = capsys.readouterr().out
-    assert ("codice" in [r["prova"] for r in registro]) is acceso
-    assert ("pacchetto Sviluppo è spento" in fuori) is not acceso and "incompleto" not in fuori
+    assert "codice" not in [r["prova"] for r in registro]
+    assert "incompleto" not in fuori
 
 
 def test_digest_dei_modelli_letto_da_api_tags(tmp_path):

@@ -185,8 +185,8 @@ def test_categoria_non_valida(valore):
 
 
 def test_categorie_dei_vestiti_interni():
-    cat = {vid: V.leggi_manifest(V.CARTELLA_INTERNI / vid)["categoria"] for vid in ("codice", "grc")}
-    assert cat == {"codice": "Sviluppo", "grc": "Compliance"}
+    cat = {vid: V.leggi_manifest(V.CARTELLA_INTERNI / vid)["categoria"] for vid in ("grc", "vuln_scanner")}
+    assert cat == {"grc": "Compliance", "vuln_scanner": "Cybersecurity"}
 
 
 def test_raggruppa_bottoni_singoli_e_menu():

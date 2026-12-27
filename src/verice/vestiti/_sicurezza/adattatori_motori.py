@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from ..pentester import evidenze as EV
+from . import evidenze as EV
 from ..vuln_scanner import motore_scan as MS
 from . import nmap as NMAP
 from .grafo_fatti import CLASSE_CREDENZIALI, Mascheratore, Rilievo, classe_di

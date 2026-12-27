@@ -100,7 +100,7 @@ def test_compiti_del_manifest_sono_quelli_di_hardware():
 def test_i_vestiti_interni_si_caricano_tutti(tmp_path):
     r = V.carica(ambiente_app=lambda vid: V.AmbienteApp(tmp_path, Archivio(tmp_path)))
     assert r.scartati == []
-    assert list(r.vestiti) == ["codice", "grc", "ai_pentester", "vuln_scanner", "pentester"]          # «ordine» dei manifest
+    assert list(r.vestiti) == ["grc", "vuln_scanner"]          # «ordine» dei manifest
     assert r.alias() == {"rapporto": "grc"}
     assert {v.origine for v in r.vestiti.values()} == {"interno"}
 
@@ -232,18 +232,15 @@ def test_modello_per_compito_e_i_suoi_ripieghi():
 
 # ── scheletro del server ─────────────────────────────────────────────────────
 
-@pytest.mark.usefixtures("pacchetti_attivi")
 def test_api_vestiti_elenca_chat_e_vestiti_interni_con_stato_e_modello(tmp_path):
     d = _app(tmp_path).get("/api/vestiti").json()
     per = {v["id"]: v for v in d["vestiti"]}
-    assert list(per) == ["chat", "codice", "grc", "ai_pentester", "vuln_scanner", "pentester"]
+    assert list(per) == ["chat", "grc", "vuln_scanner"]
     assert d["gruppi"] == [
         {"categoria": "Generale", "vestiti": ["chat"]},
-        {"categoria": "Sviluppo", "vestiti": ["codice"]},
         {"categoria": "Compliance", "vestiti": ["grc"]},
-        {"categoria": "Cybersecurity", "vestiti": ["ai_pentester", "vuln_scanner", "pentester"]},
+        {"categoria": "Cybersecurity", "vestiti": ["vuln_scanner"]},
     ]
-    assert per["codice"]["stato"] == "limitato" and "Docker" in per["codice"]["motivo"]     # Docker spento
     assert per["grc"]["tipo_input"] == "lavoro" and per["grc"]["modulo"]["campi"][0]["id"] == "sistema"
     assert all(v["modello_auto"]["nome"] == "gemma4:e4b" for v in d["vestiti"])
     assert d["fascia"]["codice"] == "T2" and d["scartati"] == [] and d["alias"] == {"rapporto": "grc"}
@@ -383,22 +380,6 @@ def test_vecchia_conversazione_documenti_ripiega_su_chat(tmp_path):
     assert [m["testo"] for m in dati["messaggi"]] == ["Cosa dice il manuale?", "Dice di procedere così."]
     assert c.post("/api/conversazioni", json={"modo": "documenti"}).json()["modo"] == "chat"
     assert c.get("/api/vestiti/documenti/opzioni").status_code == 404
-
-
-@pytest.mark.usefixtures("pacchetti_attivi")
-def test_codice_senza_docker_scrive_ma_dichiara_non_verificato(tmp_path, monkeypatch):
-    from verice.vestiti.codice import codice
-    risposta = "```python file=soluzione.py\ndef f():\n    return 1\n```\n```python file=test_soluzione.py\nimport unittest\n```"
-    monkeypatch.setattr(codice, "chat_completa", lambda *a, **k: (risposta, {"motivo": "stop"}))
-    c = _app(tmp_path)
-    conv = c.post("/api/conversazioni", json={"modo": "codice"}).json()
-    tutti = _eventi(c.post("/api/chat", json={"conversazione": conv["id"], "testo": "f", "modo": "codice"}))
-    # Blocco 1: al primo turno arriva anche il titolo deterministico, subito prima della fine.
-    assert [e for e in tutti if e["tipo"] == "titolo"] == [
-        {"tipo": "titolo", "titolo": "Programmatore · f", "conversazione": conv["id"]}]
-    ev = [e for e in tutti if e["tipo"] != "titolo"]
-    assert [e["tipo"] for e in ev][-2:] == ["testo", "fine"]
-    assert "Non verificato" in ev[-2]["testo"] and ev[-1]["dettagli"]["verificato"] is False
 
 
 def test_pagina_generata_dai_manifest_senza_logica_grc_ne_risorse_esterne(tmp_path):

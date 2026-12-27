@@ -35,7 +35,7 @@ RADICE_PUBBLICA = ("README.md", "README.it.md", "CHANGELOG.md", "LICENSE", ".git
 # Il perimetro pubblico: cartelle (tutto il contenuto) e file singoli, relativi alla radice.
 CARTELLE = ("src/verice", "src/regia", "scripts", ".github/workflows", "docs/misure")
 FILE = ("src/lexical.py", "tests/conftest.py", "tests/test_regia.py", "tests/test_regia_intera.py",
-        "tests/test_lexical.py", "tests/test_genera_catalogo.py", "tests/test_prova_fase1.py",
+        "tests/test_lexical.py", "tests/test_prova_fase1.py",
         "tests/test_benchmark_ab_sicurezza.py", "tests/test_benchmark_ab_documenti.py",
         "tests/test_benchmark_ab_documenti_duri.py", "tests/test_casi_documenti_duri.py",
         "avvia_verice.sh", "avvia_verice.bat", "avvia_verice.command",
@@ -229,9 +229,9 @@ def _dipendenze_dichiarate(nome: str = REQUISITI) -> set[str]:
     return nomi
 
 
-# Portate da fastapi (che le dichiara lei); facoltative, usate solo se installate a parte; solo test.
-TRANSITIVE = {"starlette", "anyio", "pydantic"}
-FACOLTATIVE = {"docling", "docx", "_percorsi_locali"}
+# Portate da fastapi / pymupdf / python-docx; facoltative, usate solo se installate a parte; solo test.
+TRANSITIVE = {"starlette", "anyio", "pydantic", "fitz", "docx"}
+FACOLTATIVE = {"docling", "_percorsi_locali"}
 SOLO_TEST = {"pytest", "websockets"}
 
 
@@ -264,9 +264,10 @@ def test_il_codice_del_perimetro_importa_solo_dal_perimetro_e_dalle_dipendenze()
 
 
 def test_le_dipendenze_dichiarate_sono_quelle_attese():
-    """Zero dipendenze nuove: se cambia, è una scelta da fare apposta (e qui si aggiorna)."""
-    assert _dipendenze_dichiarate() == {"fastapi", "uvicorn", "httpx", "pypdf"}
-    # quelle dei soli test: i moduli di SOLO_TEST, niente di più
+    """Explicitly declared pure-local runtime dependencies for Verice v0.3."""
+    assert _dipendenze_dichiarate() == {
+        "fastapi", "uvicorn", "httpx", "pypdf", "pymupdf", "pdfplumber", "python_docx", "openpyxl",
+    }
     assert _dipendenze_dichiarate("requirements-dev.txt") == SOLO_TEST
 
 

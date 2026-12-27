@@ -90,7 +90,7 @@ def test_il_loader_carica_il_vestito_e_isola_le_regole_guaste(tmp_path, monkeypa
         raise MS.ErroreRegole("regole.json di prova guasto")
     monkeypatch.setattr(MS, "carica_regole", guasto)
     r = V.carica(ambiente_app=V.AmbienteApp(tmp_path, None))
-    assert "vuln_scanner" not in r.vestiti and "ai_pentester" in r.vestiti
+    assert "vuln_scanner" not in r.vestiti and "grc" in r.vestiti
     assert any("guasto" in s["motivo"] for s in r.scartati if s["cartella"].endswith("vuln_scanner"))
 
 
@@ -796,7 +796,7 @@ def test_contesto_neutralizza_i_delimitatori_ma_tiene_il_segno(libreria):
 
 def test_revisione_riceve_il_caso_reale_di_evidenze_con_il_contesto(libreria, modello):
     """Il file vero, letto con PATH: come nella prova dal vivo."""
-    percorso = CARTELLA.parent / "pentester" / "evidenze.py"
+    percorso = CARTELLA.parent / "_sicurezza" / "evidenze.py"
     m = modello()
     ev = list(SC.esegui(OLLAMA, "qwen3.5:9b", f'PATH: "{percorso}"', {"analisi": "con_ia"}, libreria, num_ctx=16384))
     ris = _risultati(ev)

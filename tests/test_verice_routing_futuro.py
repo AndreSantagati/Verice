@@ -260,13 +260,12 @@ def test_catalogo_utente_malformato_non_rompe_studio(tmp_path):
     assert rete == []
 
 
-@pytest.mark.usefixtures("pacchetti_attivi")
 def test_catalogo_utente_letto_dal_server_e_riletto_se_cambia(tmp_path):
-    c, _ = _app(tmp_path, installati={"qwen3.5:9b": 6.6, "devstral-small-2:24b": 15.2}, hw=_hw(32, 24))
-    assert _scelte(c.get("/api/hardware").json())["codice"]["modello"] == "devstral-small-2:24b"
-    _scrivi(tmp_path / "dati" / "catalogo_utente.json", {"versione": 1, "preferenze": {"codice": ["qwen3.5:9b"]}})
+    c, _ = _app(tmp_path, installati={"qwen3.5:9b": 6.6, "gemma4:12b": 8.0}, hw=_hw(32, 24))
+    assert _scelte(c.get("/api/hardware").json())["chat"]["modello"] == "gemma4:12b"
+    _scrivi(tmp_path / "dati" / "catalogo_utente.json", {"versione": 1, "preferenze": {"chat": ["qwen3.5:9b"]}})
     d = c.get("/api/hardware").json()
-    assert _scelte(d)["codice"]["modello"] == "qwen3.5:9b" and d["catalogo_stato"]["compiti_personalizzati"] == ["codice"]
+    assert _scelte(d)["chat"]["modello"] == "qwen3.5:9b" and d["catalogo_stato"]["compiti_personalizzati"] == ["chat"]
 
 
 # ── 3. server: opt-in, 403 e zero rete di default ────────────────────────────
@@ -297,8 +296,7 @@ def _app(tmp_path, rete=None, installati=None, hw=None):
     return TestClient(app, base_url="http://127.0.0.1:7870", headers={"X-Verice": "1"}), rete.richieste
 
 
-TUTTE_SPENTE = {"aggiornamenti_catalogo_attivi": False, "pacchetto_sviluppo_attivo": False,
-                "pacchetto_sicurezza_attivo": False, "avviso_pacchetti_visto": False}
+TUTTE_SPENTE = {"aggiornamenti_catalogo_attivi": False, "locale": "en", "ocr_locale_attivo": False}
 
 
 def test_opt_in_spento_di_default(tmp_path):

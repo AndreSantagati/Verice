@@ -19,7 +19,6 @@ import pytest
 
 from verice import __main__ as avvio
 from verice import hardware as H
-from verice.vestiti.codice import codice as C
 from verice.vestiti.vuln_scanner import motore_scan as MS
 
 RADICE = Path(__file__).resolve().parents[1]
@@ -780,76 +779,7 @@ def test_scanner_collegamento_che_esce_resta_bloccato(tmp_path):
     assert s.saltati == [{"nome": "link.py", "motivo": "collegamento che porta fuori dalla cartella scelta"}]
 
 
-# ---------- Programmatore: Docker ----------
-
-def _sandbox():
-    from verice.vestiti.codice import sandbox
-    return sandbox
-
-
-@pytest.mark.parametrize("arch, piattaforma", [("aarch64", "linux/arm64"), ("arm64", "linux/arm64"),
-                                                ("x86_64", "linux/amd64"), ("AMD64", "linux/amd64"),
-                                                ("", None), ("riscv64", None)])
-def test_piattaforma_dal_demone(arch, piattaforma):
-    assert C.piattaforma_da_architettura(arch) == piattaforma
-
-
-def test_docker_su_apple_silicon_senza_amd64_forzato():
-    sb = _sandbox()
-    assert sb.piattaforma_nativa("arm64") == "linux/arm64"
-    assert sb.piattaforma_nativa("aarch64") == "linux/arm64"
-    cmd = sb.comando("prova", piattaforma=C.piattaforma_da_architettura("aarch64"))
-    assert cmd[cmd.index("--platform") + 1] == "linux/arm64"
-    assert "linux/amd64" not in cmd
-
-
-def test_docker_senza_volumi_montati():
-    """I file entrano da stdin in un tmpfs: nessun percorso dell'host (né /private/tmp) nel container."""
-    cmd = _sandbox().comando("prova")
-    assert not {"-v", "--volume", "--mount"} & set(cmd)
-    assert not any(a.startswith(("-v=", "--volume=", "--mount=")) for a in cmd)
-
-
-def test_esegui_docker_usa_la_piattaforma_del_demone(monkeypatch):
-    """La piattaforma dichiarata dal demone (caso Rosetta) arriva come parametro: lo stato del
-    modulo della sandbox non si tocca."""
-    sb = _sandbox()
-    viste = []
-    monkeypatch.setattr(sb, "PIATTAFORMA", "linux/amd64")
-    monkeypatch.setattr(sb, "esegui_test", lambda *a, **kw: viste.append(kw.get("piattaforma")) or {"esito": "ok"})
-    monkeypatch.setattr(C, "_PIATTAFORMA_DEMONE", "linux/arm64")
-    C._esegui_docker({"a.py": "x"}, ["test_a"])
-    monkeypatch.setattr(C, "_PIATTAFORMA_DEMONE", None)
-    C._esegui_docker({"a.py": "x"}, ["test_a"])
-    assert viste == ["linux/arm64", None] and sb.PIATTAFORMA == "linux/amd64"
-
-
-def test_sandbox_del_programmatore_dentro_il_pacchetto():
-    """La sandbox vive nel vestito: il Programmatore non importa nulla fuori da src/verice."""
-    sb = _sandbox()
-    assert sb.__name__ == "verice.vestiti.codice.sandbox"
-    cmd = sb.comando("prova")
-    for opzione in ("--network", "--read-only", "--cap-drop", "--pull", "--user", "--pids-limit"):
-        assert opzione in cmd
-    assert cmd[cmd.index("--network") + 1] == "none" and cmd[cmd.index("--pull") + 1] == "never"
-    assert sb.MARCATORE in sb.AVVIO and sb.MARCATORE_EVENTO in sb.AVVIO
-
-
-def test_stato_sandbox_legge_l_architettura_del_demone(monkeypatch):
-    monkeypatch.setattr(H, "trova_docker", lambda: "/opt/homebrew/bin/docker")
-    monkeypatch.setattr(C, "_PIATTAFORMA_DEMONE", None)
-    lanciati = []
-
-    def run(argomenti, **kw):
-        lanciati.append(argomenti[0])
-        out = "28.1.1 aarch64\n" if argomenti[1] == "info" else "[]"
-        return subprocess.CompletedProcess(argomenti, 0, stdout=out, stderr="")
-
-    monkeypatch.setattr(C.subprocess, "run", run)
-    assert C.stato_sandbox() == (True, "")
-    assert C._PIATTAFORMA_DEMONE == "linux/arm64"
-    assert lanciati == ["/opt/homebrew/bin/docker"] * 2        # percorso assoluto, non «docker» dal PATH
-
+# ---------- Docker discovery ----------
 
 def test_trova_docker_su_macos_nei_percorsi_standard():
     presenti = {"/opt/homebrew/bin/docker"}
@@ -877,7 +807,6 @@ def test_assicura_docker_nel_path_aggiunge_la_cartella(monkeypatch):
                                          eseguibile={"/usr/local/bin/docker"}.__contains__)
     assert trovato == "/usr/local/bin/docker"
     assert os.environ["PATH"].split(os.pathsep)[0] == "/usr/local/bin"
-    # una seconda volta non la ripete
     H.assicura_docker_nel_path("Darwin", which=lambda n: None, eseguibile={"/usr/local/bin/docker"}.__contains__)
     assert os.environ["PATH"].split(os.pathsep).count("/usr/local/bin") == 1
 
@@ -886,16 +815,6 @@ def test_assicura_docker_nel_path_non_tocca_un_path_che_va_gia(monkeypatch):
     monkeypatch.setenv("PATH", "/usr/bin")
     H.assicura_docker_nel_path("Darwin", which=lambda n: "/usr/bin/docker", eseguibile=lambda p: True)
     assert os.environ["PATH"] == "/usr/bin"
-
-
-def test_il_vestito_programmatore_non_tocca_il_path(monkeypatch):
-    """Il PATH lo tocca solo lo scheletro (crea_app), non un plugin al caricamento."""
-    from verice.vestiti.codice import plugin
-    chiamato = []
-    monkeypatch.setattr(H, "assicura_docker_nel_path", lambda *a, **kw: chiamato.append(1))
-    monkeypatch.setenv("PATH", "/usr/bin")
-    plugin.inizializza({})
-    assert chiamato == [] and os.environ["PATH"] == "/usr/bin"
 
 
 def test_mac_24gb_q8_0_codice_sceglie_qwen9b_e_48gb_sceglie_devstral(monkeypatch):

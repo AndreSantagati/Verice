@@ -5,7 +5,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
-from .. import VERSIONE, hardware
+from .. import VERSIONE, hardware, i18n
 from .. import vestiti as V
 from ..motori import esperti_in_ram
 from ..sessione import id_valido
@@ -41,10 +41,17 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
     def stato():
         pronto, motivo = ctx.docker_stato()
         motori = ctx.scopri_motori()
-        return {"versione": VERSIONE, "motori": [m.a_dict() for m in motori],
+        loc = ctx.impostazioni.locale()
+        return {"versione": VERSIONE, "locale": loc, "i18n": i18n.ui_bundle(loc),
+                "motori": [m.a_dict() for m in motori],
                 "docker": pronto, "motivo_docker": motivo, "docker_serve": ctx.docker_serve(),
                 "cartella_dati": str(ctx.dati), "avvio": ctx.avvio(motori),
                 "categorie": ctx.categorie(), "avvisi_motore": ctx.avvisi_motore(motori)}
+
+    @router.get("/api/i18n")
+    def leggi_i18n(locale: str | None = None):
+        loc = i18n.normalize_locale(locale or ctx.impostazioni.locale())
+        return {"locale": loc, "supported": list(i18n.SUPPORTED_LOCALES), "strings": i18n.ui_bundle(loc)}
 
     @router.get("/api/vestiti")
     def elenco_vestiti():
@@ -97,9 +104,6 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
 
     @router.patch("/api/impostazioni")
     def cambia_impostazioni(corpo: dict):
-        # Chi usa gli interruttori dei pacchetti sa già che esistono: l'avviso di passaggio non serve più.
-        if any(f"pacchetto_{p}_attivo" in corpo for p in V.PACCHETTI_OPZIONALI):
-            corpo = {**corpo, "avviso_pacchetti_visto": True}
         try:
             return ctx.impostazioni.aggiorna(corpo)
         except ValueError as e:

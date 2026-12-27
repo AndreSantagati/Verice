@@ -23,14 +23,14 @@ import re
 import unicodedata
 
 from ... import documenti_mirati as DM
+from ... import epistemic as EP
 from ... import indice_progetto as IP
 from ...motori import estrai_json
 
 MAX_CHIAMATE_LLM_PREDEFINITO = 20
 TOP_K_EVIDENZE_PREDEFINITO = 5
 MAX_CARATTERI_CONTESTO = 220
-# Fase 7d: prima di tutto il giudice tabellare (`giudice_tabellare.py`), che decide senza modello quando la riga
-# della fonte è certa. L'interruttore serve al braccio «Verice 7c» del benchmark.
+# v0.3: Universal Epistemic Invariant Store (`verice.epistemic`) replaces retired `giudice_tabellare.py`.
 GIUDICE_TABELLARE = True
 
 ESITI_LLM = ("supportata", "contraddetta", "non_trovata")
@@ -1116,14 +1116,61 @@ def esegui_verifica_affermazioni(
     visivo_globale = False
     budget_esaurito_runtime = False
     verificate_giudice = 0
-    registro = None
-    if GIUDICE_TABELLARE:
-        from . import giudice_tabellare as GT  # qui e non in testa: il giudice usa questo modulo
-        registro = GT.costruisci_registro(unita_b)
+    registro: EP.EpistemicStore | None = None
+    mappa_span_unita: dict[str, dict] = {}
+    if GIUDICE_TABELLARE and not stessa_sorgente and unita_b:
+        registro = EP.EpistemicStore(":memory:")
+        per_file: dict[str, str] = {}
+        for idx_u, u in enumerate(unita_b, 1):
+            if u.get("da_verificare_visivo"):
+                continue
+            fname = str(u.get("file") or "fonte.md")
+            did = per_file.get(fname)
+            if did is None:
+                did = f"doc_{len(per_file) + 1}"
+                per_file[fname] = did
+                registro.upsert_document(
+                    doc_id=did,
+                    filename=fname,
+                    sha256=did,
+                    doc_type="md",
+                    head_text=fname,
+                    tier1_status="complete",
+                )
+            sid = f"U{idx_u}"
+            kind = "table_row" if u.get("tipo") == "riga_tabella" else "prose"
+            verbatim = str(u.get("riga_originale") or u.get("testo") or "")
+            registro.insert_span(
+                doc_id=did,
+                span_id=sid,
+                verbatim=verbatim,
+                span_kind=kind,
+                section_path=str(u.get("sezione") or ""),
+            )
+            mappa_span_unita[sid] = u
+        EP.finalize_compilation(registro)
 
     for aff in estr_a["affermazioni"]:
-        # Stessa sorgente: la frase troverebbe se stessa fra le fonti, quindi il giudice non si usa.
-        ris_giudice = GT.giudica(aff, registro) if registro is not None and not stessa_sorgente else None
+        ris_giudice = None
+        if registro is not None and not stessa_sorgente and not aff.get("da_verificare_visivo"):
+            retrieved = EP.lookup_entity(registro, aff["testo"], include_superseded=False, follow_waivers=True, top_k=5)
+            inv = EP.evaluate_deterministic_invariants(aff["testo"], retrieved)
+            if inv is not None:
+                u_ref = mappa_span_unita.get(inv["evidence_span_id"], {})
+                esito_map = "supportata" if inv["verdict"] == EP.VERDICT_VERIFIED else "contraddetta"
+                ris_giudice = {
+                    "esito": esito_map,
+                    "metodo": "python",
+                    "confidenza": "deterministica",
+                    "id_fonte": str(u_ref.get("id_blocco") or inv["evidence_span_id"]),
+                    "file_fonte": str(u_ref.get("file") or inv["evidence_filename"]),
+                    "riga_fonte": str(u_ref.get("riga_originale") or inv["evidence_verbatim"]),
+                    "valore_affermato": "",
+                    "valore_fonte": inv["evidence_verbatim"][:240],
+                    "motivazione": inv["reasoning"],
+                    "da_verificare_visivo": False,
+                    "tracce": [],
+                }
         evidenze = [] if ris_giudice is not None else recupera_evidenze_per_affermazione(
             aff,
             unita_b,
@@ -1289,6 +1336,9 @@ def esegui_verifica_affermazioni(
         "non_trovate": non_trovate,
         "da_verificare": da_verificare,
     }
+    ha_registro = registro is not None
+    if registro is not None:
+        registro.close()
     stato = "parziale" if (affermazioni_fallite > 0 or non_verificate_budget > 0) else "completo"
     return {
         "stato": stato,
@@ -1299,8 +1349,7 @@ def esegui_verifica_affermazioni(
         "avvisi_copertura": avvisi_copertura,
         "da_verificare_visivo": visivo_globale,
         "tracce": tracce,
-        # Per l'arbitrato di `RevisoreBozza` (Fase 7d): non entrano nel rapporto.
-        "registro": registro,
+        "registro": ha_registro,
         "frasi_descrittive": [{"testo": u["testo"], "sezione": u["sezione"]} for u in estr_a["tutte_unita"]
                               if not u["verificabile"]],
     }

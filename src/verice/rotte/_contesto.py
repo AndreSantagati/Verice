@@ -323,8 +323,17 @@ class ContestoApp:
             self.sottofondo.accoda([pid])
 
     def riprendi_compilazioni(self) -> None:
-        """Queue existing projects with pending Tier-1 spans on startup."""
-        return None
+        """Queue existing projects with files or linked folders for progressive idle Tier-1 compilation."""
+        try:
+            pids = [
+                p["id"]
+                for p in self.progetti.elenco()
+                if p.get("file") or p.get("cartella_locale")
+            ]
+            if pids:
+                self.sottofondo.accoda(pids)
+        except Exception:  # noqa: BLE001
+            _log.debug("riprendi_compilazioni skipped", exc_info=True)
 
     def ferma_sottofondo(self) -> None:
         self.sottofondo.svuota()
@@ -336,7 +345,7 @@ class ContestoApp:
         if not self.progetti.esiste(pid):
             return TOGLI
         motori = self.scopri_motori()
-        if not motori:
+        if not motori or not any(m.modelli for m in motori):
             return ASPETTA
         for m in motori:
             if m.tipo == "ollama":
@@ -348,10 +357,51 @@ class ContestoApp:
         return PRONTO
 
     def lavora_sottofondo(self, pid: str, controllo, avanza) -> None:
-        """Run one slice of Tier-1 Epistemic Compilation on an idle Project if the compiler is active."""
-        compila_idle = getattr(self, "compila_progetto_sottofondo", None)
-        if callable(compila_idle):
-            compila_idle(pid, controllo, avanza)
+        """Compile a project via Tier-0 + progressive idle Tier-1 slices, yielding immediately to user activity."""
+        from .. import epistemic as EP
+        from ..motori import chat_completa
+
+        motori_list, c = self.consiglio()
+        scelta = hardware.modello_per_compito(c, "sicurezza_analisi") or hardware.modello_per_compito(c, "chat")
+        if scelta is None:
+            return
+        trovato = next((m for m in motori_list if scelta["nome"] in m.modelli), None)
+        if trovato is None:
+            return
+        motore = Motore(trovato.tipo, trovato.nome, trovato.url)
+        if motore.tipo == "ollama":
+            motore.keep_alive = keep_alive_ollama(hardware.keep_alive_predefinito(self.hw()))
+        self.applica_limiti(motore)
+        self.memoria.registra(motore, scelta["nome"])
+
+        locale = self.impostazioni.leggi().get("locale", "en")
+
+        def _llm(msgs: list[dict], schema: dict) -> str:
+            txt, _ = chat_completa(
+                motore,
+                scelta["nome"],
+                msgs,
+                temperatura=0.0,
+                max_token=480,
+                schema=schema,
+                traccia=controllo.traccia,
+            )
+            return txt
+
+        with EP.compile_project_tier0(self.dati, self.progetti, pid) as store:
+            while not controllo.annullato.is_set():
+                if store.summary()["tier1_pending_documents"] == 0:
+                    break
+                res = EP.compile_tier1_slice(
+                    store,
+                    llm_call=_llm,
+                    locale=locale,
+                    max_spans=6,
+                    should_stop=controllo.annullato.is_set,
+                    progress_cb=avanza,
+                )
+                if res["spans_processed"] == 0:
+                    break
 
     def avvisi_motore(self, motori: list[Motore]) -> list[dict]:
         try:

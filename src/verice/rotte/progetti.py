@@ -46,7 +46,10 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
 
     @router.post("/api/progetti")
     def crea_progetto(r: RichiestaProgetto):
-        return _con_conteggi(_progetto(ctx.progetti.crea, r.nome, r.istruzioni, r.cartella_locale))
+        p = _progetto(ctx.progetti.crea, r.nome, r.istruzioni, r.cartella_locale)
+        if p.get("cartella_locale"):
+            ctx.accoda_compilazione_progetto(p["id"])
+        return _con_conteggi(p)
 
     @router.get("/api/progetti/{pid}")
     def leggi_progetto(pid: str):
@@ -55,7 +58,10 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
     @router.patch("/api/progetti/{pid}")
     def modifica_progetto(pid: str, r: RichiestaProgetto):
         kw = {"cartella_locale": r.cartella_locale} if "cartella_locale" in r.model_fields_set else {}
-        return _con_conteggi(_progetto(lambda: ctx.progetti.aggiorna(pid, r.nome, r.istruzioni, **kw)))
+        p = _progetto(lambda: ctx.progetti.aggiorna(pid, r.nome, r.istruzioni, **kw))
+        if p.get("cartella_locale") or p.get("file"):
+            ctx.accoda_compilazione_progetto(pid)
+        return _con_conteggi(p)
 
     @router.delete("/api/progetti/{pid}")
     def elimina_progetto(pid: str):
@@ -92,12 +98,15 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             dati = base64_file(corpo)
             nome = corpo["nome"]
         p, voce = await run_in_threadpool(_progetto, ctx.progetti.aggiungi_file, pid, nome, dati)
+        ctx.accoda_compilazione_progetto(pid)
         return {"progetto": _con_conteggi(p), "file": voce}
 
     @router.delete("/api/progetti/{pid}/file/{fid}")
     def rimuovi_file_progetto(pid: str, fid: str):
         try:
-            return _con_conteggi(ctx.progetti.rimuovi_file(pid, fid))
+            p = ctx.progetti.rimuovi_file(pid, fid)
+            ctx.accoda_compilazione_progetto(pid)
+            return _con_conteggi(p)
         except KeyError:
             raise HTTPException(404, "file o progetto inesistente")
 

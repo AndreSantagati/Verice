@@ -2,7 +2,7 @@
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
-from . import chat, conversazioni, grc, lavori, modelli, progetti, sistema
+from . import chat, conversazioni, epistemic, grc, lavori, modelli, progetti, sistema
 from ._contesto import ContestoApp
 
 
@@ -11,7 +11,7 @@ def registra_rotte(app: FastAPI, ctx: ContestoApp) -> None:
 
     Le singole `APIRoute` vengono aggiunte direttamente ad `app` (mantenendo `app.routes` piatto
     anche con FastAPI >= 0.168 dove `include_router` annida `_IncludedRouter`)."""
-    for modulo in (sistema, modelli, conversazioni, progetti, lavori, grc, chat):
+    for modulo in (sistema, modelli, conversazioni, progetti, lavori, grc, epistemic, chat):
         router = modulo.crea_router(ctx)
         for route in router.routes:
             if isinstance(route, APIRoute):

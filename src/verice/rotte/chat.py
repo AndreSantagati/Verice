@@ -94,6 +94,51 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             conv, vestito, srv.TETTO_STORIA_CHAT if vestito is None
             else max(vestito.manifest.get("num_ctx") or 0, precedente) or None,
             domanda=testo_utente)
+        epistemic_meta: dict | None = None
+        epistemic_addon = ""
+        pid_conv = conv.get("progetto_id")
+        if vestito is None and pid_conv and ctx.progetti.esiste(pid_conv):
+            try:
+                from .. import epistemic as EP
+                with EP.compile_project_tier0(ctx.dati, ctx.progetti, pid_conv) as ep_store:
+                    summary_ep = ep_store.summary()
+                    if summary_ep["documents"] > 0:
+                        built = EP.build_verified_context(
+                            ep_store, testo_utente or testo_effettivo, budget_chars=5500, top_k=10
+                        )
+                        if built["span_map"]:
+                            # If `progetto` already injected full prose text and there are no structured tables,
+                            # waivers, superseded docs, or coverage gaps, attach a compact citation anchor index
+                            # (~400 chars) instead of duplicating entire paragraphs in KV cache.
+                            has_structural = (
+                                summary_ep["tables"] > 0
+                                or summary_ep["superseded_documents"] > 0
+                                or summary_ep["xrefs"] > 0
+                                or summary_ep["coverage_gaps_unresolved"] > 0
+                            )
+                            if has_structural or not progetto:
+                                epistemic_addon = (
+                                    "\n\n## Epistemic Citation Index (cite [S#], [T#:r#], [F#] for factual claims)\n"
+                                    + built["context_text"]
+                                )
+                            else:
+                                anchors = [
+                                    f"- [{sid}] {m['filename']}"
+                                    + (f" · {m['section_path']}" if m.get("section_path") else "")
+                                    + (f" (p.{m['page_num']})" if m.get("page_num") else "")
+                                    for sid, m in list(built["span_map"].items())[:10]
+                                ]
+                                epistemic_addon = (
+                                    "\n\n## Epistemic Citation Anchors (cite [S#] when referencing project facts)\n"
+                                    + "\n".join(anchors)
+                                )
+                        epistemic_meta = {
+                            "project_id": pid_conv,
+                            "spans": built["span_map"],
+                            "coverage_receipt": built["coverage_receipt"],
+                        }
+            except Exception:  # noqa: BLE001 — epistemic enrichment must never fail normal chat
+                _log.debug("epistemic enrichment in chat skipped", exc_info=True)
         ctx.archivio.aggiungi(r.conversazione, "utente", testo_effettivo, modo=r.modo, **extra_utente)
         max_token = max(256, min(r.max_token, 16384))
         docker_ok = ctx.docker_stato()[0]
@@ -101,13 +146,13 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         avvisi_scheletro = list(avvisi_allegati) + avvisi_progetto
         opzioni: dict = {}
         if vestito is None:
-            prompt_chat = srv.PROMPT_CHAT + progetto
+            prompt_chat = srv.PROMPT_CHAT + progetto + epistemic_addon
             riassunto_iniziale = memoria_chat.leggi_riassunto(conv, len(storia_completa))
             prova = ctx.prove_avvio(motore).get(normalizza(modello)) or {}
             massima, fluida = prova.get("finestra_max"), prova.get("finestra_fluida")
             finestra_bersaglio = max(GRADINI_FINESTRA[0], precedente)
             if progetto:
-                fissi = stima_token_prudente([{"role": "system", "content": prompt_chat}])
+                fissi = stima_token_prudente([{"role": "system", "content": srv.PROMPT_CHAT + progetto}])
                 finestra_bersaglio = finestra_a_gradini(2 * fissi, min(max_token, MARGINE_RISPOSTA_CHAT),
                                                         finestra_bersaglio)
             piano = memoria_chat.piano_compressione(
@@ -245,6 +290,11 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                         if tipo == "fine" and avvisi_scheletro:
                             ev = dict(ev)
                             ev["avvisi"] = avvisi_scheletro + list(ev.get("avvisi") or [])
+                        if tipo == "fine" and epistemic_meta is not None:
+                            ev = dict(ev)
+                            det = dict(ev.get("dettagli") or {})
+                            det["epistemic"] = epistemic_meta
+                            ev["dettagli"] = det
                         if tipo == "fine" and vestito is not None and "artefatti" in ev:
                             ev = dict(ev)
                             salvati, scartati = ctx.artefatti.salva(r.conversazione, ev.pop("artefatti"))

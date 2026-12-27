@@ -246,10 +246,16 @@ class Progetti:
                 "aggiunto": adesso(),
             }
             self._scrivi(self._dir(pid) / "file" / f"{voce['id']}.txt", estratto["testo"])
+            est_low = os.path.splitext(estratto["nome"])[1].lower()
+            if est_low in allegati.ESTENSIONI_DOCUMENTI:
+                from . import epistemic
+                epistemic.save_project_raw_file(self.cartella.parent, pid, voce["id"], estratto["nome"], dati)
             p["file"] = altri + [voce]
             self._salva(p)
             if vecchio is not None:
                 (self._dir(pid) / "file" / f"{vecchio['id']}.txt").unlink(missing_ok=True)
+                for old_raw in (self._dir(pid) / "raw").glob(f"{vecchio['id']}.*"):
+                    old_raw.unlink(missing_ok=True)
             return p, voce
 
     def rimuovi_file(self, pid: str, fid: str) -> dict:
@@ -262,6 +268,10 @@ class Progetti:
             p["file"] = [f for f in p["file"] if f["id"] != fid]
             self._salva(p)
             (self._dir(pid) / "file" / f"{fid}.txt").unlink(missing_ok=True)
+            raw_dir = self._dir(pid) / "raw"
+            if raw_dir.is_dir():
+                for old_raw in raw_dir.glob(f"{fid}.*"):
+                    old_raw.unlink(missing_ok=True)
             return p
 
     def testo_file(self, pid: str, fid: str) -> str:

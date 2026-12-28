@@ -1151,27 +1151,7 @@ def esegui_verifica_affermazioni(
         EP.finalize_compilation(registro)
 
     for aff in estr_a["affermazioni"]:
-        ris_giudice = None
-        if registro is not None and not stessa_sorgente and not aff.get("da_verificare_visivo"):
-            retrieved = EP.lookup_entity(registro, aff["testo"], include_superseded=False, follow_waivers=True, top_k=5)
-            inv = EP.evaluate_deterministic_invariants(aff["testo"], retrieved)
-            if inv is not None:
-                u_ref = mappa_span_unita.get(inv["evidence_span_id"], {})
-                esito_map = "supportata" if inv["verdict"] == EP.VERDICT_VERIFIED else "contraddetta"
-                ris_giudice = {
-                    "esito": esito_map,
-                    "metodo": "python",
-                    "confidenza": "deterministica",
-                    "id_fonte": str(u_ref.get("id_blocco") or inv["evidence_span_id"]),
-                    "file_fonte": str(u_ref.get("file") or inv["evidence_filename"]),
-                    "riga_fonte": str(u_ref.get("riga_originale") or inv["evidence_verbatim"]),
-                    "valore_affermato": "",
-                    "valore_fonte": inv["evidence_verbatim"][:240],
-                    "motivazione": inv["reasoning"],
-                    "da_verificare_visivo": False,
-                    "tracce": [],
-                }
-        evidenze = [] if ris_giudice is not None else recupera_evidenze_per_affermazione(
+        evidenze = recupera_evidenze_per_affermazione(
             aff,
             unita_b,
             funzione_embedding=funzione_embedding,
@@ -1181,8 +1161,35 @@ def esegui_verifica_affermazioni(
             stessa_sorgente=stessa_sorgente,
         )
 
-        # 1. Prova sempre il Livello 1 deterministico in Python (costo 0 LLM)
-        ris_py = ris_giudice or _confronto_deterministico_python(aff, evidenze)
+        # 1. Prova sempre il Livello 1 deterministico in Python (costo 0 LLM):
+        # prima il confronto cella-per-cella (che preserva valore_affermato/valore_fonte esatti),
+        # poi il Giudice Epistemico Universale (unità cross-famiglia, revisioni e deroghe).
+        ris_py = _confronto_deterministico_python(aff, evidenze)
+        ris_giudice = None
+        if ris_py is None and registro is not None and not stessa_sorgente and not aff.get("da_verificare_visivo"):
+            retrieved = EP.lookup_entity(registro, aff["testo"], include_superseded=False, follow_waivers=True, top_k=5)
+            inv = EP.evaluate_deterministic_invariants(aff["testo"], retrieved)
+            if inv is not None:
+                u_ref = mappa_span_unita.get(inv["evidence_span_id"], {})
+                esito_map = "supportata" if inv["verdict"] == EP.VERDICT_VERIFIED else "contraddetta"
+                tipi_aff = estrai_valori_tipizzati(aff.get("testo") or "")
+                tipi_ev = estrai_valori_tipizzati(inv["evidence_verbatim"])
+                val_aff = tipi_aff[0]["raw"] if len(tipi_aff) == 1 else ""
+                val_ev = tipi_ev[0]["raw"] if len(tipi_ev) == 1 else inv["evidence_verbatim"][:240]
+                ris_giudice = {
+                    "esito": esito_map,
+                    "metodo": "python",
+                    "confidenza": "deterministica",
+                    "id_fonte": str(u_ref.get("id_blocco") or inv["evidence_span_id"]),
+                    "file_fonte": str(u_ref.get("file") or inv["evidence_filename"]),
+                    "riga_fonte": str(u_ref.get("riga_originale") or inv["evidence_verbatim"]),
+                    "valore_affermato": val_aff,
+                    "valore_fonte": val_ev,
+                    "motivazione": inv["reasoning"],
+                    "da_verificare_visivo": False,
+                    "tracce": [],
+                }
+                ris_py = ris_giudice
         if ris_py is not None:
             verificate_python += 1
             verificate_giudice += ris_giudice is not None

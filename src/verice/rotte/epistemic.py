@@ -8,15 +8,15 @@ from pathlib import Path
 from typing import Optional
 
 import anyio
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import epistemic as EP
 from .. import export_workpaper as EW
-from .. import i18n
-from ._contesto import ContestoApp, SceltaModello
+from .. import i18n, mcp_server
+from ._contesto import ContestoApp, SceltaModello, corpo_json
 
 
 class RichiestaSQL(BaseModel):
@@ -390,5 +390,15 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                 "Content-Disposition": f'attachment; filename="{slug}_workpaper.{fmt}"',
             },
         )
+
+    mcp_dispatcher = mcp_server.VericeMCPDispatcher(data_dir=ctx.dati, progetti=ctx.progetti)
+
+    @router.post("/api/mcp")
+    async def epistemic_mcp_http(request: Request):
+        payload = await corpo_json(request, 2 * 1024 * 1024, "Invalid JSON-RPC payload.")
+        resp = await run_in_threadpool(mcp_dispatcher.handle_jsonrpc, payload)
+        if resp is None:
+            return Response(status_code=202)
+        return JSONResponse(resp, headers={"Cache-Control": "no-store"})
 
     return router

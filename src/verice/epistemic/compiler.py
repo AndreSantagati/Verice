@@ -675,9 +675,9 @@ def compile_folder_tier0(store: EpistemicStore, folder_path: str | Path) -> dict
     skipped = 0
 
     for item in scan["file"]:
-        rel = item["nome_relativo"]
+        rel = str(item.get("rel") or item.get("nome_relativo") or "")
         abs_path = Path(item["percorso"])
-        mtime = float(item["mtime"])
+        mtime = float(item["mtime_ns"]) / 1e9 if "mtime_ns" in item else float(item["mtime"])
         did = "dir_" + hashlib.sha256(rel.encode("utf-8")).hexdigest()[:16]
         active_doc_ids.add(did)
 

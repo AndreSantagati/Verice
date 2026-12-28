@@ -323,8 +323,10 @@ def ferma_server(server, motivo: str, stampa=print) -> None:
 
 
 def main(argv=None):
-    a = argparse.ArgumentParser(prog="verice", description="Verice, assistente locale")
+    a = argparse.ArgumentParser(prog="verice", description="Verice, local epistemic verification workbench")
     a.add_argument("--porta", type=int, default=7870)
+    a.add_argument("--mcp", action="store_true",
+                   help="run local Model Context Protocol (MCP) server over stdio and exit")
     apertura = a.add_mutually_exclusive_group()
     apertura.add_argument("--browser", action="store_true",
                           help="apri in una scheda del browser predefinito invece che in una finestra dedicata")
@@ -333,6 +335,9 @@ def main(argv=None):
     a.add_argument("--resta-aperto", action="store_true",
                    help="resta acceso anche dopo la chiusura della finestra dedicata (Ctrl+C per fermare)")
     args = a.parse_args(argv)
+    if args.mcp:
+        from . import mcp_server
+        return mcp_server.run_stdio_server()
     porta = porta_libera(args.porta)
     url = f"http://{HOST}:{porta}"
     print(f"Verice su {url}  (Ctrl+C per fermare)")

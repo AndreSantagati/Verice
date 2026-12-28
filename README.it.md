@@ -2,34 +2,58 @@
 
 # Verice
 
-Verice analizza in locale documenti riservati e rischio, in modo verificabile. Gira tutto sul
-tuo computer: l'app ascolta solo su `127.0.0.1` e parla solo con motori di modelli sulla stessa
-macchina (Ollama, LM Studio, `llama-server`). Le parti che non si affidano a un modello le fanno
-controlli deterministici in Python: citazioni, calcoli, percorsi dei file, punteggi.
+Verice è un banco di verifica epistemica e server MCP locale per documenti riservati, audit GRC e
+vulnerability assessment. Gira interamente sul tuo computer: l'app ascolta solo su `127.0.0.1` e
+parla solo con motori di modelli sulla stessa macchina (Ollama, LM Studio, `llama-server`). Invece
+di chiedere a un modello piccolo di leggere file grezzi, Verice compila lo spazio di lavoro in un
+archivio epistemico SQLite locale (`epistemic.sqlite`) ed esegue in Python controlli deterministici
+su tabelle, revisioni, deroghe, mascheramento dei segreti, lacune di copertura e matrici di rischio.
 
-Si parte con Chat, Progetti e il rapporto di rischio sui tuoi documenti. Gli strumenti per il
-codice e per la sicurezza sono sperimentali e spenti: si accendono da «Pacchetti».
+Trovi subito Chat e Progetti verificati con Ispettore delle Fonti a doppio pannello, Rapporto di
+rischio GRC, Vulnerability Scanner, esportazione di carte di lavoro `.xlsx`/`.docx`/`.md` e server
+MCP locale.
 
-Verificabile vuol dire che puoi risalire alla frase del documento, non che il modello abbia
-ragione: il giudizio finale resta a una persona.
+Verificabile vuol dire che ogni affermazione rimanda a un passaggio, riga di tabella o rilievo
+(`[S1]`, `[T1:r12]`, `[F1]`) e le parti non lette emergono in modo esplicito come
+`COVERAGE_UNKNOWN`: il giudizio finale resta sempre a una persona.
 
-Versione v0.2.0. L'interfaccia è in italiano.
+Versione v0.3.0. Interfaccia bilingue: inglese predefinito, con piena parità in italiano (`EN` / `IT`).
 
 ## Cos'è
 
 - **Solo locale e loopback.** Il server ascolta su `127.0.0.1`; gli URL dei modelli che non
   sono loopback vengono rifiutati nel codice; i client HTTP usano `trust_env=False`, così un
-  proxy di sistema non può deviare il traffico. Niente telemetria, niente CDN: ogni risorsa
-  della pagina è nella repository.
+  proxy di sistema non può deviare il traffico. Gli archivi SQLite e i file grezzi salvati usano
+  permessi `0o600`. Niente telemetria, niente CDN: ogni risorsa della pagina è nella repository.
+- **Compilatore epistemico SQLite a due livelli.** Il Tier-0 gira in Python con `0` chiamate al
+  modello: indicizza i passaggi con coordinate PDF, materializza intere tabelle `.xlsx` e `.csv`
+  (fino a 50.000 righe per foglio) in tabelle SQLite interrogabili, risolve le catene di revisione
+  (`Rev 1` vs `Rev 2`), collega i riferimenti a deroghe, maschera i segreti prima del salvataggio
+  e registra le lacune di copertura (come le pagine scansionate prive di OCR). Il Tier-1 esegue su
+  richiesta estrazioni atomiche (`< 500` token) sul modello locale con filtro letterale e numerico.
+- **Falsificazione prima della fiducia.** Le affermazioni passano da una catena a 3 stadi: il
+  Registro Epistemico Umano permanente del progetto, un Giudice deterministico su invarianti e SQL
+  (normalizzazione delle unità, superamento delle revisioni, deroghe, copertura) e, solo per le
+  parafrasi aperte, un controllo Accusa/Difesa sul modello locale.
 - **Internet solo su richiesta.** Il catalogo pubblico dei modelli e la ricerca su Hugging
   Face sono spenti in partenza; funzionano solo dopo che li accendi e fai clic.
-- **Controlli nel codice, giudizio al modello.** Le citazioni le inserisce il codice dalle
-  frasi numerate, i livelli di rischio si calcolano dalle matrici della metodologia, i
-  percorsi dei file si confrontano con l'albero vero prima di mostrare qualunque cosa.
-- **Strumenti come plugin.** Ogni strumento è una cartella con un `manifest.json` e un
-  `plugin.py` (vedi [docs/GUIDA.md](docs/GUIDA.md)).
+- **Strumenti come plugin.** Gli strumenti di dominio vivono in cartelle con un `manifest.json` e
+  un `plugin.py` (vedi [docs/GUIDA.md](docs/GUIDA.md)).
 
 ## Che cosa trovi di serie
+
+**Banco epistemico a doppio pannello (Chat e Progetti)**
+- Pannello sinistro: Chat verificata con ricevuta di copertura in tempo reale, badge di citazione
+  cliccabili (`[S1]`, `[T1:r12]`, `[F1]`), compressione scorrevole delle conversazioni lunghe,
+  finestra di contesto a gradini (`num_ctx` 8k, 16k, 32k su Ollama) e interruttore Ragionamento.
+- Pannello destro (Ispettore delle Fonti): anteprima PDF renderizzata con riquadro SVG sul
+  passaggio citato, vista sulle tabelle SQLite materializzate + Esploratore SQL in sola lettura,
+  pannello di Audit di Falsificazione con triage a 1 clic (`Conferma` / `Scarta` salvati nel
+  Registro Umano), OCR locale facoltativo per le pagine scansionate ed esportazione a 1 clic delle
+  carte di lavoro (`.xlsx`, `.docx`, `.md`).
+- Progetti: collega una cartella locale in sola lettura rigorosa o carica `.pdf` (anche norme
+  cifrate AES con sola password proprietario), `.docx`, `.xlsx`, `.csv`, `.md`, codice e report di
+  scanner, con compilazione incrementale su `mtime`/SHA-256, grafo documentale e recupero BM25.
 
 **Documenti: rapporto di rischio GRC**
 - Quattro metodologie integrate: `nist_800_30`, `iso_27005`, `owasp_risk`,
@@ -37,75 +61,50 @@ Versione v0.2.0. L'interfaccia è in italiano.
 - Metodologie con matrice di rischio e senza (verifiche di conformità sul modello di GDPR,
   EU AI Act o NIS2).
 - Un assistente guidato crea una nuova metodologia da un file PDF, DOCX o MD, o da un testo.
-- Esecuzione a fasi, e una modalità di revisione per una bozza già scritta.
+- Esecuzione a fasi e revisione di bozze appoggiate al Motore di Falsificazione Epistemica.
 
-**Chat e Progetti**
-- Compressione scorrevole delle conversazioni lunghe; finestra di contesto a gradini
-  (`num_ctx` 8k, 16k, 32k, solo Ollama); interruttore Ragionamento per i modelli che lo
-  supportano.
-- Allegati rapidi, anche PDF cifrati con la sola password del proprietario (spesso AES,
-  frequente nelle norme pubblicate); immagini per i modelli vision.
-- Progetti: una cartella locale letta in sola lettura, con grafo documentale (indici dei
-  documenti), recupero BM25 ed espansione di un passo lungo il grafo.
+**Vulnerability Scanner**
+- Regole deterministiche e controlli AST Python su codice, configurazioni e report di strumenti
+  (`nmap`, `bandit`, `semgrep`, `trivy`), in streaming fino a 2.000 file dentro un grafo locale
+  SQLite (Evidence & Asset Graph) con ricevute SHA-256 mascherate, deduplica cross-motore e catene
+  di rischio multi-hop.
+- Motori locali offline opzionali (`bandit`, `semgrep`, `trivy`) solo su richiesta esplicita, più
+  sintesi su Valid-Set JSON Schema e console integrata del grafo delle evidenze.
 
 **Registro chiamate IA locale** (solo Modalità avanzata)
 - Archivio SQLite con un massimo di 500 chiamate che salva solo metadati mascherati, hash
   SHA-256 del prompt, token, velocità e stato schema/confidenza, mai il testo completo di
   prompt o risposte.
 
-## Pacchetti sperimentali, spenti di serie
+## Server MCP locale e CLI per corpus esterni
 
-Si accendono e si spengono dal pulsante «Pacchetti», in fondo alla barra laterale, con effetto
-subito e senza riavvio. Con un pacchetto spento i suoi strumenti non compaiono e il server si
-rifiuta di farli lavorare. Le loro conversazioni vecchie restano: puoi leggerle e scaricarne i
-file, e continuarle dopo aver riacceso il pacchetto.
+Verice espone l'archivio epistemico SQLite e il motore di falsificazione tramite Model Context
+Protocol (`JSON-RPC 2.0` su `stdio` e `POST /api/mcp` in loopback) con 6 strumenti in sola
+lettura/progetto (`verice_list_workspaces`, `verice_compile_folder`, `verice_query_sql`,
+`verice_lookup_evidence`, `verice_verify_claims`, `verice_record_judgment`), più una CLI di
+benchmark zero-leak per dischi esterni che emette solo metriche aggregate e hash SHA-256:
 
-**Pacchetto Sicurezza (sperimentale)**
-
-Usalo solo su sistemi tuoi o con un'autorizzazione scritta. Può non vedere problemi veri e
-segnalarne di inesistenti.
-- AI Pentester: attacchi controllati a un modello locale o al tuo prompt di sistema, con
-  prove sugli agenti (strumenti dirottati), conversazioni multi-turno con arresto anticipato
-  e sonde personalizzate con mutazioni a omoglifi e codici canary.
-- Vulnerability Scanner: regole fisse e controlli AST Python su codice, configurazioni e report
-  di altri strumenti (`nmap`, `bandit`, `semgrep`, `trivy`), in streaming fino a 2.000 file. I
-  rilievi entrano in un grafo locale SQLite (Evidence & Asset Graph) con ricevute SHA-256
-  mascherate, deduplica cross-motore e correlatore multi-hop (che distingue legami osservati e
-  ipotesi). I motori locali opzionali (`bandit`, `semgrep`, `trivy`) girano offline solo su
-  richiesta (opzione UI o direttiva `MOTORI:`). In modalità *Con IA*, la sintesi usa decodifica
-  vincolata a Valid-Set JSON Schema + Sketch deterministico, esplorabile nella console integrata
-  «Grafo & Ricevute».
-- Penetration Tester: pianificare, verificare e documentare un test autorizzato su web,
-  rete o API, partendo dalle evidenze che incolli.
-
-**Pacchetto Sviluppo (sperimentale)**
-
-Contiene uno strumento solo, il Programmatore. Con questo pacchetto acceso anche la calibrazione
-locale dei modelli esegue sul tuo computer una breve funzione scritta dal modello, in un processo
-separato ma senza Docker; con il pacchetto spento quella prova si salta.
-- Legge in streaming fino a 2.000 file di una repository, costruisce un grafo AST/import e
-  segnala i percorsi di file e i numeri di riga citati nella risposta che nella repository
-  non esistono.
-- Propone le modifiche in una `proposta.patch` in sola lettura: i file Python si controllano
-  con `ast.parse()` e la patch passa da un revisore critico.
-- Sandbox Docker facoltativa per eseguire i test generati.
+```
+python -m verice --mcp
+python -m verice.bench --corpus /Volumes/T7/audit_corpus --out report.json
+```
 
 ## Cosa aspettarsi dal tuo computer
 
 | Uso | Con scheda video da 16 GB o Mac con 24 GB | Solo processore, 16 GB di RAM |
 |---|---|---|
+| Tier-0 epistemico e SQL | Istantaneo (`< 2 s`, 0 chiamate al modello) | Istantaneo (`< 2 s`, 0 chiamate al modello) |
 | Rapporto di rischio | Sì: 7-10 minuti con Gemma 4 26B | In differita: circa 55 minuti con Gemma 4 E4B |
-| Chat | Sì | Sì, se breve: i modelli piccoli consigliati scrivono 10-24 token al secondo |
-| Estrazione di dati | Da controllare | Solo una proposta, sempre da confermare |
-| Codice (pacchetto Sviluppo) | Sperimentale | Sperimentale: non farci affidamento con i modelli piccoli |
+| Chat e falsificazione | Sì | Sì, se breve: i modelli piccoli consigliati scrivono 10-24 token al secondo |
+| Estrazione non strutturata | Da controllare | Solo una proposta, sempre da confermare |
 
 Da dove vengono questi numeri:
+- Compilazione Tier-0: misurata sugli 8 spazi di lavoro multi-formato del benchmark v0.3 qui sotto
+  (`~2,0 s` totali tra PDF, XLSX da 1.200 righe, DOCX e report JSON/XML).
 - Rapporto: tre prove su RTX 5080, una su Mac M5 Pro e una sul solo processore, di un PC fisso
   limitato a 8 thread: un portatile può metterci di più. Gemma 4 E4B sul processore ha
   rispettato 6 criteri di qualità su 8, il 26B 7 o 8. I file di risultato non sono pubblicati.
-- Chat: la velocità viene dalla Fase 1, qui sotto. La qualità delle risposte non è misurata.
-- Codice: su RTX 5080 il modello da 26B ha superato 21, 0 e 15 test su 25 in tre tentativi
-  sullo stesso compito, e non ha risolto gli altri quattro. Nemmeno questi file sono pubblicati.
+- Chat: la velocità viene dalla Fase 1, qui sotto.
 
 ## Avvio rapido
 
@@ -133,15 +132,34 @@ Flag principali (dopo il nome del lanciatore, per esempio `./avvia_verice.sh --b
 - `--browser`: apre in una scheda del browser predefinito invece che nella finestra dedicata;
 - `--no-browser`: non apre nulla, stampa solo l'indirizzo;
 - `--resta-aperto`: resta acceso anche dopo la chiusura della finestra dedicata (Ctrl+C per
-  fermarlo).
+  fermarlo);
+- `--mcp`: avvia il server MCP locale su `stdio` senza aprire finestre.
+
+## Valutazione epistemica v0.3: corpus multi-formato
+
+Valutazione riproducibile (`scripts/benchmark_reali.py --deterministic-only`) su 8 spazi di lavoro
+multi-formato (4 in inglese + 4 in italiano: `.pdf` con allegati scansionati senza OCR, inventari
+`.xlsx` da 1.100–1.200 righe, policy `.docx` `Rev 1` vs `Rev 2` con tabelle di deroga e report
+`.nmap`, Trivy e Bandit) per un totale di 17 verifiche etichettate:
+
+| Braccio | Accuratezza esatta verdetti | Recall conflitti | Falsi positivi su frasi valide |
+|---|---:|---:|---:|
+| Chunk-RAG piatto (tetto 500 righe) | 7/17 (41,2%) | 62,5% | 62,5% |
+| **Verice v0.3 (Tier-0 + Giudice)** | **17/17 (100,0%)** | **100,0%** | **0,0%** |
+
+- Verice v0.3 vince su 10 verifiche con 0 sconfitte rispetto al chunking piatto a 500 righe (sign
+  test esatto bilaterale `p = 0,0020`), risolvendo le righe 950–1.140 via SQLite, superando le
+  clausole `Rev 1`, collegando le deroghe attive ed emettendo `COVERAGE_UNKNOWN` sugli allegati
+  scansionati privi di OCR.
+- Specifica del corpus e protocollo: [docs/misure/reali/readme.md](docs/misure/reali/readme.md).
 
 ## Fotografia v0.1: numeri misurati
 
 Misurati il 2026-12-13 su un MacBook Pro, una esecuzione ciascuno (analisi in sola lettura
-di una repository vera, con strumenti che ora stanno nei pacchetti sperimentali):
+di una repository vera; il pacchetto Programmatore è stato archiviato dopo la `v0.2.0`):
 - Vulnerability Scanner: 2.000 file (40 MB) letti in 5,9 s; picco delle allocazioni Python
   13 MiB (tracemalloc).
-- Analisi della repository (Programmatore): 502 file in 3,3 s; picco delle allocazioni
+- Analisi della repository (Programmatore archiviato): 502 file in 3,3 s; picco delle allocazioni
   Python 19 MiB.
 
 Gestione della memoria provata su:
@@ -150,12 +168,12 @@ Gestione della memoria provata su:
   budget si calcola con una regola, 24 GiB meno il 45%, cioè ~13,20 GiB, per lasciare spazio
   al sistema e alle altre app.
 
-Test: 2.600+ test automatici (2.602 contati con pytest), compresi 69 test dell'interfaccia su
-Chromium headless e i test anti-leak che scansionano i file pubblici.
+Test: 2.400+ test automatici in pytest dopo la rimozione dei pacchetti archiviati, compresi i test
+UI su Chromium headless per il banco a doppio pannello e i test anti-leak su ogni file pubblico.
 
 ## Benchmark A/B sicurezza: modello nudo vs Verice
 
-Misura il Vulnerability Scanner, che ora sta nel pacchetto sperimentale Sicurezza.
+Misura il Vulnerability Scanner integrato.
 
 Confronto cieco del 2026-12-17 su Ollama locale (`temperatura = 0.0`, Apple M5 Pro 24 GB) su 8
 nuovi casi sintetici (SQLi vs placeholder SQLite, RCE + segreto generato a runtime, path
@@ -213,14 +231,16 @@ Rapporto completo: [t1.md](docs/misure/fase1_risultati/t1.md). Soglie e metodo:
 
 - I modelli locali sbagliano, anche quelli da 9B–26B e di più quelli piccoli: ogni risultato
   va comunque rivisto da una persona.
-- Niente OCR: i PDF scansionati senza livello di testo non si leggono.
+- I PDF scansionati privi di livello di testo sono segnalati come `COVERAGE_UNKNOWN` di serie;
+  l'OCR locale su richiesta richiede un modello vision locale in Ollama o l'eseguibile locale
+  `tesseract`.
 - Le metodologie ISO, OWASP e DO sono basi da adattare al tuo contesto normativo, non
   implementazioni certificate.
 - La finestra dedicata richiede un browser Chromium locale; senza, Verice ripiega sul
   browser di sistema.
-- I pacchetti Sicurezza e Sviluppo sono sperimentali: per questo sono spenti di serie.
-- Docker serve solo a eseguire i test nel Programmatore (pacchetto Sviluppo); finché quel
-  pacchetto è spento Verice non lo cerca nemmeno.
+- I pacchetti sperimentali Programmatore, AI Pentester e Penetration Tester della `v0.2.0` sono
+  stati archiviati nella `v0.3.0` per concentrare Verice sulla verifica epistemica (restano
+  disponibili al tag git `v0.2.0`).
 
 ## Documentazione e licenza
 

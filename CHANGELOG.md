@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.3.0
+
+### Harness 3.0: Epistemic SQLite Compiler & Falsification Engine
+- Added a Two-Tier Progressive Epistemic Compiler (`src/verice/epistemic/`) creating a local `0o600` SQLite store (`epistemic.sqlite`) per workspace:
+  - **Tier-0 (`< 2 s`, 0 LLM calls):** Coordinate-preserving PDF span indexing (`pymupdf` + `pdfplumber`), full `.xlsx` (`openpyxl`) and `.csv` SQLite table materialization up to 50,000 rows per sheet (removing the old 500-row cap), structured `.docx` heading/table extraction (`python-docx`), document revision supersession (`Rev 1` vs `Rev 2`), cross-reference & waiver graph extraction, mandatory secret masking prior to storage, scanned-page coverage gap tracking, and Nmap/Trivy/Semgrep/Bandit security report correlation.
+  - **Tier-1 (on-demand & idle background queue):** Bounded (`< 500`-token) atomic JSON-schema claim extraction with a deterministic verbatim/numeric commit gate, plus opt-in Local OCR for scanned PDF pages via local Ollama vision models or local `tesseract` (`shell=False`).
+- Replaced the legacy heuristic table judge with a 3-stage **Epistemic Falsification Pipeline** (`VERIFIED`, `CONFIRMED_CONFLICT`, `COVERAGE_UNKNOWN`):
+  1. Workspace-persistent **Human Epistemic Ledger** (`confirm_conflict`, `dismiss_false_positive`, `pin_equivalence`).
+  2. Deterministic **Invariant & Read-Only SQL Judge** (unit canonicalization across hours/days/months, revision supersession, waiver joins, coverage-gap gating).
+  3. Bounded **Prosecutor → Adversarial Defender** loop on the local LLM for unresolved prose paraphrases.
+
+### Bilingual Split-Pane Workbench & Audit Workpaper Export
+- Full bilingual support (`src/verice/i18n.py`, `src/verice/static/verice_i18n.js`): **English (`en`) by default** with 1-click **Italian (`it`) parity** across UI, prompts, falsification receipts, exports and MCP tools.
+- Added the right-hand **Source Inspector** (`#inspector-pane`, `verice_inspector.js`) alongside Chat & Projects: clickable `[S#]` / `[T#:r#]` / `[F#]` citation pills, live Coverage Receipt pill, rendered PDF page PNG with exact SVG bounding-box highlight, materialized SQLite table focus + sandboxed Read-Only SQL Explorer (`sqlite3.Connection.set_authorizer`), interactive Falsification Audit triage, and 1-click **Audit Workpaper Export** (`src/verice/export_workpaper.py`) in `.xlsx`, `.docx` and `.md`.
+
+### Built-in Local MCP Server & Zero-Leak Evaluation Harness
+- Added a pure-stdlib Model Context Protocol server (`python -m verice --mcp` over `stdio` and loopback `POST /api/mcp` in `src/verice/mcp_server.py`) exposing 6 tools: `verice_list_workspaces`, `verice_compile_folder`, `verice_query_sql`, `verice_lookup_evidence`, `verice_verify_claims` and `verice_record_judgment`.
+- Added a reproducible public multi-format EN+IT benchmark (`docs/misure/reali/corpus_pubblico.json`, `scripts/benchmark_reali.py` — `17/17` exact verdict accuracy vs `7/17` for 500-row flat chunk-RAG, `p = 0.0020`) and a zero-leak external-corpus CLI (`python -m verice.bench --corpus /Volumes/T7/...`) emitting only aggregate metrics and SHA-256 hashes.
+
+### Scope Focus & Archived Experimental Packs
+- Enabled GRC Risk Report and Vulnerability Scanner out of the box without `"Pacchetti"` gating, and disabled host-side generated-code execution during model calibration.
+- Archived the experimental `codice` (Programmer), `ai_pentester` and `pentester` plugins and legacy synthetic calibration/catalogue generators to focus on epistemic verification (preserved at git tag `v0.2.0`).
+
 ## v0.2.0
 
 ### Changed if you already use Verice

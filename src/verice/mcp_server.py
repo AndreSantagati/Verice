@@ -1,0 +1,528 @@
+"""Built-in Local Model Context Protocol (MCP) Server for Verice v0.3.
+
+Exposes Verice's Epistemic SQLite Compiler, Authorizer-Sandboxed Read-Only SQL, Multi-Hop
+Evidence Lookup, Deterministic Invariant + Falsification Verifier, and Human Epistemic Ledger
+over standard JSON-RPC 2.0:
+- `stdio` transport (`python -m verice --mcp` or `python -m verice.mcp_server`) for Claude Desktop,
+  LM Studio, Cursor, OpenCode, and local CLI agents (supports both newline-delimited JSON-RPC and
+  `Content-Length` framed streams).
+- Loopback HTTP JSON-RPC (`POST /api/mcp` on `127.0.0.1` with `X-Verice: 1`).
+
+Pure Python 3.11+ stdlib + core `verice` modules. Zero imports from `verice.vestiti`.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+from typing import Any, BinaryIO
+
+from . import VERSIONE
+from . import epistemic as EP
+from . import i18n, motori
+from .impostazioni import Impostazioni
+from .locale import cartella_dati
+from .progetti import ErroreProgetto, Progetti
+
+SUPPORTED_MCP_VERSIONS = ("2025-03-26", "2024-11-05")
+DEFAULT_MCP_VERSION = "2024-11-05"
+
+MCP_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "verice_list_workspaces",
+        "description": (
+            "List local Verice Project workspaces and their compiled epistemic.sqlite summaries "
+            "(active/superseded documents, materialized SQL tables, spans, waivers, coverage gaps)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "verice_compile_folder",
+        "description": (
+            "Compile a read-only local folder (PDFs, 50k-row XLSX/CSV spreadsheets, revisioned DOCX, "
+            "Markdown, Nmap/Trivy/Semgrep/Bandit reports) into a Verice Project workspace's "
+            "epistemic.sqlite (<2s Tier-0, 0 LLM calls, automatic secret masking)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "folder_path": {
+                    "type": "string",
+                    "description": "Absolute local directory path to index in read-only mode.",
+                },
+                "workspace_name": {
+                    "type": "string",
+                    "description": "Optional human-readable workspace name (created or reused).",
+                },
+                "project_id": {
+                    "type": "string",
+                    "description": "Optional existing project_id to re-compile.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "verice_query_sql",
+        "description": (
+            "Execute an authorizer-sandboxed, read-only SQLite SELECT query (500ms timeout) over a "
+            "workspace's epistemic.sqlite (tables: documents, spans, tables_meta, tbl_t1..tbl_tN, "
+            "claims, xrefs, coverage_gaps, human_ledger)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target Verice project_id."},
+                "sql": {"type": "string", "description": "Single read-only SELECT or WITH ... SELECT query."},
+                "max_rows": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+            },
+            "required": ["project_id", "sql"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "verice_lookup_evidence",
+        "description": (
+            "Retrieve secret-masked verbatim evidence spans ([S#], [T#:r#], [F#]) with 1-hop joined "
+            "waivers/exceptions, revision currency, or a window of materialized spreadsheet rows."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target Verice project_id."},
+                "query": {"type": "string", "description": "Entity code (e.g. IR-01, AST-0950, CVE-...) or FTS query."},
+                "span_id": {"type": "string", "description": "Optional exact span ID (e.g. S12, T1:r4, F2) to inspect."},
+                "table_id": {"type": "string", "description": "Optional table ID (e.g. T1) to inspect rows."},
+                "focus_row": {"type": "integer", "minimum": 1, "description": "Optional 1-indexed row focus for table_id."},
+                "include_superseded": {"type": "boolean", "default": False},
+                "top_k": {"type": "integer", "minimum": 1, "maximum": 30, "default": 8},
+            },
+            "required": ["project_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "verice_verify_claims",
+        "description": (
+            "Verify a draft paragraph, compliance checklist, or explicit array of claims against "
+            "active compiled evidence, returning tri-state verdicts (VERIFIED, CONFIRMED_CONFLICT, "
+            "COVERAGE_UNKNOWN) with exact [S#]/[T#:r#] citations and coverage disclosures."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target Verice project_id."},
+                "draft_text": {"type": "string", "description": "Draft report, checklist, or Markdown table to audit."},
+                "claims": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional explicit list of atomic claims (used instead of splitting draft_text).",
+                },
+                "use_local_llm": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, escalate ambiguous prose claims to local Prosecutor -> Defender.",
+                },
+                "model": {"type": "string", "description": "Optional local model tag when use_local_llm is true."},
+            },
+            "required": ["project_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "verice_record_judgment",
+        "description": (
+            "Record an analyst judgment (confirm_conflict, dismiss_false_positive, pin_equivalence) "
+            "in the workspace's persistent Human Epistemic Ledger so future audits apply it automatically."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target Verice project_id."},
+                "action": {
+                    "type": "string",
+                    "enum": ["confirm_conflict", "dismiss_false_positive", "pin_equivalence"],
+                },
+                "fingerprint": {"type": "string", "description": "Optional precomputed claim+span fingerprint."},
+                "claim": {"type": "string", "description": "Claim text (used to compute fingerprint if omitted)."},
+                "span_id": {"type": "string", "description": "Cited span ID (e.g. S2 or T1:r4)."},
+                "note": {"type": "string", "default": ""},
+            },
+            "required": ["project_id", "action"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+
+class VericeMCPDispatcher:
+    """Stateless JSON-RPC 2.0 MCP handler backed by a local Verice data directory."""
+
+    def __init__(self, data_dir: Path | None = None, *, progetti: Progetti | None = None):
+        self.data_dir = Path(data_dir) if data_dir is not None else cartella_dati()
+        self.progetti = progetti if progetti is not None else Progetti(self.data_dir)
+        self.impostazioni = Impostazioni(self.data_dir)
+
+    def _open_workspace(self, pid: str) -> EP.EpistemicStore:
+        clean_pid = str(pid or "").strip()
+        if not clean_pid or not self.progetti.esiste(clean_pid):
+            raise KeyError(f"Workspace project_id {clean_pid!r} not found.")
+        return EP.compile_project_tier0(self.data_dir, self.progetti, clean_pid)
+
+    def call_tool(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
+        args = dict(arguments or {})
+
+        if name == "verice_list_workspaces":
+            workspaces = []
+            for p in self.progetti.elenco():
+                pid = p["id"]
+                db_file = EP.project_epistemic_path(self.data_dir, pid)
+                summary = None
+                if db_file.is_file():
+                    with EP.EpistemicStore(db_file) as st:
+                        summary = st.summary()
+                workspaces.append({
+                    "project_id": pid,
+                    "name": p.get("nome", ""),
+                    "local_folder": p.get("cartella_locale"),
+                    "uploaded_files": len(p.get("file") or ()),
+                    "compiled": summary is not None,
+                    "summary": summary,
+                })
+            return {"workspaces": workspaces}
+
+        if name == "verice_compile_folder":
+            pid = str(args.get("project_id") or "").strip()
+            folder = str(args.get("folder_path") or "").strip()
+            ws_name = str(args.get("workspace_name") or "").strip()
+
+            if pid:
+                if not self.progetti.esiste(pid):
+                    raise KeyError(f"Workspace project_id {pid!r} not found.")
+                if folder:
+                    proj = self.progetti.leggi(pid)
+                    self.progetti.aggiorna(pid, proj["nome"], proj.get("istruzioni", ""), cartella_locale=folder)
+            else:
+                if not folder:
+                    raise ValueError("Provide either 'folder_path' or an existing 'project_id'.")
+                existing = next(
+                    (p for p in self.progetti.elenco() if p.get("cartella_locale") == str(Path(folder).resolve())),
+                    None,
+                )
+                if existing is not None:
+                    pid = existing["id"]
+                else:
+                    inferred_name = ws_name or (Path(folder).name or "Workspace")[:80]
+                    created = self.progetti.crea(inferred_name, "", folder)
+                    pid = created["id"]
+
+            with self._open_workspace(pid) as store:
+                return {
+                    "project_id": pid,
+                    "summary": store.summary(),
+                    "tables": EP.list_tables_schema(store, include_superseded=False),
+                }
+
+        if name == "verice_query_sql":
+            pid = str(args.get("project_id") or "")
+            sql = str(args.get("sql") or "")
+            max_rows = max(1, min(int(args.get("max_rows") or 100), 500))
+            with self._open_workspace(pid) as store:
+                return EP.query_table_sql(store, sql, max_rows=max_rows)
+
+        if name == "verice_lookup_evidence":
+            pid = str(args.get("project_id") or "")
+            span_id = str(args.get("span_id") or "").strip()
+            table_id = str(args.get("table_id") or "").strip()
+            query = str(args.get("query") or "").strip()
+            inc_sup = bool(args.get("include_superseded", False))
+            top_k = max(1, min(int(args.get("top_k") or 8), 30))
+
+            with self._open_workspace(pid) as store:
+                if span_id:
+                    sp = EP.inspect_span(store, span_id.strip("[]"))
+                    if sp is None:
+                        raise KeyError(f"Span {span_id!r} not found.")
+                    return {"mode": "span", "span": sp}
+                if table_id:
+                    focus = int(args["focus_row"]) if args.get("focus_row") is not None else 1
+                    tw = EP.inspect_table_window(store, table_id, focus_row=focus, radius=20)
+                    if tw is None:
+                        raise KeyError(f"Table {table_id!r} not found.")
+                    return {"mode": "table_window", "table": tw}
+                if not query:
+                    return {
+                        "mode": "overview",
+                        "summary": store.summary(),
+                        "tables": EP.list_tables_schema(store, include_superseded=inc_sup),
+                    }
+                res = EP.lookup_entity(
+                    store,
+                    query,
+                    include_superseded=inc_sup,
+                    follow_waivers=True,
+                    top_k=top_k,
+                )
+                cov = EP.verify_absence_against_coverage(store, query)
+                return {"mode": "lookup", **res, "coverage": cov}
+
+        if name == "verice_verify_claims":
+            pid = str(args.get("project_id") or "")
+            explicit_claims = args.get("claims")
+            draft_text = str(args.get("draft_text") or "")
+            use_llm = bool(args.get("use_local_llm", False))
+            model_tag = str(args.get("model") or "").strip()
+            locale = i18n.normalize_locale(self.impostazioni.locale())
+
+            llm_fn = None
+            if use_llm:
+                llm_fn = _build_optional_local_llm(model_tag)
+
+            with self._open_workspace(pid) as store:
+                if isinstance(explicit_claims, list) and explicit_claims:
+                    verdicts = [
+                        EP.verify_claim(store, str(c), llm_call=llm_fn, locale=locale)
+                        for c in explicit_claims[:60]
+                        if str(c).strip()
+                    ]
+                elif draft_text.strip():
+                    verdicts = []
+                    for ev in EP.audit_draft_stream(store, draft_text, llm_call=llm_fn, locale=locale):
+                        if ev.get("type") == "claim_verdict":
+                            verdicts.append(ev["item"])
+                else:
+                    raise ValueError("Provide either 'draft_text' or a non-empty 'claims' array.")
+
+                return {
+                    "project_id": pid,
+                    "summary": {
+                        "total_claims": len(verdicts),
+                        "confirmed_conflicts": sum(1 for v in verdicts if v["verdict"] == EP.VERDICT_CONFLICT),
+                        "coverage_unknowns": sum(1 for v in verdicts if v["verdict"] == EP.VERDICT_UNKNOWN),
+                        "verified_claims": sum(1 for v in verdicts if v["verdict"] == EP.VERDICT_VERIFIED),
+                    },
+                    "results": verdicts,
+                }
+
+        if name == "verice_record_judgment":
+            pid = str(args.get("project_id") or "")
+            action = str(args.get("action") or "")
+            fp = str(args.get("fingerprint") or "").strip()
+            claim = str(args.get("claim") or "").strip()
+            span_id = str(args.get("span_id") or "").strip().strip("[]")
+            note = str(args.get("note") or "")
+
+            with self._open_workspace(pid) as store:
+                if not fp:
+                    if not claim:
+                        raise ValueError("Provide either 'fingerprint' or 'claim' (+ optional 'span_id').")
+                    ev_sha = ""
+                    if span_id:
+                        sp = store.get_span(span_id)
+                        if sp is not None:
+                            ev_sha = sp["sha256_masked"]
+                    else:
+                        looked = EP.lookup_entity(store, claim, include_superseded=False, top_k=1)
+                        if looked["spans"]:
+                            ev_sha = looked["spans"][0]["sha256_masked"]
+                            span_id = looked["spans"][0]["span_id"]
+                    fp = EP.compute_ledger_fingerprint(claim, ev_sha)
+
+                entry = store.record_human_judgment(
+                    fingerprint=fp,
+                    action=action,
+                    note=note,
+                    claim_preview=claim[:220],
+                    span_id=span_id,
+                )
+                return {"ok": True, "entry": entry}
+
+        raise KeyError(f"Unknown MCP tool: {name!r}")
+
+    def handle_jsonrpc(self, payload: Any) -> dict[str, Any] | list[dict[str, Any]] | None:
+        """Process a single JSON-RPC 2.0 request/notification or batch."""
+        if isinstance(payload, list):
+            if not payload:
+                return _rpc_error(None, -32600, "Invalid empty JSON-RPC batch.")
+            responses = [r for item in payload if (r := self._handle_one(item)) is not None]
+            return responses or None
+        return self._handle_one(payload)
+
+    def _handle_one(self, req: Any) -> dict[str, Any] | None:
+        if not isinstance(req, dict) or req.get("jsonrpc") != "2.0":
+            req_id = req.get("id") if isinstance(req, dict) else None
+            return _rpc_error(req_id, -32600, "Invalid Request: expected JSON-RPC 2.0 object.")
+
+        is_notification = "id" not in req
+        req_id = req.get("id")
+        method = req.get("method")
+        params = req.get("params") if isinstance(req.get("params"), dict) else {}
+
+        if not isinstance(method, str) or not method:
+            return None if is_notification else _rpc_error(req_id, -32600, "Missing method name.")
+
+        if is_notification:
+            # Standard MCP notifications: notifications/initialized, notifications/cancelled, etc.
+            return None
+
+        if method == "initialize":
+            client_ver = str(params.get("protocolVersion") or "")
+            negotiated = client_ver if client_ver in SUPPORTED_MCP_VERSIONS else DEFAULT_MCP_VERSION
+            return _rpc_result(req_id, {
+                "protocolVersion": negotiated,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {
+                    "name": "verice-epistemic-mcp",
+                    "version": VERSIONE,
+                },
+            })
+
+        if method == "ping":
+            return _rpc_result(req_id, {})
+
+        if method == "tools/list":
+            return _rpc_result(req_id, {"tools": MCP_TOOLS})
+
+        if method == "tools/call":
+            tool_name = str(params.get("name") or "")
+            tool_args = params.get("arguments")
+            if not any(t["name"] == tool_name for t in MCP_TOOLS):
+                return _rpc_error(req_id, -32602, f"Unknown tool: {tool_name!r}")
+            try:
+                out = self.call_tool(tool_name, tool_args if isinstance(tool_args, dict) else {})
+                text_json = json.dumps(out, ensure_ascii=False, indent=2)
+                return _rpc_result(req_id, {
+                    "content": [{"type": "text", "text": text_json}],
+                    "structuredContent": out,
+                    "isError": False,
+                })
+            except (
+                KeyError,
+                ValueError,
+                ErroreProgetto,
+                EP.EpistemicSQLError,
+                EP.EpistemicSQLTimeoutError,
+            ) as e:
+                err_obj = {"error": type(e).__name__, "detail": str(e)}
+                return _rpc_result(req_id, {
+                    "content": [{"type": "text", "text": json.dumps(err_obj, ensure_ascii=False)}],
+                    "structuredContent": err_obj,
+                    "isError": True,
+                })
+
+        return _rpc_error(req_id, -32601, f"Method not found: {method!r}")
+
+
+def _rpc_result(req_id: Any, result: Any) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _rpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _build_optional_local_llm(model_tag: str):
+    discovered = motori.scopri()
+    if not discovered:
+        return None
+    engine = None
+    chosen_model = model_tag
+    if chosen_model:
+        engine = next((m for m in discovered if chosen_model in m.modelli), None)
+    if engine is None:
+        engine = next((m for m in discovered if m.modelli), None)
+        if engine is None:
+            return None
+        if not chosen_model:
+            chosen_model = engine.modelli[0]
+
+    def _call(msgs: list[dict], schema: dict) -> str:
+        txt, _ = motori.chat_completa(engine, chosen_model, msgs, temperatura=0.0, max_token=420, schema=schema)
+        return txt
+
+    return _call
+
+
+# ---------- Stdio Transport (Newline JSON-RPC & Content-Length Framing) ----------
+
+def _read_stdio_message(stream: BinaryIO) -> tuple[Any, str] | None:
+    """Read one JSON-RPC message from `stream`, auto-detecting framing (`jsonl` vs `headers`)."""
+    while True:
+        first_line = stream.readline()
+        if not first_line:
+            return None
+        stripped = first_line.strip()
+        if not stripped:
+            continue
+
+        if stripped.lower().startswith(b"content-length:"):
+            length = int(stripped.split(b":", 1)[1].strip())
+            # Consume remaining headers up to blank line
+            while True:
+                hdr = stream.readline()
+                if not hdr or not hdr.strip():
+                    break
+            body = stream.read(length)
+            if not body:
+                return None
+            return json.loads(body.decode("utf-8")), "headers"
+
+        return json.loads(stripped.decode("utf-8")), "jsonl"
+
+
+def _write_stdio_message(stream: BinaryIO, payload: Any, framing: str) -> None:
+    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    if framing == "headers":
+        header = f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii")
+        stream.write(header + encoded)
+    else:
+        stream.write(encoded + b"\n")
+    stream.flush()
+
+
+def run_stdio_server(
+    *,
+    data_dir: Path | None = None,
+    stdin: BinaryIO | None = None,
+    stdout: BinaryIO | None = None,
+) -> int:
+    """Run the Verice MCP server loop over `stdio` until EOF."""
+    dispatcher = VericeMCPDispatcher(data_dir=data_dir)
+    in_stream = stdin if stdin is not None else sys.stdin.buffer
+    out_stream = stdout if stdout is not None else sys.stdout.buffer
+
+    while True:
+        try:
+            read_res = _read_stdio_message(in_stream)
+        except json.JSONDecodeError as e:
+            _write_stdio_message(
+                out_stream,
+                _rpc_error(None, -32700, f"Parse error: {e.msg}"),
+                "jsonl",
+            )
+            continue
+        if read_res is None:
+            return 0
+        msg, framing = read_res
+        resp = dispatcher.handle_jsonrpc(msg)
+        if resp is not None:
+            _write_stdio_message(out_stream, resp, framing)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m verice.mcp_server",
+        description="Run Verice v0.3 local Epistemic MCP server over stdio.",
+    )
+    parser.add_argument("--data-dir", default=None, help="Optional Verice data directory override.")
+    args = parser.parse_args(argv)
+    return run_stdio_server(data_dir=Path(args.data_dir) if args.data_dir else None)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

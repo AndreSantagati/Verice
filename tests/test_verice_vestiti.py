@@ -390,6 +390,8 @@ def test_pagina_generata_dai_manifest_senza_logica_grc_ne_risorse_esterne(tmp_pa
     assert set(re.findall(r'(?:src|href)="([^"]*)"', pagina)) == {"/static/verice.css", "/static/verice.js",
                                                                    "/static/verice_audit_llm.js",
                                                                    "/static/verice_grafo_sicurezza.js",
+                                                                   "/static/verice_i18n.js",
+                                                                   "/static/verice_inspector.js",
                                                                    "/static/verice_markdown.js",
                                                                    "/static/icona.svg", "/static/manifest.webmanifest"}
     html = pagina + c.get("/static/verice.css").text + c.get("/static/verice.js").text

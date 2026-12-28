@@ -752,7 +752,7 @@ def compile_project_tier0(cartella_dati: Path, progetti, pid: str) -> EpistemicS
                 continue
             if txt.strip():
                 ext_low = os.path.splitext(fname)[1].lower()
-                eff_name = f"{fname}.md" if ext_low in (".pdf", ".docx", ".xlsx") else fname
+                eff_name = f"{fname}.md" if ext_low in (".pdf", ".docx", ".xlsx", ".csv") else fname
                 compile_tier0(
                     store,
                     filename=eff_name,

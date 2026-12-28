@@ -51,6 +51,8 @@ FILE_STATICI = {
     "verice.css": "text/css; charset=utf-8",
     "verice.js": "text/javascript; charset=utf-8",
     "verice_markdown.js": "text/javascript; charset=utf-8",
+    "verice_i18n.js": "text/javascript; charset=utf-8",
+    "verice_inspector.js": "text/javascript; charset=utf-8",
     "verice_grafo_sicurezza.js": "text/javascript; charset=utf-8",
     "verice_audit_llm.js": "text/javascript; charset=utf-8",
     "icona.svg": "image/svg+xml",

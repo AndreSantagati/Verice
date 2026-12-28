@@ -246,8 +246,7 @@ class Progetti:
                 "aggiunto": adesso(),
             }
             self._scrivi(self._dir(pid) / "file" / f"{voce['id']}.txt", estratto["testo"])
-            est_low = os.path.splitext(estratto["nome"])[1].lower()
-            if est_low in allegati.ESTENSIONI_DOCUMENTI:
+            if dati:
                 from . import epistemic
                 epistemic.save_project_raw_file(self.cartella.parent, pid, voce["id"], estratto["nome"], dati)
             p["file"] = altri + [voce]

@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Verice</title>
-<!-- Nessuna risorsa esterna: niente CDN, font o script remoti. Tutto resta sulla macchina. -->
+<!-- Zero external resources: no CDNs, remote fonts, or remote scripts. 100% local on this machine. -->
 <link rel="stylesheet" href="/static/verice.css">
 <link rel="icon" href="/static/icona.svg" type="image/svg+xml">
 <link rel="manifest" href="/static/manifest.webmanifest">
@@ -13,16 +13,21 @@
 <body>
 <aside id="barra-laterale">
   <div class="brand">Verice <small id="versione"></small></div>
-  <button id="nuova">＋ Nuova conversazione</button>
+  <button id="nuova" data-i18n="new_conversation">＋ Nuova conversazione</button>
   <div id="elenco"></div>
   <div class="piede-barra">
-    <button type="button" id="pacchetti-btn" aria-haspopup="dialog" title="Accendi o spegni gli strumenti sperimentali">Pacchetti</button>
-    <div class="tema" id="tema" role="group" aria-label="Tema dell'interfaccia">
-      <button type="button" data-tema="sistema" aria-pressed="true" title="Segue il tema chiaro o scuro del computer">Sistema</button>
-      <button type="button" data-tema="chiaro" aria-pressed="false" title="Sempre chiaro">Chiaro</button>
-      <button type="button" data-tema="scuro" aria-pressed="false" title="Sempre scuro">Scuro</button>
+    <div class="lingua-riga">
+      <div class="tema lingua-switch" id="lang-switch" role="group" aria-label="Language">
+        <button type="button" data-lang="en" aria-pressed="true" title="English">EN</button>
+        <button type="button" data-lang="it" aria-pressed="false" title="Italiano">IT</button>
+      </div>
     </div>
-    <div class="privacy">🔒 Tutto resta su questo computer: modelli locali, conversazioni salvate in <span id="cartella"></span></div>
+    <div class="tema" id="tema" role="group" aria-label="Tema dell'interfaccia">
+      <button type="button" data-tema="sistema" data-i18n="theme_system" aria-pressed="true" title="Segue il tema chiaro o scuro del computer">Sistema</button>
+      <button type="button" data-tema="chiaro" data-i18n="theme_light" aria-pressed="false" title="Sempre chiaro">Chiaro</button>
+      <button type="button" data-tema="scuro" data-i18n="theme_dark" aria-pressed="false" title="Sempre scuro">Scuro</button>
+    </div>
+    <div class="privacy"><span data-i18n="local_privacy_prefix">🔒 Tutto resta su questo computer: modelli locali, conversazioni salvate in </span><span id="cartella"></span></div>
   </div>
 </aside>
 <div id="barra-sfondo" hidden></div>
@@ -31,15 +36,16 @@
     <button class="chip" id="barra-btn" type="button" aria-label="Apri barra laterale" aria-expanded="false" aria-controls="barra-laterale" title="Progetti e conversazioni">☰</button>
     <select id="modello" class="avanzato" title="Server e modello locale"></select>
     <nav class="modi" id="modi" aria-label="Strumenti"></nav>
-    <button class="chip" id="guida-btn" type="button" aria-expanded="false" aria-controls="guida" title="Che cosa fa questo strumento e come si usa" hidden>? Guida</button>
+    <button class="chip" id="guida-btn" type="button" data-i18n="guide_btn" aria-expanded="false" aria-controls="guida" title="Che cosa fa questo strumento e come si usa" hidden>? Guida</button>
     <span class="spazio"></span>
     <button class="chip" id="chip-memoria" type="button" hidden></button>
-    <button class="chip avanzato" id="chip-pc" type="button" title="Il tuo computer, i modelli consigliati per ogni compito e i vestiti">🖥 Il tuo computer</button>
+    <button class="chip" id="inspector-btn" type="button" data-i18n="inspector_btn" aria-expanded="false" aria-controls="inspector-pane" title="Open Source & Evidence Inspector">📑 Fonti</button>
+    <button class="chip" id="audit-btn" type="button" data-i18n="audit_btn" aria-expanded="false" aria-controls="inspector-pane" title="Run Falsification Audit & Export Workpaper">✓ Audit</button>
+    <button class="chip avanzato" id="chip-pc" type="button" data-i18n="your_computer" title="Il tuo computer, i modelli consigliati per ogni compito e i vestiti">🖥 Il tuo computer</button>
     <span class="chip avanzato" id="chip-docker" title="Stato di Docker, che serve ai vestiti con la sandbox">Docker…</span>
-    <span class="chip" id="chip-locale" title="Modelli e conversazioni restano su questo computer">Solo locale</span>
-    <label class="interruttore" title="Mostra la scelta manuale del modello e i dettagli del computer"><input type="checkbox" id="avanzata"> <span><span class="lungo">Modalità </span>avanzata</span></label>
+    <span class="chip" id="chip-locale" data-i18n="local_only_badge" title="Modelli e conversazioni restano su questo computer">Solo locale</span>
+    <label class="interruttore" title="Mostra la scelta manuale del modello e i dettagli del computer"><input type="checkbox" id="avanzata"> <span id="avanzata-lbl"><span class="lungo">Modalità </span>avanzata</span></label>
   </header>
-  <div id="avviso-pacchetti" role="status" hidden></div>
   <div id="computer" class="avanzato"></div>
   <div id="avviso-vestito"></div>
   <div id="avviso-modello"></div>
@@ -50,25 +56,27 @@
   <footer>
     <div class="compositore" id="compositore">
       <div id="allegati-pronti"></div>
-      <textarea id="testo" rows="1" placeholder="Scrivi un messaggio…  (Invio per inviare, Maiusc+Invio per andare a capo)"></textarea>
+      <textarea id="testo" rows="1" data-i18n-placeholder="placeholder_chat" placeholder="Scrivi un messaggio…  (Invio per inviare, Maiusc+Invio per andare a capo)"></textarea>
       <div class="azioni">
         <input type="file" id="allega-input" multiple hidden accept=".txt,.md,.py,.js,.ts,.jsx,.tsx,.json,.csv,.log,.xml,.yaml,.yml,.ini,.cfg,.conf,.toml,.html,.css,.sh,.bat,.sql,.nmap,.out,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp">
-        <button type="button" id="allega" aria-label="Allega un file" title="Allega un file (testo, codice, log, CSV, PDF, DOCX, XLSX) o, in Chat, un'immagine (PNG, JPEG, WEBP)">📎</button>
-        <label class="interruttore-chat" id="ragionamento-box" title="Il modello ragiona prima di rispondere: la risposta arriva più tardi ma a volte è più accurata. Il ragionamento si legge aprendo «Ragionamento» sopra la risposta."><input type="checkbox" id="ragionamento"> Ragionamento</label>
+        <button type="button" id="allega" data-i18n-title="attach_title" aria-label="Allega un file" title="Allega un file (testo, codice, log, CSV, PDF, DOCX, XLSX) o, in Chat, un'immagine (PNG, JPEG, WEBP)">📎</button>
+        <label class="interruttore-chat" id="ragionamento-box" title="Il modello ragiona prima di rispondere: la risposta arriva più tardi ma a volte è più accurata. Il ragionamento si legge aprendo «Ragionamento» sopra la risposta."><input type="checkbox" id="ragionamento"> <span data-i18n="reasoning">Ragionamento</span></label>
         <div id="scelte"></div>
-        <button id="invia">Invia</button>
+        <button id="invia" data-i18n="send">Invia</button>
       </div>
     </div>
     <div class="nota" id="nota"></div>
     <div class="nota" id="nota-modello"></div>
   </footer>
 </main>
+<aside id="inspector-pane" aria-label="Source & Evidence Inspector" hidden></aside>
 <dialog id="progetto-dialogo" aria-labelledby="pd-titolo"></dialog>
 <dialog id="gestione" aria-labelledby="gestione-titolo"></dialog>
-<dialog id="pacchetti" aria-labelledby="pacchetti-titolo"></dialog>
 <dialog id="conferma" aria-labelledby="conferma-titolo" aria-describedby="conferma-testo"></dialog>
 <div id="notifica" role="status" aria-live="polite" hidden></div>
 <script src="/static/verice_markdown.js"></script>
+<script src="/static/verice_i18n.js"></script>
+<script src="/static/verice_inspector.js"></script>
 <script src="/static/verice_grafo_sicurezza.js"></script>
 <script src="/static/verice_audit_llm.js"></script>
 <script src="/static/verice.js"></script>

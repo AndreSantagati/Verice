@@ -162,75 +162,12 @@ async function caricaVestiti() {
   }
 }
 
-// ── Pacchetti: gli strumenti sperimentali, spenti di serie ──
-const RIGHE_PACCHETTI = {
-  sviluppo: "scrive codice Python e, se Docker è attivo, lo prova in uno spazio chiuso e senza rete. Con questo " +
-    "pacchetto anche la calibrazione dei modelli esegue sul tuo computer una breve funzione scritta dal modello, senza Docker.",
-  sicurezza: "aiutano a cercare problemi, ma possono non vederne o segnalarne di inesistenti. Usali solo su sistemi tuoi o con un'autorizzazione scritta.",
-};
-// I nomi degli strumenti vengono dai manifest, accesi o spenti che siano.
-function rigaPacchetto(id) {
-  const nomi = [...stato.vestiti, ...stato.spenti].filter((v) => v.pacchetto === id).map((v) => v.nome);
-  return (nomi.length ? nomi.join(", ") + ": " : "") + (RIGHE_PACCHETTI[id] || "");
+function sincronizzaIspettore() {
+  if (!window.VericeInspector) return;
+  const pid = stato.progettoAttivo || (stato.conv && stato.conv.progetto_id) || null;
+  window.VericeInspector.setProject(pid);
 }
-async function impostaPacchetto(id, acceso) {
-  try {
-    await api("/api/impostazioni", { method: "PATCH", body: JSON.stringify({ [`pacchetto_${id}_attivo`]: acceso }) });
-  } catch (e) { notifica(`Pacchetto ${PACCHETTI[id]} non ${acceso ? "acceso" : "spento"}: ` + e.message, "errore"); return false; }
-  stato.opzioni = {}; stato.motoriSicurezza = null; $("#selezione").dataset.vestito = "";
-  try {
-    await Promise.all([caricaStato(), caricaVestiti()]);
-    await caricaElenco();
-    if (stato.avanzata && $("#computer").style.display === "block") caricaComputer();
-  } catch (e) { notifica("Pagina non aggiornata: " + e.message, "errore"); }
-  return true;
-}
-async function apriPacchetti() {
-  let valori;
-  try { valori = await api("/api/impostazioni"); } catch (e) { notifica("Pacchetti non disponibili: " + e.message, "errore"); return; }
-  const dlg = $("#pacchetti"); dlg.innerHTML = "";
-  const box = nodo("div", "gestione-box"), testa = nodo("div", "gestione-testa"), titolo = nodo("h2", "", "Pacchetti");
-  titolo.id = "pacchetti-titolo";
-  const chiudi = nodo("button", "chiudi-dialogo", "×"); chiudi.type = "button"; chiudi.setAttribute("aria-label", "Chiudi");
-  chiudi.onclick = () => dlg.close();
-  testa.append(titolo, chiudi);
-  box.append(testa, nodo("p", "gestione-nota", "Verice parte con Chat, Progetti e Documenti. Questi strumenti sono sperimentali: accendili " +
-    "solo se ti servono. Spegnendoli, le loro conversazioni restano e si possono leggere."));
-  for (const [id, nome] of Object.entries(PACCHETTI)) {
-    const riga = nodo("div", "pacchetto"), etichetta = nodo("label", "interruttore"), casella = nodo("input"), testo = nodo("p", "", rigaPacchetto(id));
-    casella.type = "checkbox"; casella.dataset.pacchetto = id; casella.checked = valori[`pacchetto_${id}_attivo`] === true;
-    testo.id = `pacchetto-${id}`; casella.setAttribute("aria-describedby", testo.id);
-    casella.onchange = async () => {
-      const acceso = casella.checked;
-      casella.disabled = true;
-      if (!await impostaPacchetto(id, acceso)) casella.checked = !acceso;
-      casella.disabled = false; casella.focus();
-    };
-    etichetta.append(casella, " " + nome); riga.append(etichetta, testo); box.append(riga);
-  }
-  dlg.append(box);
-  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
-  if (!dlg.open) dlg.showModal();
-}
-$("#pacchetti-btn").onclick = () => { impostaBarra(false); apriPacchetti(); };
-
-// Una volta sola, per chi ha già conversazioni di strumenti ora spenti: resta finché non si chiude o non si
-// accende un pacchetto (il server se lo ricorda).
-function disegnaAvvisoPacchetti() {
-  const el = $("#avviso-pacchetti"), a = stato.avvisoPacchetti;
-  el.hidden = !a; el.innerHTML = "";
-  if (!a) return;
-  const nomi = a.pacchetti.map((p) => PACCHETTI[p] || p), una = a.conversazioni === 1, riga = nodo("div", "riga-pacchetti");
-  const chiudi = bottone("Ho capito", async () => {
-    try { await api("/api/impostazioni", { method: "PATCH", body: JSON.stringify({ avviso_pacchetti_visto: true }) }); }
-    catch (e) { notifica("Avviso non chiuso: " + e.message, "errore"); return; }
-    stato.avvisoPacchetti = null; disegnaAvvisoPacchetti();
-  }, true);
-  riga.append(nodo("span", "", `Gli strumenti ${nomi.length > 1 ? "dei pacchetti" : "del pacchetto"} ${nomi.join(" e ")} ora sono spenti e si accendono da ` +
-    `«Pacchetti». ${una ? "Una tua conversazione li usa" : `${a.conversazioni} tue conversazioni li usano`}: non è stato cancellato niente, ` +
-    `${una ? "puoi leggerla" : "puoi leggerle"} e scaricarne i file.`), bottone("Apri «Pacchetti»", apriPacchetti), chiudi);
-  el.appendChild(riga);
-}
+function disegnaAvvisoPacchetti() {}
 
 function usabile(v) {
   return v.stato === "pronto" || v.stato === "limitato" || (v.stato === "sotto_fascia" && stato.avanzata);
@@ -312,9 +249,8 @@ function impostaModo(modo) {
   $("#nota").textContent = v.nota || "";
   const av = $("#avviso-vestito"); av.innerHTML = "";
   if (sola) {
-    const riga = nodo("div", "riga-pacchetti"), nome = PACCHETTI[sola.pacchetto] || sola.pacchetto;
-    const accendi = bottone(`Accendi ${nome}`, () => impostaPacchetto(sola.pacchetto, true)); accendi.title = rigaPacchetto(sola.pacchetto);
-    riga.append(nodo("span", "", `Sola lettura: questa conversazione è di «${sola.nome}», del pacchetto ${nome}, che è spento. Per continuarla accendi il pacchetto.`), accendi);
+    const riga = nodo("div", "riga-pacchetti");
+    riga.append(nodo("span", "", `Sola lettura: questa conversazione appartiene allo strumento archiviato «${sola.nome}».`));
     av.appendChild(riga);
   }
   if (v.stato !== "pronto" && v.motivo) {
@@ -328,7 +264,7 @@ function impostaModo(modo) {
   if (v.selezione) caricaSelezione(v);
   $("#modulo").style.display = v.tipo_input === "lavoro" ? "block" : "none";
   if (v.tipo_input === "lavoro") disegnaModulo(v);
-  $("#testo").placeholder = v.segnaposto || SEGNAPOSTO;
+  $("#testo").placeholder = v.segnaposto || (window.VericeI18n ? window.VericeI18n.t("placeholder_chat", SEGNAPOSTO) : SEGNAPOSTO);
   const eLavoro = v.tipo_input === "lavoro";
   $("#allega").hidden = eLavoro;
   $("#allegati-pronti").hidden = eLavoro;
@@ -580,8 +516,10 @@ function opzioniKo(v) { const o = stato.opzioni[v.id]; return (v.selezione || v.
 
 function aggiornaInvia() {
   const v = vestito(stato.modo) || CHAT, inv = $("#invia"), sola = !!convSpenta();
+  const lblSend = window.VericeI18n ? window.VericeI18n.t("send", "Invia") : "Invia";
+  const lblStop = window.VericeI18n ? window.VericeI18n.t("stop", "Ferma") : "Ferma";
   $("#testo").disabled = sola;
-  if (sola && !stato.inCorso) { inv.textContent = "Invia"; inv.disabled = $("#allega").disabled = true; return; }
+  if (sola && !stato.inCorso) { inv.textContent = lblSend; inv.disabled = $("#allega").disabled = true; return; }
   const pronto = usabile(v) && modelloPronto(v) && !opzioniKo(v);
   if (v.tipo_input === "lavoro") {
     const corre = stato.lavoro && stato.conv && stato.lavoro.conv === stato.conv.id;
@@ -593,7 +531,7 @@ function aggiornaInvia() {
   }
   const occupato = !!stato.inCorso;
   const haContenuto = !!$("#testo").value.trim() || stato.allegati.length > 0 || stato.immagini.length > 0;
-  inv.textContent = occupato ? "Ferma" : "Invia";
+  inv.textContent = occupato ? lblStop : lblSend;
   inv.disabled = !occupato && (!pronto || !haContenuto || stato.caricaAllegati);
   $("#allega").disabled = occupato || stato.caricaAllegati;
 }
@@ -620,7 +558,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   chiudiMenuSposta();
   const dlg = $("#progetto-dialogo");
-  if ((dlg && dlg.open) || $("#conferma").open || $("#gestione").open || $("#pacchetti").open) return;
+  if ((dlg && dlg.open) || $("#conferma").open || $("#gestione").open) return;
+  if (window.VericeInspector && window.VericeInspector.isOpen()) { window.VericeInspector.close(); return; }
   if (stato.guidaAperta) { stato.guidaAperta = false; disegnaGuida(); $("#guida-btn").focus(); }
   if (document.body.classList.contains("barra-aperta")) { impostaBarra(false); $("#barra-btn").focus(); }
 });
@@ -640,6 +579,7 @@ async function caricaElenco() {
   stato.progetti = progetti;
   stato.voci = voci;
   disegnaBarra();
+  sincronizzaIspettore();
 }
 
 function disegnaBarra() {
@@ -1878,6 +1818,10 @@ function bolla(m) {
       s.onclick = () => scaricaConStato(s, () => scaricaLavoro(modo, lid), etichetta);
       d.appendChild(s);
     }
+    if (m.dettagli && m.dettagli.epistemic && window.VericeInspector) {
+      const covBar = window.VericeInspector.renderCoverageReceipt(m.dettagli.epistemic);
+      if (covBar) d.appendChild(covBar);
+    }
     const azioni = azioniRisposta(m);
     if (azioni) d.appendChild(azioni);
   }
@@ -1885,10 +1829,6 @@ function bolla(m) {
 }
 
 // ── Azioni a un clic sotto una risposta ──
-// Nascono dai campi che il vestito mette nei «dettagli» dell'evento di fine: la pagina non conosce
-// nessun vestito, mostra quello che la risposta porta con sé. Solo sull'ULTIMA risposta della
-// conversazione: su una risposta già superata (rivista, o rifatta in Approfondita) il pulsante
-// proporrebbe di nuovo qualcosa che l'utente ha già fatto.
 function ultimaRisposta(m) {
   const msg = (stato.conv && stato.conv.messaggi) || [];
   return msg.length > 0 && msg[msg.length - 1] === m;
@@ -1898,22 +1838,6 @@ function azioniRisposta(m) {
   const det = m.dettagli || {};
   if (!ultimaRisposta(m)) return null;
   const box = nodo("div", "azioni-risposta"), manca = spento(m.modo);
-  // AI Pentester: rivedere SOLO le prove rimaste «da rivedere», senza rifare nessun attacco.
-  const amb = det.rivedi_ambigui;
-  if (amb && amb.ambigui > 0) {
-    const cid = m.cid || (stato.conv && stato.conv.id);
-    const art = (m.artefatti || []).find((a) => a.nome === amb.artefatto);
-    if (cid && art) {
-      const b = nodo("button", "bottone secondario rivedi-ambigui", `Rivedi solo gli ambigui (${amb.ambigui})`);
-      b.type = "button";
-      b.title = "Fa rileggere a un giudice solo le prove rimaste «da rivedere», usando le risposte già " +
-        "salvate: nessuna prova viene rifatta sul modello.";
-      b.dataset.ambigui = String(amb.ambigui);
-      b.onclick = () => rivediAmbigui(b, cid, art.id);
-      box.appendChild(b);
-    }
-  }
-  // Programmatore · Rapida finita in un vicolo cieco: rifare con più soluzioni a confronto.
   const ril = det.rilancio_consigliato;
   if (ril && ril.modalita && ril.richiesta) {
     const b = nodo("button", "bottone secondario riprova-approfondita", "Riprova in Approfondita");
@@ -1930,23 +1854,18 @@ function azioniRisposta(m) {
     }
   }
   if (!box.children.length) return null;
-  if (manca) {                       // lo strumento di QUESTO messaggio è spento: rifarlo in Chat sarebbe un'altra cosa
+  if (manca) {
     for (const b of box.children) b.disabled = true;
-    box.append(nodo("div", "serve-pacchetto", `Per rifarlo serve «${manca.nome}»: accendi il pacchetto ${PACCHETTI[manca.pacchetto] || manca.pacchetto} da «Pacchetti».`));
   }
   return box;
 }
 
-// Rimanda la stessa richiesta cambiando una cosa sola: la modalità del vestito, oppure la scelta del
-// modello («Automatico»). Niente scorciatoie: si usa la stessa invia() di sempre.
 async function riprovaRichiesta(btn, m, { modalita, automatico } = {}) {
   if (stato.inCorso || stato.creando || stato.revisione || spento(m.modo) || convSpenta()) return;
   const ril = (m.dettagli || {}).rilancio_consigliato || {};
   const modo = stato.alias[m.modo] || m.modo;
   const v = vestito(modo);
   if (!v || !ril.richiesta) return;
-  // L'azione è stata presa: la riga sparisce subito, così la vecchia risposta non la ripropone
-  // (la bolla di prima non viene ridisegnata quando se ne aggiunge una nuova).
   const riga = btn && btn.closest(".azioni-risposta");
   if (riga) riga.remove();
   if (stato.modo !== modo) impostaModo(modo);
@@ -1961,64 +1880,6 @@ async function riprovaRichiesta(btn, m, { modalita, automatico } = {}) {
   $("#testo").value = ril.richiesta;
   autoAltezza(); aggiornaInvia();
   await invia();
-}
-
-// Revisione dei soli «da rivedere» (AI Pentester): stream SSE con l'avanzamento su una riga sola,
-// il pulsante disabilitato mentre gira e «Ferma» per chiuderla. Al termine la conversazione si
-// rilegge dal server, così bolla e file sono quelli aggiornati (e il pulsante sparisce se non
-// restano prove incerte).
-async function rivediAmbigui(btn, cid, aid) {
-  if (stato.inCorso || stato.revisione) return;
-  const controller = new AbortController();
-  stato.revisione = controller;
-  btn.disabled = true;
-  const riga = nodo("div", "avanzamento");
-  riga.setAttribute("role", "status"); riga.setAttribute("aria-live", "polite");
-  riga.innerHTML = `<div class="riga"><span class="giro"></span><span class="t">Preparo la revisione…</span><span class="tempo"></span></div><div class="barra" hidden><div></div></div>`;
-  const ferma = nodo("button", "bottone secondario", "Ferma");
-  ferma.type = "button"; ferma.onclick = () => controller.abort();
-  riga.appendChild(ferma);
-  btn.after(riga);
-  let errore = null;
-  try {
-    const r = await fetch("/api/ai_pentester/rivedi_ambigui", { method: "POST", signal: controller.signal,
-      headers: { "Content-Type": "application/json", "X-Verice": "1" },
-      body: JSON.stringify({ conversazione: cid, artefatto: aid, ...sceltaModello(), keep_alive: keepAlive() }) });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
-    const lettore = r.body.getReader(), dec = new TextDecoder();
-    let buffer = "";
-    for (;;) {
-      const { value, done } = await lettore.read();
-      buffer += done ? dec.decode() : dec.decode(value, { stream: true });
-      const parti = buffer.split(/\r?\n\r?\n/);
-      buffer = done ? "" : parti.pop();
-      for (const p of parti) {
-        if (!p.trim().startsWith("data:")) continue;
-        const ev = JSON.parse(p.trim().slice(5));
-        if (ev.tipo === "stato") {
-          riga.querySelector(".t").textContent = ev.testo;
-          const barra = riga.querySelector(".barra");
-          if (Number.isInteger(ev.passo) && Number.isInteger(ev.passi) && ev.passi > 0) {
-            barra.hidden = false;
-            barra.firstChild.style.width = Math.min(100, Math.round((100 * ev.passo) / ev.passi)) + "%";
-            riga.querySelector(".tempo").textContent = `${Math.min(ev.passo, ev.passi)} di ${ev.passi}`;
-          }
-        } else if (ev.tipo === "errore") errore = ev.testo;
-      }
-      if (done) break;
-    }
-  } catch (e) {
-    errore = e.name === "AbortError" ? null : e.message;
-  } finally {
-    stato.revisione = null;
-    riga.remove();
-    btn.disabled = false;
-    if (errore) $("#nota").textContent = "Revisione non riuscita: " + errore;
-    try {
-      if (stato.conv && stato.conv.id === cid) { stato.conv = await api(`/api/conversazioni/${cid}`); mostra(); }
-    } catch (e) { $("#nota").textContent = "Conversazione non ricaricata: " + e.message; }
-    caricaElenco();
-  }
 }
 
 function dimensioneLeggibile(b) {
@@ -2106,6 +1967,7 @@ function disegnaBenvenuto(el) {
 }
 
 function mostra() {
+  sincronizzaIspettore();
   const el = $("#messaggi");
   if (spento(stato.modo) && !convSpenta()) impostaModo("chat");      // lasciata una conversazione in sola lettura
   // Dalla schermata vuota alla conversazione: i messaggi entrano con una transizione breve.
@@ -2923,15 +2785,6 @@ const intervalloLunga = (e) => (e.esecuzioni > 1 && e.minimo != null
   ? `mediana di ${e.esecuzioni} testi, da ${Math.round(e.minimo)} a ${Math.round(e.massimo)}; ` : "");
 const dettagliLunghe = (v) => PROVE_LUNGHE.filter(([k]) => (v.lunghe || {})[k])
   .map(([k, n]) => `${n}: ${intervalloLunga(v.lunghe[k])}${v.lunghe[k].motivo || "nessun errore"}`).join("\n");
-async function proveLunghe(azione) {
-  try {
-    const r = await api("/api/modelli/prove-lunghe" + (azione === "ferma" ? "/annulla" : ""), { method: "POST",
-      body: JSON.stringify({ modello: null }) });
-    if (azione !== "ferma" && !r.sottofondo) $("#nota").textContent = "Nessun altro modello può fare le prove lunghe su questo computer.";
-  } catch (e) { $("#nota").textContent = e.message; }
-  await aggiornaCalibrazione();
-}
-// Le prove vanno avanti nel server: finché ce ne sono e la sezione si vede, lo stato si rilegge ogni tanto.
 function seguiProveLunghe() {
   clearTimeout(seguiProveLunghe.timer);
   if (!stato.calibrazione || !stato.calibrazione.sottofondo) return;
@@ -2977,16 +2830,12 @@ function disegnaCalibrazione() {
   const corre = !!(c && c.corre) || !!(stato.prova && stato.prova.corre), voci = d.modelli || [];
   const daFare = voci.filter((v) => v.stato !== "calibrato").length, sotto = d.sottofondo;
   const prove = proveBrevi(), quante = prove.length === 3 ? "tre" : "due";
-  const senzaLunghe = voci.filter((v) => v.motore_tipo === "ollama" && Object.keys(v.lunghe || {}).length < PROVE_LUNGHE.length).length;
   let h = `<div class="cal-azioni"><button class="scarica" data-calibra-nuovi="1"${corre || !daFare ? " disabled" : ""}
       title="Prova i modelli non ancora calibrati con ${quante} micro-prove brevi, tutte sul tuo computer: nessun dato esce dalla macchina.">Calibra nuovi</button>
-    <span class="nota-pc">${daFare ? t(daFare + (daFare > 1 ? " da calibrare" : " da calibrare")) : "tutti calibrati"}</span>
-    <button class="scarica" data-lunghe="avvia"${corre || sotto || !senzaLunghe ? " disabled" : ""}
-      title="Un documento lungo e un compito in più passi, per ogni modello a cui mancano. Partono quando il computer è libero e si fermano se usi Verice: alcuni minuti per modello.">Prove lunghe</button></div>`;
+    <span class="nota-pc">${daFare ? t(daFare + (daFare > 1 ? " da calibrare" : " da calibrare")) : "tutti calibrati"}</span></div>`;
   if (sotto) {
     h += `<div class="cal-corsa" data-sottofondo="1"><span class="cal-stato" title="${t(sotto.testo)}">${t(sotto.testo)}</span>
-      ${sotto.in_coda > 1 ? `<span class="cal-perc">${t(sotto.in_coda)} in coda</span>` : ""}
-      <button class="bottone secondario" data-lunghe="ferma">Ferma</button></div>`;
+      ${sotto.in_coda > 1 ? `<span class="cal-perc">${t(sotto.in_coda)} in coda</span>` : ""}</div>`;
   }
   if (c && c.corre) {
     h += `<div class="cal-corsa" data-calibrazione="${t(c.modello || "nuovi")}">
@@ -3014,18 +2863,13 @@ function disegnaCalibrazione() {
         <button class="scarica" data-prova="${t(v.nome)}" data-url="${t(v.motore_url)}"${corre ? " disabled" : ""}>Prova</button></td></tr>`;
   }
   h += `</table><div class="nota-pc">${quante === "tre" ? "Tre" : "Due"} micro-prove brevi e sempre uguali — un oggetto JSON con una lista da ordinare e un
-    conteggio da far tornare, ${prove.includes("codice") ? "una funzione Python messa alla prova su sei casi limite, " : ""}e la fedeltà a un documento che
-    contiene una regola generale e una deroga che la ribalta — valutate qui sul tuo computer, in modo deterministico e senza
-    nessun giudice esterno. I tok/s sono misurati sulle risposte vere, non stimati. Un modello riscaricato con lo stesso nome
-    ha pesi diversi, e prove aggiornate non sono confrontabili con le vecchie: in tutti e due i casi le misure risultano «da
-    rifare». Le prove lunghe sono due: otto domande su un regolamento che riempie tre quarti della finestra, e due compiti in
-    più passi su file finti. Ognuna si fa su tre testi diversi e conta la mediana. Partono da sole dopo un download, a computer libero. I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
+    conteggio da far tornare, e la fedeltà a un documento che contiene una regola generale e una deroga che la ribalta — valutate qui sul tuo computer, in modo deterministico e senza
+    nessun giudice esterno. I tok/s sono misurati sulle risposte vere, non stimati. I consigli per compito qui sopra si aggiornano riaprendo «Il tuo computer».</div>`;
   el.innerHTML = h;
   el.querySelectorAll("button[data-calibra]").forEach((b) => { b.onclick = () => calibraModelli(b.dataset.calibra); });
   el.querySelectorAll("button[data-prova]").forEach((b) => { b.onclick = () => provaModello(b.dataset.prova, b.dataset.url); });
   const nuovi = el.querySelector("button[data-calibra-nuovi]");
   if (nuovi) nuovi.onclick = () => calibraModelli(null);
-  el.querySelectorAll("button[data-lunghe]").forEach((b) => { b.onclick = () => proveLunghe(b.dataset.lunghe); });
   const ferma = el.querySelector("button[data-cal-ferma]");
   if (ferma) ferma.onclick = fermaCalibrazione;
 }
@@ -3387,6 +3231,17 @@ applicaTema();
 document.body.classList.toggle("avanzata", stato.avanzata);
 $("#avanzata").checked = stato.avanzata;
 if (new URLSearchParams(location.search).has("computer")) { impostaAvanzata(true); $("#chip-pc").click(); }
+if (window.VericeInspector) window.VericeInspector.init({ api, notifica, sceltaModello });
+if (window.VericeI18n) {
+  window.VericeI18n.init({
+    api,
+    onChange: () => {
+      const v = vestito(stato.modo) || CHAT;
+      if (!v.segnaposto) $("#testo").placeholder = window.VericeI18n.t("placeholder_chat", SEGNAPOSTO);
+      aggiornaInvia();
+    },
+  });
+}
 disegnaModi(); impostaModo("chat"); mostra();
 caricaStato().catch((e) => { $("#nota").textContent = "Errore nel contattare il server: " + e.message; });
 aggiornaMemoria();

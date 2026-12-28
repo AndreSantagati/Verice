@@ -14,6 +14,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import epistemic as EP
+from .. import export_workpaper as EW
 from .. import i18n
 from ._contesto import ContestoApp, SceltaModello
 
@@ -45,6 +46,12 @@ class RichiestaAudit(SceltaModello):
     deterministic_only: bool = False
     max_claims: int = Field(40, ge=1, le=80)
     conversazione: Optional[str] = None
+
+
+class RichiestaExport(BaseModel):
+    format: str = Field("xlsx", pattern="^(xlsx|docx|md)$")
+    audit_results: list[dict] = Field(default_factory=list, max_length=500)
+    draft_text: str = Field("", max_length=250_000)
 
 
 def crea_router(ctx: ContestoApp) -> APIRouter:
@@ -284,5 +291,104 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                     await run_in_threadpool(srv._chiudi_generatore, gen, srv.ATTESA_CHIUSURA_CHAT_S)
 
         return StreamingResponse(_flusso(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+    @router.post("/api/epistemic/{pid}/export")
+    def epistemic_export(pid: str, r: RichiestaExport):
+        if not ctx.progetti.esiste(pid):
+            raise HTTPException(404, "Project not found.")
+        proj = ctx.progetti.leggi(pid)
+        project_name = str(proj.get("nome") or pid)
+        locale = i18n.normalize_locale(ctx.impostazioni.leggi().get("locale", "en"))
+
+        with _open_project_store(pid) as store:
+            summary = store.summary()
+            with store._lock:
+                gaps = [
+                    dict(row)
+                    for row in store.db.execute(
+                        "SELECT cg.*, d.filename FROM coverage_gaps cg "
+                        "JOIN documents d ON d.doc_id = cg.doc_id ORDER BY cg.gap_id"
+                    ).fetchall()
+                ]
+
+            results = [dict(x) for x in r.audit_results if isinstance(x, dict)]
+            if not results and r.draft_text.strip():
+                for ev in EP.audit_draft_stream(store, r.draft_text, llm_call=None, locale=locale):
+                    if ev.get("type") == "claim_verdict":
+                        results.append(ev["item"])
+            elif not results:
+                # Export recorded human ledger + active observed structured claims when no draft is passed
+                for entry in store.list_human_ledger():
+                    act = entry["action"]
+                    results.append({
+                        "verdict": EP.VERDICT_CONFLICT if act == "confirm_conflict" else EP.VERDICT_VERIFIED,
+                        "stage": "human_ledger",
+                        "claim": entry["claim_preview"],
+                        "evidence_span_id": entry["span_id"],
+                        "evidence_filename": "",
+                        "evidence_verbatim": "",
+                        "reasoning": entry["note"] or f"Human Ledger ({act})",
+                    })
+                with store._lock:
+                    obs = store.db.execute(
+                        """
+                        SELECT c.entity_key, c.attribute, c.value_raw, c.span_id, d.filename, s.verbatim_masked
+                        FROM claims c
+                        JOIN spans s ON s.span_id = c.span_id
+                        JOIN documents d ON d.doc_id = s.doc_id
+                        WHERE c.is_superseded = 0
+                        ORDER BY c.claim_id ASC
+                        LIMIT 100
+                        """
+                    ).fetchall()
+                for row in obs:
+                    results.append({
+                        "verdict": EP.VERDICT_VERIFIED,
+                        "stage": "compiled_corpus",
+                        "claim": f"{row['entity_key']} · {row['attribute']}: {row['value_raw']}",
+                        "evidence_span_id": row["span_id"],
+                        "evidence_filename": row["filename"],
+                        "evidence_verbatim": row["verbatim_masked"],
+                        "reasoning": "Active compiled corpus fact",
+                    })
+
+        slug = EW.safe_filename_slug(project_name)
+        fmt = r.format.lower()
+        if fmt == "xlsx":
+            payload = EW.export_workpaper_xlsx(
+                project_name=project_name,
+                summary=summary,
+                audit_results=results,
+                coverage_gaps=gaps,
+                locale=locale,
+            )
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        elif fmt == "docx":
+            payload = EW.export_workpaper_docx(
+                project_name=project_name,
+                summary=summary,
+                audit_results=results,
+                coverage_gaps=gaps,
+                locale=locale,
+            )
+            mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        else:
+            payload = EW.export_workpaper_markdown(
+                project_name=project_name,
+                summary=summary,
+                audit_results=results,
+                coverage_gaps=gaps,
+                locale=locale,
+            )
+            mime = "text/markdown; charset=utf-8"
+
+        return Response(
+            content=payload,
+            media_type=mime,
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": f'attachment; filename="{slug}_workpaper.{fmt}"',
+            },
+        )
 
     return router

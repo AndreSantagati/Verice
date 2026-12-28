@@ -26,6 +26,9 @@
     // Il testo del link può contenere codice già messo da parte: [`f()`](url).
     s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g,
       (_, testo, url) => metti(`<a href="${url}" target="_blank" rel="noopener noreferrer">${testo}</a>`));
+    // Citazioni epistemiche compilate ([S12], [T1:r4], [F3]): bottoni per l'Ispettore Fonti.
+    s = s.replace(/\[((?:S\d+|F\d+|T\d+(?::r\d+)?))\]/g,
+      (_, id) => metti(`<button type="button" class="cit-pill" data-span="${id}">[${id}]</button>`));
     s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
          .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>")
          .replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");

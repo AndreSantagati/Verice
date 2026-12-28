@@ -79,9 +79,10 @@ Versione v0.3.0. Interfaccia bilingue: inglese predefinito, con piena parità in
 ## Server MCP locale e CLI per corpus esterni
 
 Verice espone l'archivio epistemico SQLite e il motore di falsificazione tramite Model Context
-Protocol (`JSON-RPC 2.0` su `stdio` e `POST /api/mcp` in loopback) con 6 strumenti in sola
+Protocol (`JSON-RPC 2.0` su `stdio` e `POST /api/mcp` in loopback) con 5 strumenti in sola
 lettura/progetto (`verice_list_workspaces`, `verice_compile_folder`, `verice_query_sql`,
-`verice_lookup_evidence`, `verice_verify_claims`, `verice_record_judgment`), più una CLI di
+`verice_lookup_evidence`, `verice_verify_claims`; i giudizi umani si registrano solo
+dall'interfaccia di Verice), più una CLI di
 benchmark zero-leak per dischi esterni che emette solo metriche aggregate e hash SHA-256:
 
 ```
@@ -93,14 +94,14 @@ python -m verice.bench --corpus /Volumes/T7/audit_corpus --out report.json
 
 | Uso | Con scheda video da 16 GB o Mac con 24 GB | Solo processore, 16 GB di RAM |
 |---|---|---|
-| Tier-0 epistemico e SQL | Istantaneo (`< 2 s`, 0 chiamate al modello) | Istantaneo (`< 2 s`, 0 chiamate al modello) |
+| Lettura dei documenti e SQL | Secondi, 0 chiamate al modello | Secondi, 0 chiamate al modello |
 | Rapporto di rischio | Sì: 7-10 minuti con Gemma 4 26B | In differita: circa 55 minuti con Gemma 4 E4B |
 | Chat e falsificazione | Sì | Sì, se breve: i modelli piccoli consigliati scrivono 10-24 token al secondo |
 | Estrazione non strutturata | Da controllare | Solo una proposta, sempre da confermare |
 
 Da dove vengono questi numeri:
-- Compilazione Tier-0: misurata sugli 8 spazi di lavoro multi-formato del benchmark v0.3 qui sotto
-  (`~2,0 s` totali tra PDF, XLSX da 1.200 righe, DOCX e report JSON/XML).
+- Lettura dei documenti: su un PC fisso, circa 1 secondo per una tabella da 10.000 righe e circa 11
+  secondi per 3.000 paragrafi di testo. I progetti grandi richiedono di più, solo la prima volta.
 - Rapporto: tre prove su RTX 5080, una su Mac M5 Pro e una sul solo processore, di un PC fisso
   limitato a 8 thread: un portatile può metterci di più. Gemma 4 E4B sul processore ha
   rispettato 6 criteri di qualità su 8, il 26B 7 o 8. I file di risultato non sono pubblicati.
@@ -135,23 +136,22 @@ Flag principali (dopo il nome del lanciatore, per esempio `./avvia_verice.sh --b
   fermarlo);
 - `--mcp`: avvia il server MCP locale su `stdio` senza aprire finestre.
 
-## Valutazione epistemica v0.3: corpus multi-formato
+## Benchmark sintetico v0.3
 
-Valutazione riproducibile (`scripts/benchmark_reali.py --deterministic-only`) su 8 spazi di lavoro
-multi-formato (4 in inglese + 4 in italiano: `.pdf` con allegati scansionati senza OCR, inventari
-`.xlsx` da 1.100–1.200 righe, policy `.docx` `Rev 1` vs `Rev 2` con tabelle di deroga e report
-`.nmap`, Trivy e Bandit) per un totale di 17 verifiche etichettate:
+`scripts/benchmark_reali.py` esegue 17 verifiche etichettate su 8 piccoli spazi di lavoro (4 in inglese,
+4 in italiano) con formati di file reali e contenuto inventato: `.pdf` con pagine scansionate, `.xlsx` da
+1.100-1.200 righe, policy `.docx` `Rev 1` e `Rev 2` con deroghe, report Nmap, Trivy e Bandit.
 
-| Braccio | Accuratezza esatta verdetti | Recall conflitti | Falsi positivi su frasi valide |
-|---|---:|---:|---:|
-| Chunk-RAG piatto (tetto 500 righe) | 7/17 (41,2%) | 62,5% | 62,5% |
-| **Verice v0.3 (Tier-0 + Giudice)** | **17/17 (100,0%)** | **100,0%** | **0,0%** |
+| Configurazione | Corrette | Conflitti trovati | Frasi valide segnalate come conflitti | Non decise |
+|---|---:|---:|---:|---:|
+| Verice, senza modello | 9/17 | 7/8 | 0/8 | 8/17 |
+| Verice + `qwen3.5:4b` | 15/17 | 8/8 | 2/8 | 0/17 |
+| Verice + `qwen3.5:9b` | 17/17 | 8/8 | 0/8 | 0/17 |
 
-- Verice v0.3 vince su 10 verifiche con 0 sconfitte rispetto al chunking piatto a 500 righe (sign
-  test esatto bilaterale `p = 0,0020`), risolvendo le righe 950–1.140 via SQLite, superando le
-  clausole `Rev 1`, collegando le deroghe attive ed emettendo `COVERAGE_UNKNOWN` sugli allegati
-  scansionati privi di OCR.
-- Specifica del corpus e protocollo: [docs/misure/reali/readme.md](docs/misure/reali/readme.md).
+- È un test di regressione, non una stima della precisione sui tuoi documenti: quasi tutte le verifiche
+  cambiano un numero, un'unità o uno stato su un controllo che ha una sigla esplicita.
+- Senza modello Verice approva solo le frasi scritte come la fonte; le altre restano non decise.
+- Protocollo, limiti e il confronto letterale usato come riferimento: [docs/misure/reali/readme.md](docs/misure/reali/readme.md).
 
 ## Fotografia v0.1: numeri misurati
 

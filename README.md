@@ -77,10 +77,10 @@ Version v0.3.0. Bilingual interface: English by default, with full Italian parit
 ## Local MCP Server and External Corpus CLI
 
 Verice exposes its Epistemic SQLite Store and Falsification Engine over the Model Context Protocol
-(`JSON-RPC 2.0` on `stdio` and loopback `POST /api/mcp`) with 6 read-only/workspace tools
+(`JSON-RPC 2.0` on `stdio` and loopback `POST /api/mcp`) with 5 read-only/workspace tools
 (`verice_list_workspaces`, `verice_compile_folder`, `verice_query_sql`,
-`verice_lookup_evidence`, `verice_verify_claims`, `verice_record_judgment`), plus a zero-leak
-benchmark CLI for external drives that outputs only aggregate metrics and SHA-256 hashes:
+`verice_lookup_evidence`, `verice_verify_claims`; human judgments can only be recorded from the
+Verice interface), plus a zero-leak benchmark CLI for external drives that outputs only aggregate metrics and SHA-256 hashes:
 
 ```
 python -m verice --mcp
@@ -91,14 +91,14 @@ python -m verice.bench --corpus /Volumes/T7/audit_corpus --out report.json
 
 | Use | With a 16 GB graphics card or a 24 GB Mac | CPU only, 16 GB of RAM |
 |---|---|---|
-| Epistemic Tier-0 & SQL | Instant (`< 2 s`, 0 model calls) | Instant (`< 2 s`, 0 model calls) |
+| Compiling documents & SQL | Seconds, 0 model calls | Seconds, 0 model calls |
 | Risk report | Yes: 7-10 minutes with Gemma 4 26B | Leave it running: about 55 minutes with Gemma 4 E4B |
 | Chat & falsification | Yes | Yes, if short: recommended small models write 10-24 tokens per second |
 | Unstructured extraction | Needs checking | Only a proposal, always to be confirmed |
 
 Where these numbers come from:
-- Tier-0 compilation: measured on the 8 multi-format workspaces of the v0.3 benchmark below (`~2.0 s`
-  total across PDF, 1,200-row XLSX, DOCX and scanner JSON/XML).
+- Compiling documents: on a desktop PC, about 1 second for a 10,000-row table and about 11 seconds for
+  3,000 paragraphs of text. Large projects take longer, only the first time.
 - Report: three runs on an RTX 5080, one on an M5 Pro Mac and one on the CPU alone, on a
   desktop PC limited to 8 threads: a laptop may take longer. Gemma 4 E4B on the CPU met 6
   quality criteria out of 8, the 26B met 7 or 8. The result files are not published.
@@ -132,22 +132,22 @@ Main flags (after the launcher name, for example `./avvia_verice.sh --browser`):
 - `--resta-aperto`: keep running after the app window is closed (Ctrl+C to stop);
 - `--mcp`: run the local `stdio` MCP server without opening a window.
 
-## v0.3 Epistemic evaluation: multi-format corpus
+## v0.3 synthetic benchmark
 
-Reproducible evaluation (`scripts/benchmark_reali.py --deterministic-only`) across 8 multi-format
-workspaces (4 English + 4 Italian: `.pdf` with non-OCR scanned annex pages, 1,100–1,200 row
-`.xlsx` inventories, `Rev 1` vs `Rev 2` `.docx` policies with waiver tables, and `.nmap`, Trivy
-and Bandit reports) totalling 17 labeled verification checks:
+`scripts/benchmark_reali.py` runs 17 labeled checks on 8 small workspaces (4 English, 4 Italian) with
+real file formats and invented content: `.pdf` with scanned pages, `.xlsx` with 1,100-1,200 rows,
+`Rev 1` and `Rev 2` `.docx` policies with waivers, Nmap, Trivy and Bandit reports.
 
-| Arm | Exact verdict accuracy | Conflict recall | False-positive rate on valid claims |
-|---|---:|---:|---:|
-| Flat chunk-RAG (500-row cap) | 7/17 (41.2%) | 62.5% | 62.5% |
-| **Verice v0.3 (Tier-0 + Judge)** | **17/17 (100.0%)** | **100.0%** | **0.0%** |
+| Setup | Correct | Conflicts found | Valid claims flagged as conflicts | Left undecided |
+|---|---:|---:|---:|---:|
+| Verice, no model | 9/17 | 7/8 | 0/8 | 8/17 |
+| Verice + `qwen3.5:4b` | 15/17 | 8/8 | 2/8 | 0/17 |
+| Verice + `qwen3.5:9b` | 17/17 | 8/8 | 0/8 | 0/17 |
 
-- Verice v0.3 wins on 10 checks with 0 losses against flat 500-row chunking (two-sided exact sign
-  test `p = 0.0020`), resolving rows 950–1,140 via SQLite, superseding `Rev 1` clauses, joining
-  active waivers and returning `COVERAGE_UNKNOWN` on non-OCR scanned annexes.
-- Corpus specification and protocol: [docs/misure/reali/readme.md](docs/misure/reali/readme.md).
+- It is a regression test, not an estimate of accuracy on your documents: most checks change a number, a
+  unit or a status on a control that has an explicit code.
+- Without a model Verice approves only claims worded like the source; the others stay undecided.
+- Protocol, limits and the literal matcher used for comparison: [docs/misure/reali/readme.md](docs/misure/reali/readme.md).
 
 ## v0.1 snapshot: measured numbers
 

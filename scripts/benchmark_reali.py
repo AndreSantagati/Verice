@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Public Multi-Format EN+IT Real-World Evaluation Runner (`scripts/benchmark_reali.py`).
+"""Public Multi-Format EN+IT Synthetic Benchmark Runner (`scripts/benchmark_reali.py`).
+
+What it measures: 17 hand-written checks on 8 small workspaces with invented content in real file formats. Most
+checks swap a number, a unit or a status on a control that has an explicit code. It is a regression test of
+file reading, revisions, units and table rows, not an estimate of accuracy on real documents.
 
 Materializes the 8 multi-format workspaces defined in `docs/misure/reali/corpus_pubblico.json`
 into genuine binary `.pdf` (with coordinates + image-only scanned pages), 1,100–1,200 row `.xlsx`,
 revisioned `.docx` (`Rev 1` vs `Rev 2` + waiver annexes), `.csv`, `.nmap`, Trivy `.json`, and
-Bandit `.json` files, then compares 3 evaluation arms:
+Bandit `.json` files, then compares 2 evaluation arms:
 
 1. `verice_epistemic_v3` — Tier-0 Epistemic SQLite Compiler + Deterministic Invariant Judge
    (and Prosecutor -> Adversarial Defender when `--models` are supplied).
-2. `chunk_rag_baseline` — Uncompiled 500-row-capped flat text chunking + literal token/number
-   matcher without revision supersession, unit canonicalization, or scanned-page coverage gating
-   (reproducing the failure modes of v0.2 flat-Markdown ingestion).
-3. `bare_model` — Raw truncated context passed directly to a local LLM (active when `--models`
-   are supplied).
+2. `chunk_rag_baseline` — A hand-written literal matcher: flat text capped at 500 rows, then the first number
+   of the claim against the first number of the best line. It calls no model, so it is neither a real RAG
+   system nor Verice v0.2, and beating it says nothing about them.
+
+There is no bare-model arm here; `python -m verice.bench` has one for private folders.
 
 Usage:
     .venv/bin/python scripts/benchmark_reali.py --deterministic-only
@@ -225,7 +229,7 @@ def _flat_extract_chunks(case_dir: Path) -> list[str]:
 
 
 def _chunk_rag_verdict(chunks: list[str], claim: str) -> str:
-    """Naive lexical chunk retriever + literal number/status comparator (no revision rank, no unit norm)."""
+    """Hand-written stand-in, not a RAG system: lexical retriever + literal number/status comparator (no revision rank, no unit norm)."""
     codes = [m.group(0).lower() for m in _RE_CODE.finditer(claim)]
     claim_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", claim.lower())}
 
@@ -270,7 +274,7 @@ def evaluate_public_benchmark(
     deterministic_only: bool = False,
     llm_factory: Callable[[str], Callable[[list[dict], dict], str]] | None = None,
 ) -> dict:
-    """Run `verice_epistemic_v3` vs `chunk_rag_baseline` (and optional `bare_model`) across all 8 cases."""
+    """Run `verice_epistemic_v3` vs `chunk_rag_baseline` across all 8 cases."""
     t_start = time.perf_counter()
     temp_ctx = tempfile.TemporaryDirectory() if work_dir is None else None
     try:

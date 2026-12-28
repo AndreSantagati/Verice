@@ -29,10 +29,10 @@ from regia.intera import _TESTO, _elenco, _ogg
 from regia.rischio import RIF, ErroreRegia, Regia, pulisci_sezione
 
 from ... import documenti_mirati as DM
-from ... import epistemic as EP
 from ... import indice_progetto as IP
 from . import definizioni as D
 from . import riferimento as RF
+from . import giudice_tabellare as GT
 from . import verifica_affermazioni as VA
 
 VERSIONE = "fasi-2"
@@ -1350,39 +1350,33 @@ class RevisoreBozza(_Base):
 
     def _arbitra(self, sezioni: list[dict], grezzi: dict[int, tuple[str, str]], testi: dict[str, str],
                  res_ver: dict) -> list[dict]:
-        """Arbitrate LLM 'errore' findings against verified claim verdicts (`res_ver['affermazioni']`),
-        suppressing false alarms on claims already confirmed consistent with active sources."""
-        if not self.ARBITRATO or not res_ver.get("affermazioni"):
+        """Confronta i rilievi «errore» con i verdetti in codice. Toglie dalle sezioni quelli smentiti e li
+        restituisce; cambia tipo a quelli che segnalano un'omissione. `grezzi`: problema e correzione prima di
+        `cita`, perché le citazioni inserite dal programma nominano altri controlli."""
+        reg = res_ver.get("registro")
+        if not self.ARBITRATO or reg is None:
             return []
         ritirati: list[dict] = []
-        affermazioni = list(res_ver["affermazioni"])
+        frasi = list(res_ver["affermazioni"]) + list(res_ver.get("frasi_descrittive") or ())
         for s in sezioni:
             testo = " ".join((testi.get(s["titolo"]) or "").split())
-            proprie = [a for a in affermazioni if " ".join(a["testo"].split()) in testo
-                       or (s["titolo_nella_bozza"] and a.get("sezione") == s["titolo_nella_bozza"])]
+            proprie = [a for a in frasi if " ".join(a["testo"].split()) in testo
+                       or (s["titolo_nella_bozza"] and a["sezione"] == s["titolo_nella_bozza"])]
             restano = []
             for r in s["rilievi"]:
-                if r["tipo"] != "errore":
+                esito = GT.arbitra_rilievo(*grezzi[id(r)], proprie, reg) if r["tipo"] == "errore" else None
+                if esito is None:
                     restano.append(r)
                     continue
-                prob_raw, corr_raw = grezzi.get(id(r), ("", ""))
-                codici_rilievo = {
-                    EP.normalize_entity_key(m.group(1))
-                    for m in VA._RE_SIGLA.finditer(f"{prob_raw} {corr_raw}")
-                }
-                collegate = [
-                    a for a in proprie
-                    if codici_rilievo and (
-                        codici_rilievo & {EP.normalize_entity_key(m.group(1)) for m in VA._RE_SIGLA.finditer(a["testo"])}
-                    )
-                ]
-                if collegate and all(a.get("esito") == "supportata" for a in collegate):
-                    prove = [{"affermazione": a["id"], "testo": a["testo"], "id_fonte": a["id_fonte"],
-                              "file_fonte": a["file_fonte"], "riga_fonte": a["riga_fonte"],
-                              "motivazione": a["motivazione"]} for a in collegate]
-                    ritirati.append(r | {"sezione": s["titolo"], "prove": prove})
-                else:
+                prove = [{"affermazione": a["id"], "testo": a["testo"], "id_fonte": a["id_fonte"],
+                          "file_fonte": a["file_fonte"], "riga_fonte": a["riga_fonte"],
+                          "motivazione": a["motivazione"]} for a in esito["affermazioni"]]
+                if esito["azione"] == "declassa":
+                    r["tipo_modello"], r["tipo"], r["prove"] = r["tipo"], esito["tipo"], prove
+                    self._declassati += 1
                     restano.append(r)
+                else:
+                    ritirati.append(r | {"sezione": s["titolo"], "prove": prove})
             s["rilievi"] = restano
         return ritirati
 

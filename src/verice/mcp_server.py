@@ -1,8 +1,9 @@
 """Built-in Local Model Context Protocol (MCP) Server for Verice v0.3.
 
 Exposes Verice's Epistemic SQLite Compiler, Authorizer-Sandboxed Read-Only SQL, Multi-Hop
-Evidence Lookup, Deterministic Invariant + Falsification Verifier, and Human Epistemic Ledger
-over standard JSON-RPC 2.0:
+Evidence Lookup and Deterministic Invariant + Falsification Verifier over standard JSON-RPC 2.0.
+Human Epistemic Ledger judgments can be read but not written from here: an AI client must not be able to
+record a "human" decision that overrides a verdict. Only the analyst can, from the Verice interface.
 - `stdio` transport (`python -m verice --mcp` or `python -m verice.mcp_server`) for Claude Desktop,
   LM Studio, Cursor, OpenCode, and local CLI agents (supports both newline-delimited JSON-RPC and
   `Content-Length` framed streams).
@@ -27,6 +28,7 @@ from .progetti import ErroreProgetto, Progetti
 
 SUPPORTED_MCP_VERSIONS = ("2025-03-26", "2024-11-05")
 DEFAULT_MCP_VERSION = "2024-11-05"
+MAX_CLAIMS_PER_CALL = 60
 
 MCP_TOOLS: list[dict[str, Any]] = [
     {
@@ -46,7 +48,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Compile a read-only local folder (PDFs, 50k-row XLSX/CSV spreadsheets, revisioned DOCX, "
             "Markdown, Nmap/Trivy/Semgrep/Bandit reports) into a Verice Project workspace's "
-            "epistemic.sqlite (<2s Tier-0, 0 LLM calls, automatic secret masking)."
+            "epistemic.sqlite (0 LLM calls, automatic secret masking)."
         ),
         "inputSchema": {
             "type": "object",
@@ -131,29 +133,6 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "model": {"type": "string", "description": "Optional local model tag when use_local_llm is true."},
             },
             "required": ["project_id"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "verice_record_judgment",
-        "description": (
-            "Record an analyst judgment (confirm_conflict, dismiss_false_positive, pin_equivalence) "
-            "in the workspace's persistent Human Epistemic Ledger so future audits apply it automatically."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "project_id": {"type": "string", "description": "Target Verice project_id."},
-                "action": {
-                    "type": "string",
-                    "enum": ["confirm_conflict", "dismiss_false_positive", "pin_equivalence"],
-                },
-                "fingerprint": {"type": "string", "description": "Optional precomputed claim+span fingerprint."},
-                "claim": {"type": "string", "description": "Claim text (used to compute fingerprint if omitted)."},
-                "span_id": {"type": "string", "description": "Cited span ID (e.g. S2 or T1:r4)."},
-                "note": {"type": "string", "default": ""},
-            },
-            "required": ["project_id", "action"],
             "additionalProperties": False,
         },
     },
@@ -284,17 +263,23 @@ class VericeMCPDispatcher:
                 llm_fn = _build_optional_local_llm(model_tag)
 
             with self._open_workspace(pid) as store:
+                not_checkable = 0
                 if isinstance(explicit_claims, list) and explicit_claims:
+                    asked = [str(c) for c in explicit_claims if str(c).strip()]
                     verdicts = [
-                        EP.verify_claim(store, str(c), llm_call=llm_fn, locale=locale)
-                        for c in explicit_claims[:60]
-                        if str(c).strip()
+                        EP.verify_claim(store, c, llm_call=llm_fn, locale=locale)
+                        for c in asked[:MAX_CLAIMS_PER_CALL]
                     ]
+                    unchecked = len(asked) - len(verdicts)
                 elif draft_text.strip():
                     verdicts = []
+                    unchecked = 0
                     for ev in EP.audit_draft_stream(store, draft_text, llm_call=llm_fn, locale=locale):
                         if ev.get("type") == "claim_verdict":
                             verdicts.append(ev["item"])
+                        elif ev.get("type") == "complete":
+                            unchecked = ev["summary"]["claims_unchecked"]
+                            not_checkable = ev["summary"]["sentences_not_checkable"]
                 else:
                     raise ValueError("Provide either 'draft_text' or a non-empty 'claims' array.")
 
@@ -302,45 +287,14 @@ class VericeMCPDispatcher:
                     "project_id": pid,
                     "summary": {
                         "total_claims": len(verdicts),
+                        "claims_unchecked": unchecked,
+                        "sentences_not_checkable": not_checkable,
                         "confirmed_conflicts": sum(1 for v in verdicts if v["verdict"] == EP.VERDICT_CONFLICT),
                         "coverage_unknowns": sum(1 for v in verdicts if v["verdict"] == EP.VERDICT_UNKNOWN),
                         "verified_claims": sum(1 for v in verdicts if v["verdict"] == EP.VERDICT_VERIFIED),
                     },
                     "results": verdicts,
                 }
-
-        if name == "verice_record_judgment":
-            pid = str(args.get("project_id") or "")
-            action = str(args.get("action") or "")
-            fp = str(args.get("fingerprint") or "").strip()
-            claim = str(args.get("claim") or "").strip()
-            span_id = str(args.get("span_id") or "").strip().strip("[]")
-            note = str(args.get("note") or "")
-
-            with self._open_workspace(pid) as store:
-                if not fp:
-                    if not claim:
-                        raise ValueError("Provide either 'fingerprint' or 'claim' (+ optional 'span_id').")
-                    ev_sha = ""
-                    if span_id:
-                        sp = store.get_span(span_id)
-                        if sp is not None:
-                            ev_sha = sp["sha256_masked"]
-                    else:
-                        looked = EP.lookup_entity(store, claim, include_superseded=False, top_k=1)
-                        if looked["spans"]:
-                            ev_sha = looked["spans"][0]["sha256_masked"]
-                            span_id = looked["spans"][0]["span_id"]
-                    fp = EP.compute_ledger_fingerprint(claim, ev_sha)
-
-                entry = store.record_human_judgment(
-                    fingerprint=fp,
-                    action=action,
-                    note=note,
-                    claim_preview=claim[:220],
-                    span_id=span_id,
-                )
-                return {"ok": True, "entry": entry}
 
         raise KeyError(f"Unknown MCP tool: {name!r}")
 

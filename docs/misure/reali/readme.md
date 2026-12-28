@@ -1,15 +1,24 @@
-# Real-World Multi-Format Evaluation Protocol (Verice v0.3)
+# Synthetic Multi-Format Benchmark (Verice v0.3)
 
-This suite evaluates **Harness 3.0 (`verice.epistemic`)** against realistic, unedited-format multi-document workspaces in **English** and **Italian** — eliminating the synthetic prose overfitting of `v0.2` (`giudice_tabellare.py`).
+This suite checks `verice.epistemic` on multi-document workspaces in **English** and **Italian**. The file formats are real; the content is invented.
 
 ## Two Complementary Modes
 
-1. **Public Reproducible Multi-Format Suite (`scripts/benchmark_reali.py` + `corpus_pubblico.json`):**
-   Materializes 8 real-format workspaces combining multi-page `.pdf` policies (including scanned pages without text layers), 1,200-row multi-sheet `.xlsx` asset & control inventories, `Rev 1` vs `Rev 2` `.docx` procedures with Annex waivers, `.csv` registers, and real-format `trivy.json`, `bandit.json`, and `.nmap` outputs in English (`en`) and Italian (`it`).
-   Compares three arms on identical local models (`temperature = 0.0`):
-   - `bare_model`: truncated raw document concatenation;
-   - `chunk_rag_baseline`: lexical top-k paragraph retrieval + single-pass critic;
-   - `verice_epistemic_v3`: Two-Tier Epistemic SQLite Compiler + 1-hop waiver/revision/scan joins + `Invariant Judge → Prosecutor → Adversarial Defender`.
+1. **Public Reproducible Suite (`scripts/benchmark_reali.py` + `corpus_pubblico.json`):**
+   Materializes 8 workspaces combining multi-page `.pdf` policies (including scanned pages without text layers), 1,200-row `.xlsx` inventories, `Rev 1` vs `Rev 2` `.docx` procedures with waiver annexes, `.csv` registers, and `trivy.json`, `bandit.json` and `.nmap` outputs, with 17 labeled checks. Two arms:
+   - `chunk_rag_baseline`: a hand-written literal matcher over flat text capped at 500 rows. It calls no model: it is not a real RAG system, and it is not Verice v0.2;
+   - `verice_epistemic_v3`: SQLite compiler + waiver/revision/scan joins + judge in code, and the Prosecutor/Defender model calls only with `--models`.
+
+   Results measured on 2026-12-28 (RTX 5080, temperature 0, two runs per model with the same result):
+
+   | Arm | Correct | Conflicts found | Valid claims flagged as conflicts | Left undecided |
+   |---|---:|---:|---:|---:|
+   | Literal matcher | 7/17 | 5/8 | 5/8 | - |
+   | Verice, no model | 9/17 | 7/8 | 0/8 | 8/17 |
+   | Verice + `qwen3.5:4b` | 15/17 | 8/8 | 2/8 | 0/17 |
+   | Verice + `qwen3.5:9b` | 17/17 | 8/8 | 0/8 | 0/17 |
+
+   **Limits.** Most checks swap a number, a unit or a status on a control with an explicit code, and the cases, the labels and the literal matcher were written together with the code they test. 17 checks are too few to estimate accuracy on real documents. Use this suite to notice regressions. An earlier version of the judge scored 17/17 without a model because it approved any claim whose code and number matched, whatever the sentence said ("logs are deleted after 90 days" against "logs are retained for 90 days").
 
 2. **Private Workstation / External SSD Zero-Leak CLI (`python -m verice.bench`):**
    Runs directly against any read-only folder on your machine (for example an external SSD of GRC documentation and vulnerability scans) and outputs **only** SHA-256 corpus fingerprints, structural distributions, compile latencies, citation validity, Defender suppression rates, and paired sign-test p-values — never filenames, paths, or text excerpts:

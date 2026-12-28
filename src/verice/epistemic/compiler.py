@@ -1,6 +1,6 @@
 """Two-Tier Progressive Epistemic Compiler for Verice v0.3.
 
-- **Tier 0 (`compile_tier0`, <2s, 0 LLM calls):** Deterministically compiles PDFs (with PyMuPDF
+- **Tier 0 (`compile_tier0`, 0 LLM calls):** Deterministically compiles PDFs (with PyMuPDF
   page/bbox coordinates + pdfplumber tables), Word `.docx` (`python-docx`), Excel `.xlsx`
   (`openpyxl`, up to 50,000 rows per sheet into SQLite `tbl_t#`), CSV, Markdown/text, and security
   evidence (`nmap`, `trivy`, `bandit`, `semgrep`, HTTP headers, static rules) into `epistemic.sqlite`,
@@ -25,6 +25,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
+import threading
 import subprocess
 import tempfile
 from typing import Any, Callable
@@ -118,11 +120,10 @@ def save_project_raw_file(cartella_dati: Path, pid: str, fid: str, filename: str
     so PyMuPDF page rendering, bounding-box inspection, and opt-in Local OCR work on uploaded files."""
     dest = project_raw_file_path(cartella_dati, pid, fid, filename)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, data)
-    finally:
-        os.close(fd)
+    # Without O_BINARY Windows rewrites every LF byte as CRLF and corrupts PDF/XLSX/DOCX files.
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
     return dest
 
 
@@ -139,7 +140,7 @@ def compile_tier0(
     mtime: float | None = None,
     finalize: bool = True,
 ) -> dict:
-    """Deterministically compile a single file into `store` (<2s, 0 LLM calls)."""
+    """Deterministically compile a single file into `store` (0 LLM calls)."""
     if not data:
         raise ValueError(f"Cannot compile empty file: {filename!r}")
     digest = sha256_bytes(data)
@@ -152,20 +153,60 @@ def compile_tier0(
         return {"doc_id": did, "filename": filename, "skipped_unchanged": True}
 
     ext = os.path.splitext(filename)[1].lower()
+    # The hash is saved only at the end: a compilation interrupted halfway is done again, not taken as complete.
     if ext == ".pdf":
-        info = _compile_pdf(store, did, filename, data, digest, source_kind, source_path, mtime)
+        info = _compile_pdf(store, did, filename, data, "", source_kind, source_path, mtime)
     elif ext == ".xlsx":
-        info = _compile_xlsx(store, did, filename, data, digest, source_kind, source_path, mtime)
+        info = _compile_xlsx(store, did, filename, data, "", source_kind, source_path, mtime)
     elif ext == ".docx":
-        info = _compile_docx(store, did, filename, data, digest, source_kind, source_path, mtime)
+        info = _compile_docx(store, did, filename, data, "", source_kind, source_path, mtime)
     elif ext == ".csv":
-        info = _compile_csv(store, did, filename, data, digest, source_kind, source_path, mtime)
+        info = _compile_csv(store, did, filename, data, "", source_kind, source_path, mtime)
     else:
-        info = _compile_text_or_security(store, did, filename, data, digest, source_kind, source_path, mtime)
+        info = _compile_text_or_security(store, did, filename, data, "", source_kind, source_path, mtime)
+    with store._lock, store.db:
+        store.db.execute("UPDATE documents SET sha256 = ? WHERE doc_id = ?", (digest, did))
 
     if finalize:
         finalize_compilation(store)
     return info
+
+
+def record_unreadable_file(
+    store: EpistemicStore,
+    *,
+    filename: str,
+    reason: str,
+    doc_id: str,
+    sha256: str = "",
+    source_kind: str = "upload",
+    source_path: str = "",
+    mtime: float | None = None,
+) -> None:
+    """Keep a file that could not be read in the store as an open coverage gap, so its absence is never silent.
+
+    Replaces any earlier content of the document: what was compiled before may no longer be true. An empty `sha256`
+    and a missing `mtime` make the next compilation try again."""
+    store.upsert_document(
+        doc_id=doc_id, filename=filename, sha256=sha256,
+        doc_type=os.path.splitext(filename)[1].lower().lstrip(".") or "unknown",
+        source_kind=source_kind, source_path=source_path, mtime=mtime, tier1_status="complete",
+    )
+    store.insert_coverage_gap(
+        doc_id=doc_id, gap_type="unreadable_file", detail=f"{filename}: file could not be read ({reason}).",
+    )
+
+
+_FOLDER_NOTICE_ID = "dir_folder_notice"
+
+
+def _record_folder_notice(store: EpistemicStore, detail: str) -> None:
+    """Coverage gap about the linked folder as a whole; the next complete scan removes it."""
+    store.upsert_document(
+        doc_id=_FOLDER_NOTICE_ID, filename="(linked folder)", sha256="", doc_type="folder",
+        source_kind="folder", tier1_status="complete",
+    )
+    store.insert_coverage_gap(doc_id=_FOLDER_NOTICE_ID, gap_type="unreadable_file", detail=detail)
 
 
 def finalize_compilation(store: EpistemicStore) -> dict:
@@ -345,8 +386,11 @@ def _compile_pdf(
                             page_num=p_idx,
                         )
                         tables_loaded += 1
-    except Exception:  # noqa: BLE001 — malformed PDF vector lines must never abort compilation
-        pass
+    except Exception as e:  # noqa: BLE001 — malformed PDF vector lines must never abort compilation
+        store.insert_coverage_gap(
+            doc_id=doc_id, gap_type="unreadable_file",
+            detail=f"{filename}: tables could not be extracted ({type(e).__name__}); only running text was read.",
+        )
 
     if prose_spans == 0:
         with store._lock, store.db:
@@ -673,6 +717,7 @@ def compile_folder_tier0(store: EpistemicStore, folder_path: str | Path) -> dict
     active_doc_ids: set[str] = set()
     compiled = 0
     skipped = 0
+    unreadable = 0
 
     for item in scan["file"]:
         rel = str(item.get("rel") or item.get("nome_relativo") or "")
@@ -683,14 +728,16 @@ def compile_folder_tier0(store: EpistemicStore, folder_path: str | Path) -> dict
 
         with store._lock:
             existing = store.db.execute(
-                "SELECT mtime FROM documents WHERE doc_id = ? AND source_kind = 'folder'", (did,)
+                "SELECT mtime FROM documents WHERE doc_id = ? AND source_kind = 'folder' AND sha256 != ''", (did,)
             ).fetchone()
         if existing is not None and existing["mtime"] is not None and abs(float(existing["mtime"]) - mtime) < 1e-6:
             skipped += 1
             continue
+        raw = b""
         try:
             raw = abs_path.read_bytes()
             if not raw:
+                store.remove_document(did)
                 continue
             compile_tier0(
                 store,
@@ -703,8 +750,19 @@ def compile_folder_tier0(store: EpistemicStore, folder_path: str | Path) -> dict
                 finalize=False,
             )
             compiled += 1
-        except Exception:  # noqa: BLE001 — unreadable individual file must not halt folder compile
-            continue
+        except Exception as e:  # noqa: BLE001 — unreadable individual file must not halt folder compile
+            unreadable += 1
+            settled = raw and not isinstance(e, sqlite3.Error)  # locked file or busy store: try again next time
+            record_unreadable_file(
+                store, filename=rel, reason=type(e).__name__, doc_id=did,
+                sha256=sha256_bytes(raw) if settled else "", source_kind="folder", source_path=str(abs_path),
+                mtime=mtime if settled else None,
+            )
+
+    if scan["troncata"]:
+        active_doc_ids.add(_FOLDER_NOTICE_ID)
+        _record_folder_notice(
+            store, f"The linked folder has too many files: only the first {len(scan['file'])} were read.")
 
     # Prune deleted folder files
     with store._lock:
@@ -717,11 +775,24 @@ def compile_folder_tier0(store: EpistemicStore, folder_path: str | Path) -> dict
             store.remove_document(old_id)
 
     post = finalize_compilation(store)
-    return {"compiled": compiled, "skipped": skipped, **post, "summary": store.summary()}
+    return {
+        "compiled": compiled, "skipped": skipped, "unreadable": unreadable, **post, "summary": store.summary(),
+    }
+
+
+_COMPILE_LOCKS: dict[str, threading.Lock] = {}
 
 
 def compile_project_tier0(cartella_dati: Path, progetti, pid: str) -> EpistemicStore:
-    """Open (and incrementally Tier-0 compile) `<dati>/progetti/<pid>/epistemic.sqlite`."""
+    """Open (and incrementally Tier-0 compile) `<dati>/progetti/<pid>/epistemic.sqlite`.
+
+    One compilation at a time per project: the page sends several requests together, and two compilations of the
+    same files would assign the same span ids and fail."""
+    with _COMPILE_LOCKS.setdefault(str(project_epistemic_path(cartella_dati, pid)), threading.Lock()):
+        return _compile_project_tier0(cartella_dati, progetti, pid)
+
+
+def _compile_project_tier0(cartella_dati: Path, progetti, pid: str) -> EpistemicStore:
     proj = progetti.leggi(pid)
     db_path = project_epistemic_path(cartella_dati, pid)
     store = EpistemicStore(db_path)
@@ -734,16 +805,24 @@ def compile_project_tier0(cartella_dati: Path, progetti, pid: str) -> EpistemicS
         active_upload_ids.add(did)
         raw_path = project_raw_file_path(cartella_dati, pid, fid, fname)
         if raw_path.is_file():
-            raw_bytes = raw_path.read_bytes()
-            compile_tier0(
-                store,
-                filename=fname,
-                data=raw_bytes,
-                doc_id=did,
-                source_kind="upload",
-                source_path=str(raw_path),
-                finalize=False,
-            )
+            raw_bytes = b""
+            try:
+                raw_bytes = raw_path.read_bytes()
+                compile_tier0(
+                    store,
+                    filename=fname,
+                    data=raw_bytes,
+                    doc_id=did,
+                    source_kind="upload",
+                    source_path=str(raw_path),
+                    finalize=False,
+                )
+            except Exception as e:  # noqa: BLE001 — one unreadable upload must not block the whole project
+                settled = raw_bytes and not isinstance(e, sqlite3.Error)
+                record_unreadable_file(
+                    store, filename=fname, reason=type(e).__name__, doc_id=did,
+                    sha256=sha256_bytes(raw_bytes) if settled else "", source_path=str(raw_path),
+                )
         else:
             # Legacy project file where only extracted `.txt` exists
             try:
@@ -775,6 +854,8 @@ def compile_project_tier0(cartella_dati: Path, progetti, pid: str) -> EpistemicS
         try:
             compile_folder_tier0(store, proj["cartella_locale"])
         except indice_progetto.ErroreCartella:
+            _record_folder_notice(
+                store, "The linked folder is not available: its current content was not read.")
             finalize_compilation(store)
     else:
         finalize_compilation(store)
@@ -905,7 +986,7 @@ def make_ollama_vision_ocr_fn(motore: motori.Motore, modello: str) -> Callable[[
             {
                 "role": "user",
                 "content": f"Transcribe page {page_num}.",
-                "immagini": [{"mime": "image/png", "dati_b64": b64}],
+                "immagini": [{"mime": "image/png", "base64": b64}],
             },
         ]
         txt, _ = motori.chat_completa(motore, modello, msgs, temperatura=0.0, max_token=1536)

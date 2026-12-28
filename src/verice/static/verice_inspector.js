@@ -19,6 +19,7 @@
   let auditDetOnly = false;
   let auditResults = [];
   let auditSummary = null;
+  let auditFound = 0;
   let auditAbort = null;
   let activeBlobUrl = null;
 
@@ -88,6 +89,7 @@
       lastSpanId = null;
       auditResults = [];
       auditSummary = null;
+      auditFound = 0;
       revokePdfBlob();
       if (activePid) refreshProjectStatus().then(() => { if (isOpen()) renderShell(); });
       else if (isOpen()) renderShell();
@@ -146,6 +148,16 @@
     }
   }
 
+  const isScannedGap = (g) => g.gap_type === "scanned_page_unocred";
+
+  // What was not read, with the names of the files that could not be opened at all.
+  function gapTextHtml(gaps) {
+    const unreadable = gaps.filter((g) => g.gap_type === "unreadable_file");
+    const names = unreadable.slice(0, 5).map((g) => `<div>${esc(g.detail || g.filename || "")}</div>`).join("");
+    const more = unreadable.length > 5 ? `<div>… +${unreadable.length - 5}</div>` : "";
+    return `<div class="isp-gap-testo">⚠ ${gaps.length} ${esc(tr("coverage_gaps", "coverage gap(s): part of the content was not read"))}${names}${more}</div>`;
+  }
+
   async function renderSourceOverview(container) {
     if (!projectStatus) await refreshProjectStatus();
     if (!container.isConnected) return;
@@ -155,8 +167,8 @@
 
     if (gaps.length) {
       html += `<div class="isp-gap-box">
-        <div class="isp-gap-testo">⚠ ${esc(String(gaps.length))} unread scanned page(s) / coverage gap(s)</div>
-        <button type="button" class="bottone secondario isp-ocr-btn" id="isp-overview-ocr">${esc(tr("run_local_ocr", "Run Local OCR"))}</button>
+        ${gapTextHtml(gaps)}
+        ${gaps.some(isScannedGap) ? `<button type="button" class="bottone secondario isp-ocr-btn" id="isp-overview-ocr">${esc(tr("run_local_ocr", "Run Local OCR"))}</button>` : ""}
       </div>`;
     }
     if (tables.length) {
@@ -393,6 +405,23 @@
 
   // ── Falsification Audit & Cross-Check Tab ───────────────────────────────────
 
+  // Claims of the draft that got no verdict, also when the audit was stopped halfway.
+  function auditUnchecked() {
+    if (auditSummary) return auditSummary.claims_unchecked || 0;
+    return Math.max(0, auditFound - auditResults.length);
+  }
+
+  function auditLimitsHtml() {
+    if (auditAbort) return "";
+    const unchecked = auditUnchecked();
+    const notCheckable = (auditSummary && auditSummary.sentences_not_checkable) || 0;
+    const rows = [
+      unchecked ? `⚠ ${unchecked} ${tr("audit_unchecked", "claim(s) of the draft were NOT checked")}` : "",
+      notCheckable ? `${notCheckable} ${tr("audit_not_checkable", "sentence(s) skipped: no value, code or obligation to check")}` : "",
+    ].filter(Boolean);
+    return rows.length ? `<div class="isp-gap-box" id="audit-limits"><div class="isp-gap-testo">${rows.map((t) => `<div>${esc(t)}</div>`).join("")}</div></div>` : "";
+  }
+
   function renderAuditTab(container) {
     const running = !!auditAbort;
     const gaps = ((projectStatus && projectStatus.coverage_gaps) || []).filter((g) => !g.resolved_by_ocr);
@@ -407,6 +436,7 @@
         <span class="audit-cnt unknown">🟡 ${nUnk} ${esc(tr("verdict_unknown", "Coverage Unknown"))}</span>
         <span class="audit-cnt verified">🟢 ${nVer} ${esc(tr("verdict_verified", "Verified"))}</span>
       </div>
+      ${auditLimitsHtml()}
       <div class="audit-export-bar">
         <button type="button" class="bottone secondario" data-export-fmt="xlsx">${esc(tr("export_xlsx", "⬇ .xlsx Workpaper"))}</button>
         <button type="button" class="bottone secondario" data-export-fmt="docx">${esc(tr("export_docx", "⬇ .docx Report"))}</button>
@@ -417,8 +447,8 @@
     let gapHtml = "";
     if (gaps.length) {
       gapHtml = `<div class="isp-gap-box">
-        <div class="isp-gap-testo">⚠ ${esc(String(gaps.length))} unread scanned page(s) in Project</div>
-        <button type="button" class="bottone secondario" id="audit-ocr-btn">${esc(tr("run_local_ocr", "Run Local OCR"))}</button>
+        ${gapTextHtml(gaps)}
+        ${gaps.some(isScannedGap) ? `<button type="button" class="bottone secondario" id="audit-ocr-btn">${esc(tr("run_local_ocr", "Run Local OCR"))}</button>` : ""}
       </div>`;
     }
 
@@ -526,6 +556,7 @@
     if (!text || !activePid) return;
     auditResults = [];
     auditSummary = null;
+    auditFound = 0;
     const ctrl = new AbortController();
     auditAbort = ctrl;
     renderAuditTab(container);
@@ -561,6 +592,7 @@
           if (!line.startsWith("data:")) continue;
           const ev = JSON.parse(line.slice(5));
           if (ev.type === "progress") {
+            auditFound = ev.claims_found || ev.total || 0;
             const p = progEl();
             if (p) p.textContent = `${ev.step}/${ev.total}`;
           } else if (ev.type === "claim_verdict" && ev.item) {
@@ -614,6 +646,8 @@
           format,
           audit_results: auditResults,
           draft_text: auditDraft,
+          claims_unchecked: auditUnchecked(),
+          sentences_not_checkable: auditSummary ? (auditSummary.sentences_not_checkable || 0) : null,
         }),
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -654,7 +688,7 @@
       `${activeDocs} active doc(s)`,
       supDocs ? `${supDocs} superseded` : "",
       tbls ? `${tbls} table(s) (${c.materialized_rows || 0} rows)` : "",
-      gapCount ? `⚠ ${gapCount} coverage gap(s)` : "✓ 100% readable coverage",
+      gapCount ? `⚠ ${gapCount} coverage gap(s)` : "✓ no coverage gaps detected",
     ].filter(Boolean);
 
     const txt = document.createElement("span");

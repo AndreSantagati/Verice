@@ -52,6 +52,8 @@ class RichiestaExport(BaseModel):
     format: str = Field("xlsx", pattern="^(xlsx|docx|md)$")
     audit_results: list[dict] = Field(default_factory=list, max_length=500)
     draft_text: str = Field("", max_length=250_000)
+    claims_unchecked: Optional[int] = Field(None, ge=0)
+    sentences_not_checkable: Optional[int] = Field(None, ge=0)
 
 
 def crea_router(ctx: ContestoApp) -> APIRouter:
@@ -312,22 +314,26 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                 ]
 
             results = [dict(x) for x in r.audit_results if isinstance(x, dict)]
+            audited = True
+            claims_unchecked = r.claims_unchecked
+            not_checkable = r.sentences_not_checkable
             if not results and r.draft_text.strip():
                 for ev in EP.audit_draft_stream(store, r.draft_text, llm_call=None, locale=locale):
                     if ev.get("type") == "claim_verdict":
                         results.append(ev["item"])
+                    elif ev.get("type") == "complete":
+                        claims_unchecked = ev["summary"]["claims_unchecked"]
+                        not_checkable = ev["summary"]["sentences_not_checkable"]
             elif not results:
-                # Export recorded human ledger + active observed structured claims when no draft is passed
+                # No audit was run: list what the project holds, without giving any verdict on it
+                audited = False
                 for entry in store.list_human_ledger():
-                    act = entry["action"]
                     results.append({
-                        "verdict": EP.VERDICT_CONFLICT if act == "confirm_conflict" else EP.VERDICT_VERIFIED,
+                        "verdict": EW.ANALYST_DECISION,
                         "stage": "human_ledger",
                         "claim": entry["claim_preview"],
                         "evidence_span_id": entry["span_id"],
-                        "evidence_filename": "",
-                        "evidence_verbatim": "",
-                        "reasoning": entry["note"] or f"Human Ledger ({act})",
+                        "reasoning": f"{entry['action']}: {entry['note']}" if entry["note"] else entry["action"],
                     })
                 with store._lock:
                     obs = store.db.execute(
@@ -343,15 +349,16 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                     ).fetchall()
                 for row in obs:
                     results.append({
-                        "verdict": EP.VERDICT_VERIFIED,
+                        "verdict": EW.NOT_AUDITED,
                         "stage": "compiled_corpus",
                         "claim": f"{row['entity_key']} · {row['attribute']}: {row['value_raw']}",
                         "evidence_span_id": row["span_id"],
                         "evidence_filename": row["filename"],
                         "evidence_verbatim": row["verbatim_masked"],
-                        "reasoning": "Active compiled corpus fact",
+                        "reasoning": "Read from the document, not checked against anything",
                     })
 
+        scope = {"audited": audited, "claims_unchecked": claims_unchecked, "sentences_not_checkable": not_checkable}
         slug = EW.safe_filename_slug(project_name)
         fmt = r.format.lower()
         if fmt == "xlsx":
@@ -361,6 +368,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                 audit_results=results,
                 coverage_gaps=gaps,
                 locale=locale,
+                scope=scope,
             )
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         elif fmt == "docx":
@@ -370,6 +378,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                 audit_results=results,
                 coverage_gaps=gaps,
                 locale=locale,
+                scope=scope,
             )
             mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         else:
@@ -379,6 +388,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                 audit_results=results,
                 coverage_gaps=gaps,
                 locale=locale,
+                scope=scope,
             )
             mime = "text/markdown; charset=utf-8"
 

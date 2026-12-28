@@ -327,7 +327,8 @@ def test_split_pane_citation_pills_pdf_bbox_table_focus_and_audit_ledger(tab, ep
     tab.wait_for("Boolean(document.querySelector('#audit-draft-input'))")
     tab.eval("""
       const inp = document.querySelector('#audit-draft-input');
-      inp.value = 'Control IR-01 requires early warning within 1 day.\\nControl IR-01 deadline is 72 hours.';
+      inp.value = 'Control IR-01: Early warning notification to CSIRT must be sent within 1 day.\\n'
+        + 'Control IR-01: Early warning notification to CSIRT must be sent within 72 hours.\\nThe weather was nice today.';
       inp.dispatchEvent(new Event('input'));
       const det = document.querySelector('#audit-det-only');
       det.checked = true;
@@ -338,6 +339,8 @@ def test_split_pane_citation_pills_pdf_bbox_table_focus_and_audit_ledger(tab, ep
     assert tab.eval("document.querySelectorAll('#audit-cards .audit-card.conflict').length") == 1
     assert tab.eval("document.querySelectorAll('#audit-cards .audit-card.verified').length") == 1
     assert tab.eval("document.querySelectorAll('[data-export-fmt]').length") == 3
+    # The sentence with nothing to check is counted, not silently dropped
+    tab.wait_for("(document.querySelector('#audit-limits') || {textContent: ''}).textContent.trim().startsWith('1 ')")
 
     # Click "Dismiss false alarm" on the conflict card -> updates live to VERIFIED and persists in human_ledger!
     tab.eval("document.querySelector('#audit-cards .audit-card.conflict [data-ledger-act=\"dismiss_false_positive\"]').click()")

@@ -460,7 +460,7 @@ def verify_absence_against_coverage(store: EpistemicStore, search_query: str) ->
             "open_coverage_gaps": open_gaps,
             "reason": (
                 f"No text match found, but {len(open_gaps)} unread coverage gap(s) exist "
-                "(scanned pages, diagrams, or truncated rows)."
+                "(unreadable files, scanned pages, diagrams, or truncated rows)."
             ),
         }
     return {

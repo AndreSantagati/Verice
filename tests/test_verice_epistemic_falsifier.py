@@ -35,8 +35,12 @@ def test_invariant_judge_verifies_unit_equivalences_and_catches_real_mismatches_
         assert v1["verdict"] == EP.VERDICT_VERIFIED and v1["stage"] == "invariant_judge"
 
         # 7 days == 1 week -> VERIFIED in 0 LLM calls
-        v2 = EP.verify_claim(store, "Control CT-03 Key Rotation runs every 7 days.", llm_call=forbid_llm)
+        v2 = EP.verify_claim(store, "Control CT-03 Key Rotation threshold is 7 days.", llm_call=forbid_llm)
         assert v2["verdict"] == EP.VERDICT_VERIFIED and v2["stage"] == "invariant_judge"
+
+        # "runs every" is not in the source: the equal value alone is not enough, the model has to read it
+        v3 = EP.verify_claim(store, "Control CT-03 Key Rotation runs every 7 days.")
+        assert v3["verdict"] == EP.VERDICT_UNKNOWN and v3["stage"] == "deterministic_only"
 
         # 48 hours != 4 hours -> CONFIRMED_CONFLICT in 0 LLM calls
         c1 = EP.verify_claim(store, "Control CT-02 Incident Triage threshold is 48 hours.", llm_call=forbid_llm)

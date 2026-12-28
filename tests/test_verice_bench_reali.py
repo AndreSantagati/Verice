@@ -37,7 +37,7 @@ def test_exact_two_sided_sign_test_p_values():
     assert bench.exact_two_sided_sign_test_p(9, 1) < 0.025
 
 
-def test_public_multiformat_en_it_benchmark_100pct_vs_chunk_rag(tmp_path):
+def test_public_multiformat_en_it_benchmark_never_wrong_without_a_model(tmp_path):
     mod = _load_benchmark_reali()
     report = mod.evaluate_public_benchmark(work_dir=tmp_path / "materialized", deterministic_only=True)
 
@@ -46,17 +46,17 @@ def test_public_multiformat_en_it_benchmark_100pct_vs_chunk_rag(tmp_path):
     rag = report["arms"]["chunk_rag_baseline"]
 
     assert v3["labeled_checks"] == 17
-    assert v3["exact_accuracy"] == 1.0
-    assert v3["conflict_recall"] == 1.0
+    # Without a model the judge may abstain (the model decides those claims), but it must never be wrong
+    runs = [v for c in report["cases"] for v in c["verice_runs"]["deterministic_tier0"]]
+    assert all(v["verdict"] in (v["expected"], EP.VERDICT_UNKNOWN) for v in runs)
+    assert sum(v["verdict"] == v["expected"] for v in runs) >= 9
+    assert v3["conflict_recall"] >= 0.85
     assert v3["false_positive_rate_on_valid"] == 0.0
     assert v3["coverage_unknown_accuracy"] == 1.0
 
-    # Uncompiled 500-row-capped chunk RAG fails >500-row XLSX rows, Rev1/Rev2 supersession, and unit norms
+    # The hand-written literal matcher fails >500-row XLSX rows, Rev1/Rev2 supersession, and unit norms
     assert rag["exact_accuracy"] < 0.55
     assert rag["false_positive_rate_on_valid"] >= 0.5
-    assert v3["wins_vs_chunk_rag"] >= 9
-    assert v3["losses_vs_chunk_rag"] == 0
-    assert v3["sign_test_p_vs_chunk_rag"] < 0.01
 
     # Verify Case 1 recorded an actual scanned_page_unocred coverage gap on page 3
     case1 = next(c for c in report["cases"] if c["case_id"] == "en_01_nis2_incident_and_scanned_annex")

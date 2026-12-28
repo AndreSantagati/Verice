@@ -21,6 +21,10 @@ from openpyxl.utils import get_column_letter
 from . import epistemic as EP
 from . import i18n
 
+# Rows that are not the outcome of an audit; they are never counted among the verified claims.
+NOT_AUDITED = "NOT_AUDITED"
+ANALYST_DECISION = "ANALYST_DECISION"
+
 _LABELS: dict[str, dict[str, str]] = {
     "en": {
         "report_title": "Verice Epistemic Verification Workpaper",
@@ -41,6 +45,10 @@ _LABELS: dict[str, dict[str, str]] = {
         "unknowns": "Coverage Unknowns",
         "verified": "Verified Claims",
         "suppressed": "False Alarms Suppressed (Defender / Ledger)",
+        "audit_status": "Audit",
+        "audit_none": "NO AUDIT WAS RUN: the rows below come from the documents and the ledger, nothing was verified.",
+        "unchecked": "Claims Left Unchecked",
+        "not_checkable": "Sentences Not Checkable (no value, code or obligation)",
         "col_idx": "#",
         "col_verdict": "Verdict",
         "col_stage": "Verification Stage",
@@ -57,7 +65,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "cov_detail": "Disclosure Detail",
         "cov_open": "Open (Unresolved)",
         "cov_resolved": "Resolved via Local OCR",
-        "no_gaps": "100% readable coverage — zero unread scanned pages or locked files detected.",
+        "no_gaps": "No unreadable files, unread scanned pages or locked files were detected.",
     },
     "it": {
         "report_title": "Carta di Lavoro di Verifica Epistemica Verice",
@@ -78,6 +86,10 @@ _LABELS: dict[str, dict[str, str]] = {
         "unknowns": "Copertura Ignota",
         "verified": "Affermazioni Verificate",
         "suppressed": "Falsi Allarmi Soppressi (Defender / Registro)",
+        "audit_status": "Audit",
+        "audit_none": "NESSUN AUDIT ESEGUITO: le righe sotto vengono dai documenti e dal registro, nulla è stato verificato.",
+        "unchecked": "Affermazioni Non Controllate",
+        "not_checkable": "Frasi Non Controllabili (senza valori, codici o obblighi)",
         "col_idx": "#",
         "col_verdict": "Esito",
         "col_stage": "Stadio di Verifica",
@@ -94,7 +106,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "cov_detail": "Dettaglio Limitazione",
         "cov_open": "Aperta (Non risolta)",
         "cov_resolved": "Risolta tramite OCR Locale",
-        "no_gaps": "Copertura leggibile al 100% — nessuna pagina scansionata non letta o file protetto.",
+        "no_gaps": "Nessun file illeggibile, pagina scansionata non letta o file protetto rilevato.",
     },
 }
 
@@ -119,11 +131,20 @@ def _summary_rows(
     summary: dict[str, Any],
     audit_results: list[dict],
     L: dict[str, str],
+    scope: dict[str, Any] | None = None,
 ) -> list[tuple[str, Any]]:
     cnt = _counts(audit_results)
+    scope = scope or {}
+    limits = [] if scope.get("audited", True) else [(L["audit_status"], L["audit_none"])]
+    limits += [
+        (L[label], int(scope[key]))
+        for label, key in (("unchecked", "claims_unchecked"), ("not_checkable", "sentences_not_checkable"))
+        if scope.get(key) is not None
+    ]
     return [
         (L["project"], project_name),
         (L["generated_utc"], ts_utc),
+        *limits,
         (L["docs_active"], int(summary.get("active_documents", 0))),
         (L["docs_superseded"], int(summary.get("superseded_documents", 0))),
         (L["spans_total"], int(summary.get("spans", 0))),
@@ -147,6 +168,7 @@ def export_workpaper_xlsx(
     audit_results: list[dict],
     coverage_gaps: list[dict],
     locale: str = "en",
+    scope: dict[str, Any] | None = None,
 ) -> bytes:
     """Build a multi-sheet `.xlsx` audit workpaper using `openpyxl`."""
     loc = i18n.normalize_locale(locale)
@@ -171,7 +193,7 @@ def export_workpaper_xlsx(
     for cell in ws1[1]:
         cell.fill = header_fill
         cell.font = header_font
-    for k, v in _summary_rows(project_name, ts_utc, summary, audit_results, L):
+    for k, v in _summary_rows(project_name, ts_utc, summary, audit_results, L, scope):
         ws1.append([k, v])
     ws1.freeze_panes = "A2"
     ws1.column_dimensions["A"].width = 42
@@ -262,6 +284,7 @@ def export_workpaper_docx(
     audit_results: list[dict],
     coverage_gaps: list[dict],
     locale: str = "en",
+    scope: dict[str, Any] | None = None,
 ) -> bytes:
     """Build a structured `.docx` verification report using `python-docx`."""
     loc = i18n.normalize_locale(locale)
@@ -272,7 +295,7 @@ def export_workpaper_docx(
     doc.add_heading(f"{L['report_title']} — {project_name}", level=1)
 
     doc.add_heading(L["sheet_summary"], level=2)
-    s_rows = _summary_rows(project_name, ts_utc, summary, audit_results, L)
+    s_rows = _summary_rows(project_name, ts_utc, summary, audit_results, L, scope)
     s_tbl = doc.add_table(rows=len(s_rows) + 1, cols=2)
     s_tbl.cell(0, 0).text = L["metric"]
     s_tbl.cell(0, 1).text = L["value"]
@@ -328,6 +351,7 @@ def export_workpaper_markdown(
     audit_results: list[dict],
     coverage_gaps: list[dict],
     locale: str = "en",
+    scope: dict[str, Any] | None = None,
 ) -> bytes:
     """Build a GFM `.md` verification workpaper."""
     loc = i18n.normalize_locale(locale)
@@ -342,7 +366,7 @@ def export_workpaper_markdown(
         f"| {L['metric']} | {L['value']} |",
         "| --- | --- |",
     ]
-    for k, v in _summary_rows(project_name, ts_utc, summary, audit_results, L):
+    for k, v in _summary_rows(project_name, ts_utc, summary, audit_results, L, scope):
         lines.append(f"| {k} | {v} |")
 
     lines.extend(["", f"## {L['sheet_matrix']}", ""])

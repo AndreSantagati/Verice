@@ -153,8 +153,20 @@ class EpistemicStore:
             self.db.execute("PRAGMA foreign_keys = ON")
             if not self.is_memory:
                 self.db.execute("PRAGMA journal_mode = WAL")
+            if self.db.execute("PRAGMA user_version").fetchone()[0] == 1:
+                self._migrate_from_v1()
             self.db.executescript(S.DDL)
             self.db.execute(f"PRAGMA user_version = {S.SCHEMA_VERSION}")
+
+    def _migrate_from_v1(self) -> None:
+        """v1 ranked revisions wrongly and could not record unreadable files: compile everything again.
+
+        Every table except `human_ledger` is derived from the documents, so only the analyst's judgments are kept."""
+        for r in self.db.execute("SELECT sql_table_name FROM tables_meta").fetchall():
+            if re.fullmatch(r"tbl_t\d+", r["sql_table_name"]):
+                self.db.execute(f'DROP TABLE IF EXISTS "{r["sql_table_name"]}"')
+        for table in ("coverage_gaps", "xrefs", "claims", "tables_meta", "spans_fts", "spans", "documents"):
+            self.db.execute(f"DROP TABLE IF EXISTS {table}")
 
     def close(self) -> None:
         with self._lock:

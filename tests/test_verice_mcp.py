@@ -23,7 +23,7 @@ def test_python311_syntax_mcp_server():
     ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 11))
 
 
-def test_mcp_stdio_subprocess_end_to_end_all_six_tools(tmp_path):
+def test_mcp_stdio_subprocess_end_to_end_all_tools(tmp_path):
     # Note: indice_progetto forbids /tmp directly unless subfolder is inside a non-/tmp parent OR
     # wait — valida_cartella_locale forbids /tmp itself, NOT subdirectories like tmp_path / "corpus"!
     corpus_dir = tmp_path / "audit_corpus"
@@ -84,7 +84,6 @@ def test_mcp_stdio_subprocess_end_to_end_all_six_tools(tmp_path):
             "verice_query_sql",
             "verice_lookup_evidence",
             "verice_verify_claims",
-            "verice_record_judgment",
         ]
 
         # 2. verice_compile_folder
@@ -140,7 +139,7 @@ def test_mcp_stdio_subprocess_end_to_end_all_six_tools(tmp_path):
         assert looked["isError"] is False
         assert any("48 hours" in sp["verbatim_masked"] for sp in looked["structuredContent"]["spans"])
 
-        # 6. verice_verify_claims + verice_record_judgment + re-verify hitting human_ledger
+        # 6. verice_verify_claims; an AI client cannot record a human judgment, so the conflict stays
         ver = rpc(
             9,
             "tools/call",
@@ -172,8 +171,8 @@ def test_mcp_stdio_subprocess_end_to_end_all_six_tools(tmp_path):
                     "note": "Waived during maintenance window",
                 },
             },
-        )["result"]
-        assert rec["isError"] is False
+        )
+        assert "Unknown tool" in rec["error"]["message"]
 
         ver_after = rpc(
             11,
@@ -183,8 +182,8 @@ def test_mcp_stdio_subprocess_end_to_end_all_six_tools(tmp_path):
                 "arguments": {"project_id": pid, "claims": ["Control CT-02 Status is Enabled."]},
             },
         )["result"]["structuredContent"]["results"][0]
-        assert ver_after["verdict"] == "VERIFIED"
-        assert ver_after["stage"] == "human_ledger"
+        assert ver_after["verdict"] == "CONFIRMED_CONFLICT"
+        assert ver_after["stage"] == "invariant_judge"
     finally:
         proc.stdin.close()
         assert proc.wait(timeout=10) == 0
@@ -209,7 +208,7 @@ def test_mcp_content_length_framing_and_http_loopback_security(tmp_path):
     client = TestClient(app, base_url="http://127.0.0.1", headers={"X-Verice": "1"})
     r_init = client.post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert r_init.status_code == 200
-    assert len(r_init.json()["result"]["tools"]) == 6
+    assert len(r_init.json()["result"]["tools"]) == 5
 
     r_notif = client.post("/api/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"})
     assert r_notif.status_code == 202

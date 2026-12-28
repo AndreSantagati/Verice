@@ -2,7 +2,7 @@
 
 Unifies General Document Verification, GRC, and Vulnerability Assessment onto a single
 air-gapped SQLite Evidence & Span Graph (`epistemic.sqlite`) with:
-- Tier-0 deterministic multi-format compilation (<2s, 0 LLM calls; up to 50,000 rows per table)
+- Tier-0 deterministic multi-format compilation (0 LLM calls; up to 50,000 rows per table)
 - Tier-1 atomic `<500-token` SLM compilation with deterministic verbatim/number commit gate
 - Hybrid symbolic operators + `set_authorizer` read-only SQLite execution
 - Prosecutor → Adversarial Defender → Deterministic Invariant Judge falsification loop

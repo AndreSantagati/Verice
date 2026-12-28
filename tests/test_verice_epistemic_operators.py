@@ -141,7 +141,7 @@ def test_epistemic_api_routes_status_span_table_pdf_page_sql_and_ledger(tmp_path
     audit_resp = c.post(
         f"/api/epistemic/{pid}/audit",
         json={
-            "draft_text": "- Control CT-12 patching window is 240 minutes.\n- Control CT-12 patching window is 48 hours.",
+            "draft_text": "- Control CT-12 window is 240 minutes.\n- Control CT-12 patching window is 48 hours.",
             "deterministic_only": True,
         },
     )

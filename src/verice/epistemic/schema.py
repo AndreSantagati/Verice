@@ -8,7 +8,7 @@ from datetime import date
 import re
 import unicodedata
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_MATERIALIZED_TABLE_ROWS = 50_000
 MAX_TABLE_COLUMNS = 64
 
@@ -106,7 +106,8 @@ CREATE TABLE IF NOT EXISTS coverage_gaps (
     doc_id TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
     page_num INTEGER,
     gap_type TEXT NOT NULL CHECK (
-        gap_type IN ('scanned_page_unocred', 'image_diagram', 'truncated_rows', 'encrypted_locked')
+        gap_type IN ('scanned_page_unocred', 'image_diagram', 'truncated_rows', 'encrypted_locked',
+                     'unreadable_file')
     ),
     detail TEXT NOT NULL,
     resolved_by_ocr INTEGER NOT NULL DEFAULT 0
@@ -134,9 +135,9 @@ _RE_REV_TOKEN = re.compile(
 _RE_DATE_IN_NAME = re.compile(r"(?<!\d)(20\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])?(?!\d)")
 _RE_SUPERSEDED_MARKER = re.compile(r"(?i)\b(?:obsolet[oaie]?|superseded|deprecated|draft|bozza|old|archivio|storico)\b")
 _RE_STRIP_REV_SUFFIX = re.compile(
-    r"(?i)[\s._-]*(?:rev(?:isione|ision)?\.?\s*\d+(?:\.\d+)?|ver(?:sione|sion)?\.?\s*\d+(?:\.\d+)?|"
+    r"(?i)(?:[\s._-]*(?:rev(?:isione|ision)?\.?\s*\d+(?:\.\d+)?|ver(?:sione|sion)?\.?\s*\d+(?:\.\d+)?|"
     r"v\d+(?:\.\d+)?|20\d{2}[-_.]?(?:0[1-9]|1[0-2])(?:[-_.]?(?:0[1-9]|[12]\d|3[01]))?|"
-    r"final|finale|draft|bozza|old|obsolet[oa]|superseded)+$"
+    r"finale|final|draft|bozza|old|obsolet[oa]|superseded))+$"
 )
 
 
@@ -158,7 +159,9 @@ def normalize_entity_key(raw: str) -> str:
 def infer_revision_info(filename: str, head_text: str = "") -> tuple[str, int, str]:
     """Infer `(family_key, revision_rank, revision_label)` deterministically from filename & header.
 
-    Higher `revision_rank` means newer revision within the same `family_key`.
+    Higher `revision_rank` means newer revision within the same `family_key`: version first, then the full date.
+    Versioned and date-only names get different families, because `policy_v2` and `policy_2026-01` cannot be ordered.
+    Drafts and files marked as obsolete rank below every other revision, so they never hide the one in force.
     Documents without explicit revision markers get `revision_rank = 0` and unique family keys so
     distinct documents are never falsely marked superseded.
     """
@@ -188,7 +191,8 @@ def infer_revision_info(filename: str, head_text: str = "") -> tuple[str, int, s
             has_rev = True
             label_parts.append(f"{yr:04d}-{mo:02d}" + (f"-{dy:02d}" if dm.group(3) else ""))
 
-    penalty = -1 if _RE_SUPERSEDED_MARKER.search(stem) else 0
+    not_in_force = bool(_RE_SUPERSEDED_MARKER.search(re.sub(r"[_.]+", " ", stem)))
+    versioned = bool(matches)
     base_family = _RE_STRIP_REV_SUFFIX.sub("", stem).strip()
     family_norm = re.sub(r"[^a-z0-9]+", "_", ascii_fold(base_family).lower()).strip("_")
 
@@ -196,10 +200,12 @@ def infer_revision_info(filename: str, head_text: str = "") -> tuple[str, int, s
         unique_key = re.sub(r"[^a-z0-9]+", "_", ascii_fold(stem).lower()).strip("_")
         return f"single:{unique_key}", 0, ""
 
-    rank = major * 1_000_000 + minor * 10_000 + (date_score % 10_000) + penalty
-    if major == 0 and date_score > 0:
-        rank = date_score + penalty
-    return f"family:{family_norm}", max(rank, 1), " ".join(label_parts)
+    # Digits: up to 5 for major, 3 for minor, 8 for the date (YYYYMMDD). Fits a signed 64-bit integer.
+    rank = min(major, 99_999) * 10**11 + min(minor, 999) * 10**8 + date_score
+    if not_in_force:
+        rank = 1
+    family = f"family:{family_norm}" + ("" if versioned else ":by_date")
+    return family, max(rank, 1), " ".join(label_parts)
 
 
 # ---------- Universal Canonical Value & Unit Normalization ----------

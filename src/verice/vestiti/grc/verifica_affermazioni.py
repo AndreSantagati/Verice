@@ -23,14 +23,15 @@ import re
 import unicodedata
 
 from ... import documenti_mirati as DM
-from ... import epistemic as EP
 from ... import indice_progetto as IP
+from ...epistemic import wording as FR
 from ...motori import estrai_json
 
 MAX_CHIAMATE_LLM_PREDEFINITO = 20
 TOP_K_EVIDENZE_PREDEFINITO = 5
 MAX_CARATTERI_CONTESTO = 220
-# v0.3: Universal Epistemic Invariant Store (`verice.epistemic`) replaces retired `giudice_tabellare.py`.
+# Fase 7d: prima di tutto il giudice tabellare (`giudice_tabellare.py`), che decide senza modello quando la riga
+# della fonte è certa. L'interruttore serve al braccio «Verice 7c» del benchmark.
 GIUDICE_TABELLARE = True
 
 ESITI_LLM = ("supportata", "contraddetta", "non_trovata")
@@ -637,6 +638,15 @@ def _ha_nota_o_eccezione(ev: dict, evidenze: list[dict], chiave_norm: str) -> bo
     return False
 
 
+def _stesse_parole_attorno(val_a: str, val_b: str) -> bool:
+    """Tolto il valore, due celle devono dire la stessa cosa: «dopo 12 mesi» non è «per 12 mesi»."""
+    def resto(val: str) -> list[str]:
+        for v in estrai_valori_tipizzati(val):
+            val = val.replace(v["raw"], " ")
+        return FR.canonical_tokens(val)
+    return resto(val_a) == resto(val_b)
+
+
 def _confronto_deterministico_python(aff: dict, evidenze: list[dict]) -> dict | None:
     """Livello 1 (0 chiamate LLM): risolve deterministicamente i casi con stessa chiave primaria e
     valori tipizzati/colonne chiaramente confrontabili (numeri, %, valute, date, polarità)."""
@@ -680,6 +690,7 @@ def _confronto_deterministico_python(aff: dict, evidenze: list[dict]) -> dict | 
         for col_a, val_a in attr_a.items():
             col_norm = _normalizza_chiave_testo(col_a)
             if not col_norm or col_norm not in mappa_b:
+                ambigui += bool((val_a or "").strip())  # un'affermazione senza riscontro non si dà per buona
                 continue
             _, val_b = mappa_b[col_norm]
             # Salta la colonna chiave primaria stessa
@@ -688,7 +699,7 @@ def _confronto_deterministico_python(aff: dict, evidenze: list[dict]) -> dict | 
             esito_v = _confronta_valori_rigoroso(val_a, val_b)
             if esito_v == "diversi":
                 differenze.append((col_a, val_a, val_b))
-            elif esito_v == "uguali":
+            elif esito_v == "uguali" and _stesse_parole_attorno(val_a, val_b):
                 uguali.append((col_a, val_a, val_b))
             else:
                 ambigui += 1
@@ -773,7 +784,12 @@ def _confronto_deterministico_python(aff: dict, evidenze: list[dict]) -> dict | 
     periodi = periodicita_nel_testo(aff.get("testo") or "")
     if periodi and periodi != periodicita_nel_testo(ev.get("testo") or ""):
         return None
-    if eqs_b and len(eqs_b) == len(per_tipo_a):
+    # Lo stesso numero non basta: «cancellati dopo 12 mesi» non è «conservati per 12 mesi». In codice si approva solo
+    # una frase che dice le stesse cose della fonte; il resto passa al modello.
+    riga_b = " | ".join(f"{k}: {v}" for k, v in attr_b.items() if v)
+    testo_a = aff.get("testo") or ""
+    dice_lo_stesso = FR.row_states(testo_a, riga_b) if riga_b else FR.same_wording(testo_a, ev.get("testo") or "")
+    if eqs_b and len(eqs_b) == len(per_tipo_a) and dice_lo_stesso:
         va_r, vb_r = eqs_b[0]
         return {
             "esito": "supportata",
@@ -1116,42 +1132,15 @@ def esegui_verifica_affermazioni(
     visivo_globale = False
     budget_esaurito_runtime = False
     verificate_giudice = 0
-    registro: EP.EpistemicStore | None = None
-    mappa_span_unita: dict[str, dict] = {}
-    if GIUDICE_TABELLARE and not stessa_sorgente and unita_b:
-        registro = EP.EpistemicStore(":memory:")
-        per_file: dict[str, str] = {}
-        for idx_u, u in enumerate(unita_b, 1):
-            if u.get("da_verificare_visivo"):
-                continue
-            fname = str(u.get("file") or "fonte.md")
-            did = per_file.get(fname)
-            if did is None:
-                did = f"doc_{len(per_file) + 1}"
-                per_file[fname] = did
-                registro.upsert_document(
-                    doc_id=did,
-                    filename=fname,
-                    sha256=did,
-                    doc_type="md",
-                    head_text=fname,
-                    tier1_status="complete",
-                )
-            sid = f"U{idx_u}"
-            kind = "table_row" if u.get("tipo") == "riga_tabella" else "prose"
-            verbatim = str(u.get("riga_originale") or u.get("testo") or "")
-            registro.insert_span(
-                doc_id=did,
-                span_id=sid,
-                verbatim=verbatim,
-                span_kind=kind,
-                section_path=str(u.get("sezione") or ""),
-            )
-            mappa_span_unita[sid] = u
-        EP.finalize_compilation(registro)
+    registro = None
+    if GIUDICE_TABELLARE:
+        from . import giudice_tabellare as GT  # qui e non in testa: il giudice usa questo modulo
+        registro = GT.costruisci_registro(unita_b)
 
     for aff in estr_a["affermazioni"]:
-        evidenze = recupera_evidenze_per_affermazione(
+        # Stessa sorgente: la frase troverebbe se stessa fra le fonti, quindi il giudice non si usa.
+        ris_giudice = GT.giudica(aff, registro) if registro is not None and not stessa_sorgente else None
+        evidenze = [] if ris_giudice is not None else recupera_evidenze_per_affermazione(
             aff,
             unita_b,
             funzione_embedding=funzione_embedding,
@@ -1161,35 +1150,8 @@ def esegui_verifica_affermazioni(
             stessa_sorgente=stessa_sorgente,
         )
 
-        # 1. Prova sempre il Livello 1 deterministico in Python (costo 0 LLM):
-        # prima il confronto cella-per-cella (che preserva valore_affermato/valore_fonte esatti),
-        # poi il Giudice Epistemico Universale (unità cross-famiglia, revisioni e deroghe).
-        ris_py = _confronto_deterministico_python(aff, evidenze)
-        ris_giudice = None
-        if ris_py is None and registro is not None and not stessa_sorgente and not aff.get("da_verificare_visivo"):
-            retrieved = EP.lookup_entity(registro, aff["testo"], include_superseded=False, follow_waivers=True, top_k=5)
-            inv = EP.evaluate_deterministic_invariants(aff["testo"], retrieved)
-            if inv is not None:
-                u_ref = mappa_span_unita.get(inv["evidence_span_id"], {})
-                esito_map = "supportata" if inv["verdict"] == EP.VERDICT_VERIFIED else "contraddetta"
-                tipi_aff = estrai_valori_tipizzati(aff.get("testo") or "")
-                tipi_ev = estrai_valori_tipizzati(inv["evidence_verbatim"])
-                val_aff = tipi_aff[0]["raw"] if len(tipi_aff) == 1 else ""
-                val_ev = tipi_ev[0]["raw"] if len(tipi_ev) == 1 else inv["evidence_verbatim"][:240]
-                ris_giudice = {
-                    "esito": esito_map,
-                    "metodo": "python",
-                    "confidenza": "deterministica",
-                    "id_fonte": str(u_ref.get("id_blocco") or inv["evidence_span_id"]),
-                    "file_fonte": str(u_ref.get("file") or inv["evidence_filename"]),
-                    "riga_fonte": str(u_ref.get("riga_originale") or inv["evidence_verbatim"]),
-                    "valore_affermato": val_aff,
-                    "valore_fonte": val_ev,
-                    "motivazione": inv["reasoning"],
-                    "da_verificare_visivo": False,
-                    "tracce": [],
-                }
-                ris_py = ris_giudice
+        # 1. Prova sempre il Livello 1 deterministico in Python (costo 0 LLM)
+        ris_py = ris_giudice or _confronto_deterministico_python(aff, evidenze)
         if ris_py is not None:
             verificate_python += 1
             verificate_giudice += ris_giudice is not None
@@ -1343,9 +1305,6 @@ def esegui_verifica_affermazioni(
         "non_trovate": non_trovate,
         "da_verificare": da_verificare,
     }
-    ha_registro = registro is not None
-    if registro is not None:
-        registro.close()
     stato = "parziale" if (affermazioni_fallite > 0 or non_verificate_budget > 0) else "completo"
     return {
         "stato": stato,
@@ -1356,7 +1315,8 @@ def esegui_verifica_affermazioni(
         "avvisi_copertura": avvisi_copertura,
         "da_verificare_visivo": visivo_globale,
         "tracce": tracce,
-        "registro": ha_registro,
+        # Per l'arbitrato di `RevisoreBozza` (Fase 7d): non entrano nel rapporto.
+        "registro": registro,
         "frasi_descrittive": [{"testo": u["testo"], "sezione": u["sezione"]} for u in estr_a["tutte_unita"]
                               if not u["verificabile"]],
     }

@@ -1,12 +1,11 @@
 """Prosecutor → Adversarial Defender → Deterministic Invariant Judge Falsification Engine.
 
-Replaces synthetic prose regexes (`giudice_tabellare.py`) and sycophantic single-pass LLM critics
-with a domain-agnostic 3-stage verification loop over `epistemic.sqlite`:
+Domain-agnostic 3-stage verification loop over `epistemic.sqlite`:
 1. **Human Epistemic Ledger Short-Circuit:** Applies persistent analyst judgments (`confirm_conflict`,
    `dismiss_false_positive`, `pin_equivalence`) by `(claim, evidence_span)` fingerprint.
-2. **Universal Invariant Judge (0 LLM calls):** Checks canonical unit/number/date/frequency/boolean
-   equivalences (`240 min == 4 h`, `1 week == 7 d`, ISO/DMY dates, currencies, byte sizes), active
-   vs superseded revisions, and joined waiver exceptions on structured entity claims.
+2. **Universal Invariant Judge (0 LLM calls):** Flags values that differ after canonical unit/number/date
+   normalization (`240 min == 4 h`, `1 week == 7 d`) and opposite statuses. Approves only claims worded
+   like an active source or a table row (`wording.py`): equal numbers alone are never proof.
 3. **Prosecutor → Adversarial Defender Micro-Loop (<400 tokens):** Every LLM-proposed conflict must
    cite a real active evidence span AND survive a stateless Adversarial Defender call whose rubric
    suppresses pedantic omissions, equivalent phrasing, and sycophantic false alarms.
@@ -23,6 +22,7 @@ from typing import Any, Callable, Iterator
 from .. import i18n, motori
 from . import operators as OP
 from . import schema as S
+from . import wording as W
 from .store import EpistemicStore, compute_ledger_fingerprint
 
 VERDICT_VERIFIED = "VERIFIED"
@@ -84,11 +84,18 @@ DEFENDER_SCHEMA: dict = {
 
 def split_atomic_claims(draft_text: str, *, max_claims: int = 60) -> list[dict]:
     """Decompose a draft document, checklist, or Markdown table into atomic verifiable claims."""
+    return scan_draft(draft_text)[0][:max_claims]
+
+
+def scan_draft(draft_text: str) -> tuple[list[dict], int]:
+    """Every verifiable claim of the draft, plus the number of sentences left out because they state nothing
+    checkable (no value, code, obligation or frequency)."""
     text = (draft_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
-        return []
+        return [], 0
 
     claims: list[dict] = []
+    left_out = 0
     section = ""
     table_headers: list[str] = []
     in_table = False
@@ -126,8 +133,6 @@ def split_atomic_claims(draft_text: str, *, max_claims: int = 60) -> list[dict]:
                     "kind": "table_row",
                     "text": " | ".join(pairs),
                 })
-            if len(claims) >= max_claims:
-                break
             continue
 
         in_table = False
@@ -144,14 +149,13 @@ def split_atomic_claims(draft_text: str, *, max_claims: int = 60) -> list[dict]:
                     "kind": "prose",
                     "text": s,
                 })
-                if len(claims) >= max_claims:
-                    break
-        if len(claims) >= max_claims:
-            break
+            else:
+                left_out += 1
 
     if not claims and len(text) >= 10:
         claims.append({"claim_index": 1, "section": section, "kind": "prose", "text": text[:600]})
-    return claims
+        left_out = 0
+    return claims, left_out
 
 
 # ---------- Stage 2: Universal Language-Agnostic Invariant Judge ----------
@@ -208,6 +212,20 @@ def evaluate_deterministic_invariants(
     claim_quants = _quantities_by_family(claim_text)
     claim_pol = _status_polarity(claim_text)
 
+    def outcome(sp: dict, verdict: str, reasoning: str) -> dict:
+        return {
+            "verdict": verdict,
+            "stage": "invariant_judge",
+            "evidence_span_id": sp["span_id"],
+            "evidence_sha256": sp["sha256_masked"],
+            "evidence_verbatim": sp["verbatim_masked"],
+            "evidence_filename": sp["filename"],
+            "reasoning": reasoning,
+        }
+
+    approvals: list[dict] = []
+    conflicts: list[dict] = []
+
     # Focus deterministic judgment on spans anchored by an explicit entity code (e.g. CT-014, SRV-02, CVE-...)
     # or structured table/scan rows sharing strong attribute overlap.
     for sp in spans[:4]:
@@ -216,8 +234,11 @@ def evaluate_deterministic_invariants(
         shared_codes = set(codes_in_claim) & set(sp_codes)
         overlap = _tokens_overlap(claim_text, verbatim)
 
+        # A claim about AST-01 is never judged on the row of AST-02, nor «Payroll hosting» on «Email hosting».
         is_anchored = bool(shared_codes) or (
-            sp.get("span_kind") in ("table_row", "scan_finding") and len(overlap) >= 3
+            not codes_in_claim
+            and sp.get("span_kind") in ("table_row", "scan_finding") and len(overlap) >= 3
+            and W.names_row(claim_text, verbatim)
         )
         if not is_anchored:
             continue
@@ -228,8 +249,23 @@ def evaluate_deterministic_invariants(
         if shared_codes and len(attr_overlap) < 1 and sp.get("span_kind") == "prose":
             continue
 
-        ev_quants = _quantities_by_family(verbatim)
-        ev_pol = _status_polarity(verbatim)
+        # Approve only when nothing in the claim is left unread: equal numbers alone never prove it.
+        if W.row_states(claim_text, verbatim) or W.same_wording(claim_text, verbatim):
+            approvals.append(outcome(
+                sp, VERDICT_VERIFIED, f"[{sp['span_id']}] states the same thing, up to equivalent units."
+            ))
+            continue
+
+        # A mismatch is meaningful only if the source is about what the claim says: either the claim names the
+        # column, or the source uses most of the claim's words.
+        compared = W.named_cell(claim_text, verbatim)
+        if not compared:
+            if W.unread_share(claim_text, verbatim) >= 0.5:
+                continue
+            compared = verbatim
+
+        ev_quants = _quantities_by_family(compared)
+        ev_pol = _status_polarity(compared)
         shared_units = set(claim_quants) & set(ev_quants)
         sp_code_set = set(sp_codes) | shared_codes
         sp_waivers = [
@@ -239,101 +275,50 @@ def evaluate_deterministic_invariants(
             or S.normalize_entity_key(w.get("dst_target", "")) in sp_code_set
         ]
 
-        if shared_units:
-            # Only decide deterministically when each shared unit family has a single unambiguous value
-            if all(len(claim_quants[u]) == 1 and len(ev_quants[u]) == 1 for u in shared_units):
-                all_equal = True
-                mismatched_unit = None
-                for u in shared_units:
-                    cv, ev = claim_quants[u][0], ev_quants[u][0]
-                    if isinstance(cv, float) and isinstance(ev, float):
-                        if abs(cv - ev) > 1e-3:
-                            all_equal = False
-                            mismatched_unit = (u, cv, ev)
-                            break
-                    elif cv != ev:
-                        all_equal = False
-                        mismatched_unit = (u, cv, ev)
-                        break
+        # Only decide deterministically when each shared unit family has a single unambiguous value
+        if shared_units and all(len(claim_quants[u]) == 1 and len(ev_quants[u]) == 1 for u in shared_units):
+            mismatched_unit = None
+            for u in sorted(shared_units):
+                cv, ev = claim_quants[u][0], ev_quants[u][0]
+                same = abs(cv - ev) <= 1e-3 if isinstance(cv, float) and isinstance(ev, float) else cv == ev
+                if not same:
+                    mismatched_unit = (u, cv, ev)
+                    break
 
-                if all_equal:
-                    if claim_pol and ev_pol and claim_pol != ev_pol:
-                        if sp_waivers:
-                            return None  # Let Prosecutor/Defender inspect conditional waiver scope
-                        return {
-                            "verdict": VERDICT_CONFLICT,
-                            "stage": "invariant_judge",
-                            "evidence_span_id": sp["span_id"],
-                            "evidence_sha256": sp["sha256_masked"],
-                            "evidence_verbatim": verbatim,
-                            "evidence_filename": sp["filename"],
-                            "reasoning": (
-                                f"Deterministic polarity mismatch on [{sp['span_id']}]: "
-                                f"claim is {claim_pol} while active source is {ev_pol}."
-                            ),
-                        }
-                    return {
-                        "verdict": VERDICT_VERIFIED,
-                        "stage": "invariant_judge",
-                        "evidence_span_id": sp["span_id"],
-                        "evidence_sha256": sp["sha256_masked"],
-                        "evidence_verbatim": verbatim,
-                        "evidence_filename": sp["filename"],
-                        "reasoning": (
-                            f"Deterministic canonical equivalence confirmed against [{sp['span_id']}] "
-                            f"({', '.join(sorted(shared_units))})."
-                        ),
-                    }
-
-                if mismatched_unit is not None:
-                    # Check if a joined waiver on this entity explicitly explains the different threshold/value!
-                    if sp_waivers:
-                        for w in sp_waivers:
-                            w_quants = _quantities_by_family(w["linked_verbatim"])
-                            u_name, cv_val, _ = mismatched_unit
-                            if u_name in w_quants and cv_val in w_quants[u_name]:
-                                return None  # Waiver has the claimed value — defer to Stage 3 scope check
-                    u_name, cv_val, ev_val = mismatched_unit
-                    return {
-                        "verdict": VERDICT_CONFLICT,
-                        "stage": "invariant_judge",
-                        "evidence_span_id": sp["span_id"],
-                        "evidence_sha256": sp["sha256_masked"],
-                        "evidence_verbatim": verbatim,
-                        "evidence_filename": sp["filename"],
-                        "reasoning": (
-                            f"Deterministic value mismatch against active [{sp['span_id']}] ({u_name}): "
-                            f"claimed {cv_val!r} vs active source {ev_val!r}."
-                        ),
-                    }
+            if mismatched_unit is not None:
+                u_name, cv_val, ev_val = mismatched_unit
+                # A joined waiver on this entity may explicitly explain the different value: defer to Stage 3
+                if any(cv_val in _quantities_by_family(w["linked_verbatim"]).get(u_name, ()) for w in sp_waivers):
+                    return None
+                conflicts.append(outcome(
+                    sp, VERDICT_CONFLICT,
+                    f"Deterministic value mismatch against active [{sp['span_id']}] ({u_name}): "
+                    f"claimed {cv_val!r} vs active source {ev_val!r}.",
+                ))
+            elif claim_pol and ev_pol and claim_pol != ev_pol:
+                if sp_waivers:
+                    return None  # Let Prosecutor/Defender inspect conditional waiver scope
+                conflicts.append(outcome(
+                    sp, VERDICT_CONFLICT,
+                    f"Deterministic polarity mismatch on [{sp['span_id']}]: "
+                    f"claim is {claim_pol} while active source is {ev_pol}.",
+                ))
 
         # Structured key-value boolean/status check on table rows when the claim asserts status without quantities
-        if not claim_quants and sp.get("span_kind") == "table_row" and shared_codes and len(attr_overlap) >= 2:
-            if claim_pol and ev_pol:
-                if claim_pol == ev_pol:
-                    return {
-                        "verdict": VERDICT_VERIFIED,
-                        "stage": "invariant_judge",
-                        "evidence_span_id": sp["span_id"],
-                        "evidence_sha256": sp["sha256_masked"],
-                        "evidence_verbatim": verbatim,
-                        "evidence_filename": sp["filename"],
-                        "reasoning": f"Deterministic status match confirmed against table row [{sp['span_id']}].",
-                    }
-                if not sp_waivers:
-                    return {
-                        "verdict": VERDICT_CONFLICT,
-                        "stage": "invariant_judge",
-                        "evidence_span_id": sp["span_id"],
-                        "evidence_sha256": sp["sha256_masked"],
-                        "evidence_verbatim": verbatim,
-                        "evidence_filename": sp["filename"],
-                        "reasoning": (
-                            f"Deterministic status conflict against table row [{sp['span_id']}]: "
-                            f"claim is {claim_pol} vs source {ev_pol}."
-                        ),
-                    }
-    return None
+        elif (
+            not claim_quants and sp.get("span_kind") == "table_row" and shared_codes and len(attr_overlap) >= 2
+            and claim_pol and ev_pol and claim_pol != ev_pol and not sp_waivers
+        ):
+            conflicts.append(outcome(
+                sp, VERDICT_CONFLICT,
+                f"Deterministic status conflict against table row [{sp['span_id']}]: "
+                f"claim is {claim_pol} vs source {ev_pol}.",
+            ))
+
+    # Active sources that disagree with each other are not decided here.
+    if approvals and conflicts:
+        return None
+    return (approvals or conflicts or [None])[0]
 
 
 # ---------- Stage 1 + 2 + 3 Full Claim Falsification Pipeline ----------
@@ -602,8 +587,11 @@ def audit_draft_stream(
     max_claims: int = 40,
     should_stop: Callable[[], bool] | None = None,
 ) -> Iterator[dict]:
-    """Stream claim-by-claim falsification verdicts + final aggregated audit summary."""
-    atomic = split_atomic_claims(draft_text, max_claims=max_claims)
+    """Stream claim-by-claim falsification verdicts + final aggregated audit summary.
+
+    The summary always says how many claims of the draft were not checked (limit reached or audit stopped)."""
+    found, left_out = scan_draft(draft_text)
+    atomic = found[:max_claims]
     total = len(atomic)
     results: list[dict] = []
 
@@ -614,6 +602,7 @@ def audit_draft_stream(
             "type": "progress",
             "step": idx,
             "total": total,
+            "claims_found": len(found),
             "claim": item["text"],
         }
         verdict_obj = verify_claim(store, item["text"], llm_call=llm_call, locale=locale)
@@ -631,6 +620,9 @@ def audit_draft_stream(
         "type": "complete",
         "summary": {
             "total_claims": len(results),
+            "claims_found": len(found),
+            "claims_unchecked": len(found) - len(results),
+            "sentences_not_checkable": left_out,
             "confirmed_conflicts": len(conflicts),
             "coverage_unknowns": len(unknowns),
             "verified_claims": len(verified),

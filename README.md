@@ -80,10 +80,14 @@ Verice exposes its Epistemic SQLite Store and Falsification Engine over the Mode
 (`JSON-RPC 2.0` on `stdio` and loopback `POST /api/mcp`) with 5 read-only/workspace tools
 (`verice_list_workspaces`, `verice_compile_folder`, `verice_query_sql`,
 `verice_lookup_evidence`, `verice_verify_claims`; human judgments can only be recorded from the
-Verice interface), plus a zero-leak benchmark CLI for external drives that outputs only aggregate metrics and SHA-256 hashes:
+Verice interface). An MCP client can only read folders you chose: those linked to a Project in Verice
+and, over `stdio`, those you pass with `--allow-folder`, subfolders included. It can also read every
+Verice Project, so connect only programs you trust. There is also a zero-leak benchmark CLI for
+external drives that outputs only aggregate metrics and SHA-256 hashes:
 
 ```
 python -m verice --mcp
+python -m verice --mcp --allow-folder /path/to/audits
 python -m verice.bench --corpus /Volumes/T7/audit_corpus --out report.json
 ```
 
@@ -130,7 +134,8 @@ Main flags (after the launcher name, for example `./avvia_verice.sh --browser`):
 - `--browser`: open in a tab of the default browser instead of the app window;
 - `--no-browser`: open nothing, print the address only;
 - `--resta-aperto`: keep running after the app window is closed (Ctrl+C to stop);
-- `--mcp`: run the local `stdio` MCP server without opening a window.
+- `--mcp`: run the local `stdio` MCP server without opening a window;
+- `--allow-folder FOLDER`: with `--mcp`, let MCP clients read this folder too (repeatable).
 
 ## v0.3 synthetic benchmark
 

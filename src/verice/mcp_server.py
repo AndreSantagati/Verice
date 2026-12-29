@@ -4,6 +4,8 @@ Exposes Verice's Epistemic SQLite Compiler, Authorizer-Sandboxed Read-Only SQL, 
 Evidence Lookup and Deterministic Invariant + Falsification Verifier over standard JSON-RPC 2.0.
 Human Epistemic Ledger judgments can be read but not written from here: an AI client must not be able to
 record a "human" decision that overrides a verdict. Only the analyst can, from the Verice interface.
+Folders are read only if the user chose them, by linking them to a Project in Verice or with `--allow-folder`:
+an AI client may be misled by a document it reads, so it cannot pick a folder by itself.
 - `stdio` transport (`python -m verice --mcp` or `python -m verice.mcp_server`) for Claude Desktop,
   LM Studio, Cursor, OpenCode, and local CLI agents (supports both newline-delimited JSON-RPC and
   `Content-Length` framed streams).
@@ -14,14 +16,16 @@ Pure Python 3.11+ stdlib + core `verice` modules. Zero imports from `verice.vest
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 import json
+import os
 from pathlib import Path
 import sys
 from typing import Any, BinaryIO
 
 from . import VERSIONE
 from . import epistemic as EP
-from . import i18n, motori
+from . import i18n, indice_progetto, motori
 from .impostazioni import Impostazioni
 from .locale import cartella_dati
 from .progetti import ErroreProgetto, Progetti
@@ -29,6 +33,17 @@ from .progetti import ErroreProgetto, Progetti
 SUPPORTED_MCP_VERSIONS = ("2025-03-26", "2024-11-05")
 DEFAULT_MCP_VERSION = "2024-11-05"
 MAX_CLAIMS_PER_CALL = 60
+
+
+class FolderNotAllowedError(ValueError):
+    """The client asked for a folder that the user has not chosen."""
+
+    def __init__(self, folder: str):
+        super().__init__(
+            f"Folder not allowed: {folder!r}. Only the user can allow it, by linking it to a Project in Verice "
+            "or by starting this server with --allow-folder."
+        )
+
 
 MCP_TOOLS: list[dict[str, Any]] = [
     {
@@ -48,7 +63,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Compile a read-only local folder (PDFs, 50k-row XLSX/CSV spreadsheets, revisioned DOCX, "
             "Markdown, Nmap/Trivy/Semgrep/Bandit reports) into a Verice Project workspace's "
-            "epistemic.sqlite (0 LLM calls, automatic secret masking)."
+            "epistemic.sqlite (0 LLM calls, automatic secret masking). Only folders already linked in Verice, or "
+            "inside one the user passed with --allow-folder, are accepted."
         ),
         "inputSchema": {
             "type": "object",
@@ -63,7 +79,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 },
                 "project_id": {
                     "type": "string",
-                    "description": "Optional existing project_id to re-compile.",
+                    "description": "Optional existing project_id to re-compile. Its linked folder cannot be changed.",
                 },
             },
             "additionalProperties": False,
@@ -142,10 +158,31 @@ MCP_TOOLS: list[dict[str, Any]] = [
 class VericeMCPDispatcher:
     """Stateless JSON-RPC 2.0 MCP handler backed by a local Verice data directory."""
 
-    def __init__(self, data_dir: Path | None = None, *, progetti: Progetti | None = None):
+    def __init__(
+        self,
+        data_dir: Path | None = None,
+        *,
+        progetti: Progetti | None = None,
+        allowed_folders: Sequence[str] = (),
+    ):
         self.data_dir = Path(data_dir) if data_dir is not None else cartella_dati()
         self.progetti = progetti if progetti is not None else Progetti(self.data_dir)
         self.impostazioni = Impostazioni(self.data_dir)
+        # As the user wrote it (links included) and as it really is on disk
+        self.allowed_folders = [(_plain_path(f), indice_progetto.valida_cartella_locale(f)) for f in allowed_folders]
+
+    def _authorize_folder(self, folder: str) -> str:
+        """Return the folder to read if the user chose it. Until then the path is compared as text only: touching
+        it would tell the client whether it exists and, for a Windows network path, send the user's credentials."""
+        asked = _plain_path(folder)
+        if any(asked == _plain_path(p["cartella_locale"]) for p in self.progetti.elenco() if p.get("cartella_locale")):
+            return folder
+        for as_written, real in self.allowed_folders:
+            if asked.is_relative_to(as_written) or asked.is_relative_to(_plain_path(str(real))):
+                target = indice_progetto.valida_cartella_locale(folder)
+                if target.is_relative_to(real):     # a link inside the allowed folder may lead out of it
+                    return str(target)
+        raise FolderNotAllowedError(folder)
 
     def _open_workspace(self, pid: str) -> EP.EpistemicStore:
         clean_pid = str(pid or "").strip()
@@ -183,14 +220,18 @@ class VericeMCPDispatcher:
             if pid:
                 if not self.progetti.esiste(pid):
                     raise KeyError(f"Workspace project_id {pid!r} not found.")
-                if folder:
-                    proj = self.progetti.leggi(pid)
-                    self.progetti.aggiorna(pid, proj["nome"], proj.get("istruzioni", ""), cartella_locale=folder)
+                linked = self.progetti.leggi(pid).get("cartella_locale")
+                if folder and (not linked or _plain_path(folder) != _plain_path(linked)):
+                    raise FolderNotAllowedError(folder)     # the analyst's Project must keep the documents they chose
             else:
                 if not folder:
                     raise ValueError("Provide either 'folder_path' or an existing 'project_id'.")
+                folder = self._authorize_folder(folder)
                 existing = next(
-                    (p for p in self.progetti.elenco() if p.get("cartella_locale") == str(Path(folder).resolve())),
+                    (
+                        p for p in self.progetti.elenco()
+                        if p.get("cartella_locale") and _plain_path(p["cartella_locale"]) == _plain_path(folder)
+                    ),
                     None,
                 )
                 if existing is not None:
@@ -372,6 +413,11 @@ class VericeMCPDispatcher:
         return _rpc_error(req_id, -32601, f"Method not found: {method!r}")
 
 
+def _plain_path(folder: str) -> Path:
+    """Absolute path for comparisons, computed without touching the disk or the network."""
+    return Path(os.path.normcase(os.path.abspath(os.path.expanduser(folder.strip()))))
+
+
 def _rpc_result(req_id: Any, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
@@ -442,11 +488,12 @@ def _write_stdio_message(stream: BinaryIO, payload: Any, framing: str) -> None:
 def run_stdio_server(
     *,
     data_dir: Path | None = None,
+    allowed_folders: Sequence[str] = (),
     stdin: BinaryIO | None = None,
     stdout: BinaryIO | None = None,
 ) -> int:
     """Run the Verice MCP server loop over `stdio` until EOF."""
-    dispatcher = VericeMCPDispatcher(data_dir=data_dir)
+    dispatcher = VericeMCPDispatcher(data_dir=data_dir, allowed_folders=allowed_folders)
     in_stream = stdin if stdin is not None else sys.stdin.buffer
     out_stream = stdout if stdout is not None else sys.stdout.buffer
 
@@ -468,14 +515,29 @@ def run_stdio_server(
             _write_stdio_message(out_stream, resp, framing)
 
 
+def add_allow_folder_option(parser: argparse.ArgumentParser) -> None:
+    def folder(value: str) -> str:
+        try:
+            indice_progetto.valida_cartella_locale(value)
+            return value
+        except indice_progetto.ErroreCartella as e:
+            raise argparse.ArgumentTypeError(str(e)) from None
+
+    parser.add_argument(
+        "--allow-folder", action="append", default=[], metavar="FOLDER", type=folder,
+        help="let MCP clients read this folder and its subfolders (repeatable); folders linked in Verice are always allowed",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m verice.mcp_server",
         description="Run Verice v0.3 local Epistemic MCP server over stdio.",
     )
     parser.add_argument("--data-dir", default=None, help="Optional Verice data directory override.")
+    add_allow_folder_option(parser)
     args = parser.parse_args(argv)
-    return run_stdio_server(data_dir=Path(args.data_dir) if args.data_dir else None)
+    return run_stdio_server(data_dir=Path(args.data_dir) if args.data_dir else None, allowed_folders=args.allow_folder)
 
 
 if __name__ == "__main__":

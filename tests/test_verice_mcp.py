@@ -49,7 +49,7 @@ def test_mcp_stdio_subprocess_end_to_end_all_tools(tmp_path):
     env["VERICE_DATI"] = str(data_dir)
 
     proc = subprocess.Popen(
-        [sys.executable, "-m", "verice", "--mcp"],
+        [sys.executable, "-m", "verice", "--mcp", "--allow-folder", str(corpus_dir)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

@@ -323,6 +323,8 @@ def ferma_server(server, motivo: str, stampa=print) -> None:
 
 
 def main(argv=None):
+    from . import mcp_server
+
     a = argparse.ArgumentParser(prog="verice", description="Verice, local epistemic verification workbench")
     a.add_argument("--porta", type=int, default=7870)
     a.add_argument("--mcp", action="store_true",
@@ -334,10 +336,12 @@ def main(argv=None):
                           help="non aprire nulla: stampa solo l'indirizzo")
     a.add_argument("--resta-aperto", action="store_true",
                    help="resta acceso anche dopo la chiusura della finestra dedicata (Ctrl+C per fermare)")
+    mcp_server.add_allow_folder_option(a)
     args = a.parse_args(argv)
+    if args.allow_folder and not args.mcp:
+        a.error("--allow-folder needs --mcp")
     if args.mcp:
-        from . import mcp_server
-        return mcp_server.run_stdio_server()
+        return mcp_server.run_stdio_server(allowed_folders=args.allow_folder)
     porta = porta_libera(args.porta)
     url = f"http://{HOST}:{porta}"
     print(f"Verice su {url}  (Ctrl+C per fermare)")

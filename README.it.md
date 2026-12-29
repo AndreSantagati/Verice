@@ -82,11 +82,14 @@ Verice espone l'archivio epistemico SQLite e il motore di falsificazione tramite
 Protocol (`JSON-RPC 2.0` su `stdio` e `POST /api/mcp` in loopback) con 5 strumenti in sola
 lettura/progetto (`verice_list_workspaces`, `verice_compile_folder`, `verice_query_sql`,
 `verice_lookup_evidence`, `verice_verify_claims`; i giudizi umani si registrano solo
-dall'interfaccia di Verice), più una CLI di
+dall'interfaccia di Verice). Un client MCP legge solo le cartelle scelte da te: quelle collegate a un
+Progetto in Verice e, su `stdio`, quelle indicate con `--allow-folder`, sottocartelle comprese. Può
+leggere anche tutti i Progetti di Verice: collega solo programmi di cui ti fidi. C'è anche una CLI di
 benchmark zero-leak per dischi esterni che emette solo metriche aggregate e hash SHA-256:
 
 ```
 python -m verice --mcp
+python -m verice --mcp --allow-folder /path/to/audits
 python -m verice.bench --corpus /Volumes/T7/audit_corpus --out report.json
 ```
 
@@ -134,7 +137,9 @@ Flag principali (dopo il nome del lanciatore, per esempio `./avvia_verice.sh --b
 - `--no-browser`: non apre nulla, stampa solo l'indirizzo;
 - `--resta-aperto`: resta acceso anche dopo la chiusura della finestra dedicata (Ctrl+C per
   fermarlo);
-- `--mcp`: avvia il server MCP locale su `stdio` senza aprire finestre.
+- `--mcp`: avvia il server MCP locale su `stdio` senza aprire finestre;
+- `--allow-folder CARTELLA`: con `--mcp`, permette ai client MCP di leggere anche questa cartella
+  (ripetibile).
 
 ## Benchmark sintetico v0.3
 

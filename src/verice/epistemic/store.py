@@ -46,7 +46,7 @@ _RE_ENTITY_CODE = re.compile(r"\b([A-Z]{2,8}[-_]\d{1,5}(?:[-_.][A-Za-z0-9]+)*)\b
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def sha256_text(text: str) -> str:
@@ -153,8 +153,16 @@ class EpistemicStore:
             self.db.execute("PRAGMA foreign_keys = ON")
             if not self.is_memory:
                 self.db.execute("PRAGMA journal_mode = WAL")
-            if self.db.execute("PRAGMA user_version").fetchone()[0] == 1:
-                self._migrate_from_v1()
+            if self.db.execute("PRAGMA user_version").fetchone()[0] in (1, 2):
+                # Several requests may open the same old project: one upgrades it, the others wait and find it done
+                self.db.execute("BEGIN IMMEDIATE")
+                version = self.db.execute("PRAGMA user_version").fetchone()[0]
+                if version == 1:
+                    self._migrate_from_v1()
+                elif version == 2 and "read_at" not in {r["name"] for r in self.db.execute("PRAGMA table_info(documents)")}:
+                    self.db.execute("ALTER TABLE documents ADD COLUMN read_at TEXT NOT NULL DEFAULT ''")
+                self.db.execute(f"PRAGMA user_version = {S.SCHEMA_VERSION}")
+                self.db.commit()
             self.db.executescript(S.DDL)
             self.db.execute(f"PRAGMA user_version = {S.SCHEMA_VERSION}")
 
@@ -254,8 +262,8 @@ class EpistemicStore:
                     INSERT INTO documents (
                         doc_id, filename, source_kind, source_path, sha256, mtime, doc_type,
                         page_count, revision_rank, revision_label, family_key, is_superseded,
-                        tier1_status, meta_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                        tier1_status, meta_json, read_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                     """,
                     (
                         doc_id,
@@ -271,6 +279,7 @@ class EpistemicStore:
                         family_key,
                         tier1_status,
                         safe_meta,
+                        _now_iso(),
                     ),
                 )
             return dict(self.db.execute("SELECT * FROM documents WHERE doc_id = ?", (doc_id,)).fetchone())

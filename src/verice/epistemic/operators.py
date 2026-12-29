@@ -403,7 +403,7 @@ def lookup_entity(
                 r["span_id"]: dict(r)
                 for r in store.db.execute(
                     f"""
-                    SELECT s.*, d.filename, d.doc_type, d.revision_label, d.is_superseded
+                    SELECT s.*, d.filename, d.doc_type, d.revision_label, d.is_superseded, d.read_at
                     FROM spans s
                     JOIN documents d ON d.doc_id = s.doc_id
                     WHERE s.span_id IN ({ph_s})

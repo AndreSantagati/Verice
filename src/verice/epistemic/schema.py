@@ -8,7 +8,7 @@ from datetime import date
 import re
 import unicodedata
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_MATERIALIZED_TABLE_ROWS = 50_000
 MAX_TABLE_COLUMNS = 64
 
@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS documents (
     family_key TEXT NOT NULL DEFAULT '',
     is_superseded INTEGER NOT NULL DEFAULT 0,
     tier1_status TEXT NOT NULL DEFAULT 'pending',
-    meta_json TEXT NOT NULL DEFAULT '{}'
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    read_at TEXT NOT NULL DEFAULT ''   -- when this content was read; compared with human_ledger.created_at
 );
 CREATE INDEX IF NOT EXISTS idx_documents_family ON documents(family_key, revision_rank);
 

@@ -21,6 +21,7 @@
 
 ### Fixed
 - A claim is no longer approved in code because its number matches the source: the sentence must say the same thing, otherwise the model reads it. This also corrects the risk report, where the error was already present in v0.2.0.
+- A human judgment applies to the source it was given on, not to the whole claim: a dismissed conflict comes back when another document contradicts the claim (or stays undecided when a newer one needs a model), and a confirmed one stays as long as its source is in force.
 - Files uploaded on Windows are stored unchanged, and local OCR sends the page image to the model.
 - Unreadable files, unavailable or partly read folders and claims left unchecked are reported in the interface, over MCP and in the exported workpaper.
 - Revisions are ordered by version, then by full date; drafts and files marked as obsolete never replace the one in force. Existing projects are compiled again once, keeping the analyst's judgments.

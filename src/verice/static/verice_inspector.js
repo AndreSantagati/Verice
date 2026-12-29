@@ -527,11 +527,12 @@
         const action = btn.dataset.ledgerAct;
         btn.disabled = true;
         try {
-          await apiFn(`/api/epistemic/${encodeURIComponent(activePid)}/ledger`, {
+          const saved = await apiFn(`/api/epistemic/${encodeURIComponent(activePid)}/ledger`, {
             method: "POST",
             body: JSON.stringify({
               fingerprint: item.fingerprint,
               action,
+              claim: String(item.claim || "").length <= 4000 ? String(item.claim || "") : "",
               claim_preview: String(item.claim || "").slice(0, 220),
               span_id: String(item.evidence_span_id || ""),
             }),
@@ -539,6 +540,9 @@
           item.verdict = action === "confirm_conflict" ? "CONFIRMED_CONFLICT" : "VERIFIED";
           item.stage = "human_ledger";
           item.defender_suppressed = action === "dismiss_false_positive";
+          // Another source contradicts the claim, or is still to be read: show that instead of "verified"
+          const next = saved && saved.item;
+          if (action !== "confirm_conflict" && next && next.verdict !== "VERIFIED") Object.assign(item, next);
           item._ledgerNote = action === "confirm_conflict" ? tr("ledger_saved_confirm") : tr("ledger_saved_dismiss");
           await refreshProjectStatus();
           if (auditContainer && auditContainer.isConnected) renderAuditTab(auditContainer);

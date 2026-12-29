@@ -29,6 +29,7 @@ class RichiestaLedger(BaseModel):
     action: str
     note: str = Field("", max_length=400)
     claim_preview: str = Field("", max_length=240)
+    claim: str = Field("", max_length=4000)   # whole text: with it the answer says what the claim is worth now
     span_id: str = Field("", max_length=40)
 
 
@@ -193,7 +194,9 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                 )
             except ValueError as e:
                 raise HTTPException(400, str(e)) from None
-            return {"ok": True, "entry": entry}
+            # Another source may contradict the claim too: the page must not show it as verified
+            item = EP.verify_claim(store, r.claim) if r.claim.strip() else None
+            return {"ok": True, "entry": entry, "item": item}
 
     @router.post("/api/epistemic/{pid}/ocr")
     def epistemic_ocr(pid: str, r: RichiestaOCR):

@@ -353,3 +353,37 @@ def test_split_pane_citation_pills_pdf_bbox_table_focus_and_audit_ledger(tab, ep
     ledger_entries = json.loads(direct.open(req_ledger, timeout=10).read())["entries"]
     assert len(ledger_entries) == 1
     assert ledger_entries[0]["action"] == "dismiss_false_positive"
+
+
+def test_dismissing_one_source_shows_the_conflict_with_the_other_one(tab, epistemic_server):
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def post(path, data, **headers):
+        req = urllib.request.Request(epistemic_server + path, data=data, method="POST", headers={"X-Verice": "1", **headers})
+        return json.loads(direct.open(req, timeout=10).read())
+
+    pid = post("/api/progetti", json.dumps({"nome": "Two sources"}).encode(), **{"Content-Type": "application/json"})["id"]
+    for name, days in (("a.md", 30), ("b.md", 60)):
+        post(f"/api/progetti/{pid}/file", f"Control CT-01: logs must be retained for {days} days.".encode(),
+             **{"Content-Type": "application/octet-stream", "X-File-Name": name})
+    tab.eval(f"(async () => {{ await caricaElenco(); stato.progettoAttivo = {json.dumps(pid)}; mostra(); }})()")
+    tab.wait_for(f"stato.progettoAttivo === {json.dumps(pid)}")
+    tab.eval("if (document.querySelector('#inspector-pane').hidden || !document.querySelector('#audit-draft-input')) document.querySelector('#audit-btn').click()")
+    tab.wait_for("Boolean(document.querySelector('#audit-draft-input'))")
+    tab.eval("""
+      const inp = document.querySelector('#audit-draft-input');
+      inp.value = 'Control CT-01: logs must be retained for 90 days.';
+      inp.dispatchEvent(new Event('input'));
+      const det = document.querySelector('#audit-det-only');
+      det.checked = true;
+      det.dispatchEvent(new Event('change'));
+      document.querySelector('#audit-run-btn').click();
+    """)
+    quote = "document.querySelector('#audit-cards .audit-card.conflict .estratto-verbatim').textContent"
+    dismiss = "document.querySelector('#audit-cards .audit-card.conflict [data-ledger-act=\"dismiss_false_positive\"]').click()"
+    tab.wait_for("Boolean(document.querySelector('#audit-cards .audit-card.conflict')) && Boolean(document.querySelector('[data-export-fmt]'))")
+    first = tab.eval(quote)
+    tab.eval(dismiss)
+    tab.wait_for(f"Boolean(document.querySelector('#audit-cards .audit-card.conflict')) && {quote} !== {json.dumps(first)}")
+    tab.eval(dismiss)
+    tab.wait_for("document.querySelectorAll('#audit-cards .audit-card.verified').length === 1 && !document.querySelector('#audit-cards .audit-card.conflict')")

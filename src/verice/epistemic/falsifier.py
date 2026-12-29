@@ -1,8 +1,8 @@
 """Prosecutor → Adversarial Defender → Deterministic Invariant Judge Falsification Engine.
 
 Domain-agnostic 3-stage verification loop over `epistemic.sqlite`:
-1. **Human Epistemic Ledger Short-Circuit:** Applies persistent analyst judgments (`confirm_conflict`,
-   `dismiss_false_positive`, `pin_equivalence`) by `(claim, evidence_span)` fingerprint.
+1. **Human Epistemic Ledger:** Applies persistent analyst judgments (`confirm_conflict`,
+   `dismiss_false_positive`, `pin_equivalence`) by `(claim, evidence_span)` fingerprint, to that source only.
 2. **Universal Invariant Judge (0 LLM calls):** Flags values that differ after canonical unit/number/date
    normalization (`240 min == 4 h`, `1 week == 7 d`) and opposite statuses. Approves only claims worded
    like an active source or a table row (`wording.py`): equal numbers alone are never proof.
@@ -323,6 +323,22 @@ def evaluate_deterministic_invariants(
 
 # ---------- Stage 1 + 2 + 3 Full Claim Falsification Pipeline ----------
 
+def _linked_evidence(xrefs: list[dict]) -> list[dict]:
+    """Active waivers and references joined to the retrieved spans, in the same shape as a span."""
+    return [
+        {
+            "span_id": xr["linked_span_id"],
+            "filename": xr["linked_filename"],
+            "section_path": xr["linked_section"],
+            "verbatim_masked": xr["linked_verbatim"],
+            "sha256_masked": S.ascii_fold(xr["linked_verbatim"])[:32],
+            "edge_type": xr["edge_type"],
+        }
+        for xr in xrefs[:4]
+        if not xr["linked_is_superseded"]
+    ]
+
+
 def verify_claim(
     store: EpistemicStore,
     claim_text: str,
@@ -331,8 +347,127 @@ def verify_claim(
     locale: str = "en",
     top_k: int = 6,
 ) -> dict:
-    """Verify a single atomic claim through Ledger -> Invariant Judge -> Prosecutor -> Defender."""
-    retrieved = OP.lookup_entity(store, claim_text, include_superseded=False, follow_waivers=True, top_k=top_k)
+    """Verify a single atomic claim through Ledger -> Invariant Judge -> Prosecutor -> Defender.
+
+    A human judgment is about the claim and ONE source, not about the claim as a whole:
+    - a confirmed conflict holds as long as that source is in force, whatever the other sources say;
+    - a dismissal excludes that source only. The others are still checked, and a contradiction found there wins.
+      Without a model, a newer source on the same subject that code cannot settle leaves the claim undecided."""
+    def lookup(k: int) -> dict:
+        return OP.lookup_entity(store, claim_text, include_superseded=False, follow_waivers=True, top_k=k)
+
+    def judged_sources(found: dict) -> list[tuple[dict, dict]]:
+        out = []
+        for sp in [*found["spans"], *_linked_evidence(found["xrefs"])]:
+            entry = store.lookup_human_judgment(compute_ledger_fingerprint(claim_text, sp["sha256_masked"]))
+            if entry is not None:
+                out.append((sp, entry))
+        return out
+
+    def from_ledger(sp: dict, entry: dict, caveat: str = "") -> dict:
+        act = entry["action"]
+        return {
+            "claim": claim_text,
+            "verdict": VERDICT_CONFLICT if act == "confirm_conflict" else VERDICT_VERIFIED,
+            "stage": "human_ledger",
+            "ledger_action": act,
+            "evidence_span_id": sp["span_id"],
+            "evidence_filename": sp["filename"],
+            "evidence_verbatim": sp["verbatim_masked"],
+            "fingerprint": compute_ledger_fingerprint(claim_text, sp["sha256_masked"]),
+            "defender_suppressed": act == "dismiss_false_positive",
+            "reasoning": (entry["note"] or f"Resolved by Human Epistemic Ledger ({act}).") + caveat,
+        }
+
+    retrieved = lookup(top_k)
+    judged = judged_sources(retrieved)
+    if not judged:
+        return _verify_on_evidence(store, claim_text, retrieved, llm_call=llm_call, locale=locale, top_k=top_k)
+
+    # Judged sources must not take the place of the ones still to be checked
+    retrieved = lookup(top_k + len(judged))
+    judged = judged_sources(retrieved)
+    confirmed = next((x for x in judged if x[1]["action"] == "confirm_conflict"), None)
+    if confirmed is not None:
+        return from_ledger(*confirmed)
+
+    dismissed_ids = {sp["span_id"] for sp, _ in judged}
+    others = [sp for sp in retrieved["spans"] if sp["span_id"] not in dismissed_ids][:top_k]
+    if not others:
+        return from_ledger(*judged[0])
+
+    def still_open(conflict: dict) -> dict:
+        cited = ", ".join(f"[{sp['span_id']}]" for sp, _ in judged)
+        note = f"Your earlier decision covers {cited} only; this is another source. "
+        return {**conflict, "reasoning": note + conflict["reasoning"]}
+
+    # One source at a time: here a contradiction must surface even if another source agrees with the claim
+    decided_at = min(entry["created_at"] for _, entry in judged)
+    newer = None
+    for sp in others:
+        inv = evaluate_deterministic_invariants(claim_text, {**retrieved, "spans": [sp]})
+        if inv is not None and inv["verdict"] == VERDICT_CONFLICT:
+            return still_open(_from_invariant(claim_text, inv))
+        if inv is None and newer is None and sp["read_at"] > decided_at and _same_subject(claim_text, sp["verbatim_masked"]):
+            newer = sp
+    if llm_call is None and newer is not None:
+        return {
+            "claim": claim_text,
+            "verdict": VERDICT_UNKNOWN,
+            "stage": "newer_source_unread",
+            "evidence_span_id": newer["span_id"],
+            "evidence_filename": newer["filename"],
+            "evidence_verbatim": newer["verbatim_masked"],
+            "fingerprint": compute_ledger_fingerprint(claim_text, newer["sha256_masked"]),
+            "defender_suppressed": False,
+            "reasoning": (
+                f"[{newer['span_id']}] was added after your decision and is about the same subject: "
+                "read it, or run the audit with a model."
+            ),
+        }
+    if llm_call is None:
+        return from_ledger(*judged[0], " Other sources related to this claim were not read by a model.")
+
+    rest = {
+        **retrieved,
+        "spans": others,
+        "xrefs": [x for x in retrieved["xrefs"] if x["linked_span_id"] not in dismissed_ids],
+    }
+    res = _verify_on_evidence(store, claim_text, rest, llm_call=llm_call, locale=locale, top_k=top_k)
+    return still_open(res) if res["verdict"] == VERDICT_CONFLICT else from_ledger(*judged[0])
+
+
+def _same_subject(claim_text: str, source: str) -> bool:
+    codes = {S.normalize_entity_key(m.group(1)) for m in _RE_ENTITY_CODE.finditer(claim_text)}
+    if codes and not codes & {S.normalize_entity_key(m.group(1)) for m in _RE_ENTITY_CODE.finditer(source)}:
+        return False
+    return bool(W.named_cell(claim_text, source)) or W.unread_share(claim_text, source) < 0.5
+
+
+def _from_invariant(claim_text: str, inv: dict) -> dict:
+    return {
+        "claim": claim_text,
+        "verdict": inv["verdict"],
+        "stage": "invariant_judge",
+        "evidence_span_id": inv["evidence_span_id"],
+        "evidence_filename": inv["evidence_filename"],
+        "evidence_verbatim": inv["evidence_verbatim"],
+        "fingerprint": compute_ledger_fingerprint(claim_text, inv["evidence_sha256"]),
+        "defender_suppressed": False,
+        "reasoning": inv["reasoning"],
+    }
+
+
+def _verify_on_evidence(
+    store: EpistemicStore,
+    claim_text: str,
+    retrieved: dict,
+    *,
+    llm_call: Callable[[list[dict], dict], str] | None,
+    locale: str,
+    top_k: int,
+) -> dict:
+    """Judge -> Prosecutor -> Defender on the given evidence, none of which has a human judgment."""
     active_spans = retrieved["spans"]
     xrefs = retrieved["xrefs"]
 
@@ -355,54 +490,10 @@ def verify_claim(
     primary_sp = active_spans[0]
     fp = compute_ledger_fingerprint(claim_text, primary_sp["sha256_masked"])
 
-    # ── Stage 1: Human Epistemic Ledger Short-Circuit ──────────────────────────
-    ledger_hit = store.lookup_human_judgment(fp)
-    if ledger_hit is not None:
-        act = ledger_hit["action"]
-        verdict = VERDICT_CONFLICT if act == "confirm_conflict" else VERDICT_VERIFIED
-        return {
-            "claim": claim_text,
-            "verdict": verdict,
-            "stage": "human_ledger",
-            "ledger_action": act,
-            "evidence_span_id": primary_sp["span_id"],
-            "evidence_filename": primary_sp["filename"],
-            "evidence_verbatim": primary_sp["verbatim_masked"],
-            "fingerprint": fp,
-            "defender_suppressed": act == "dismiss_false_positive",
-            "reasoning": ledger_hit["note"] or f"Resolved by Human Epistemic Ledger ({act}).",
-        }
-
     # ── Stage 2: Universal Deterministic Invariant Judge (0 LLM calls) ─────────
     inv = evaluate_deterministic_invariants(claim_text, retrieved)
     if inv is not None:
-        inv_fp = compute_ledger_fingerprint(claim_text, inv["evidence_sha256"])
-        inv_ledger = store.lookup_human_judgment(inv_fp)
-        if inv_ledger is not None:
-            act = inv_ledger["action"]
-            return {
-                "claim": claim_text,
-                "verdict": VERDICT_CONFLICT if act == "confirm_conflict" else VERDICT_VERIFIED,
-                "stage": "human_ledger",
-                "ledger_action": act,
-                "evidence_span_id": inv["evidence_span_id"],
-                "evidence_filename": inv["evidence_filename"],
-                "evidence_verbatim": inv["evidence_verbatim"],
-                "fingerprint": inv_fp,
-                "defender_suppressed": act == "dismiss_false_positive",
-                "reasoning": inv_ledger["note"] or f"Resolved by Human Epistemic Ledger ({act}).",
-            }
-        return {
-            "claim": claim_text,
-            "verdict": inv["verdict"],
-            "stage": "invariant_judge",
-            "evidence_span_id": inv["evidence_span_id"],
-            "evidence_filename": inv["evidence_filename"],
-            "evidence_verbatim": inv["evidence_verbatim"],
-            "fingerprint": inv_fp,
-            "defender_suppressed": False,
-            "reasoning": inv["reasoning"],
-        }
+        return _from_invariant(claim_text, inv)
 
     # Without an LLM engine (deterministic-only mode), classify remaining prose claims conservatively
     if llm_call is None:
@@ -428,22 +519,14 @@ def verify_claim(
             f"[{eid}] (span {sp['span_id']} · {sp['filename']} · {sp['section_path']})\n{sp['verbatim_masked']}"
         )
     # Include joined waivers as explicit citable evidence items too!
-    for xr in xrefs[:4]:
-        if xr["linked_is_superseded"]:
-            continue
-        if any(s["span_id"] == xr["linked_span_id"] for s in ev_catalog.values()):
+    for ev in _linked_evidence(xrefs):
+        if any(s["span_id"] == ev["span_id"] for s in ev_catalog.values()):
             continue
         eid = f"E{len(ev_catalog) + 1}"
-        ev_catalog[eid] = {
-            "span_id": xr["linked_span_id"],
-            "filename": xr["linked_filename"],
-            "section_path": xr["linked_section"],
-            "verbatim_masked": xr["linked_verbatim"],
-            "sha256_masked": S.ascii_fold(xr["linked_verbatim"])[:32],
-        }
+        ev_catalog[eid] = ev
         ev_lines.append(
-            f"[{eid}] (LINKED {xr['edge_type'].upper()} · span {xr['linked_span_id']} · "
-            f"{xr['linked_filename']} · {xr['linked_section']})\n{xr['linked_verbatim']}"
+            f"[{eid}] (LINKED {ev['edge_type'].upper()} · span {ev['span_id']} · "
+            f"{ev['filename']} · {ev['section_path']})\n{ev['verbatim_masked']}"
         )
 
     pros_schema = make_prosecutor_schema(list(ev_catalog))
@@ -479,21 +562,6 @@ def verify_claim(
         }
 
     chosen_fp = compute_ledger_fingerprint(claim_text, chosen_sp.get("sha256_masked", ""))
-    chosen_ledger = store.lookup_human_judgment(chosen_fp)
-    if chosen_ledger is not None:
-        act = chosen_ledger["action"]
-        return {
-            "claim": claim_text,
-            "verdict": VERDICT_CONFLICT if act == "confirm_conflict" else VERDICT_VERIFIED,
-            "stage": "human_ledger",
-            "ledger_action": act,
-            "evidence_span_id": chosen_sp["span_id"],
-            "evidence_filename": chosen_sp["filename"],
-            "evidence_verbatim": chosen_sp["verbatim_masked"],
-            "fingerprint": chosen_fp,
-            "defender_suppressed": act == "dismiss_false_positive",
-            "reasoning": chosen_ledger["note"] or f"Resolved by Human Epistemic Ledger ({act}).",
-        }
 
     # Anti-fabrication quote check: if Prosecutor claims contradiction with a fabricated `source_value`
     # whose numbers don't even exist in `chosen_sp`, downgrade or reject

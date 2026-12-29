@@ -483,7 +483,12 @@ def _cartelle(base: Path | None) -> list[Path]:
     if base is None or not Path(base).is_dir():
         return []
     return sorted(p for p in Path(base).iterdir()
-                  if p.is_dir() and not p.name.startswith(("_", ".")) and p.name != "__pycache__")
+                  if p.is_dir() and not p.name.startswith(("_", ".")) and not _solo_resti(p))
+
+
+def _solo_resti(cartella: Path) -> bool:
+    """Cartella vuota o con la sola cache di Python: Git la lascia quando un aggiornamento toglie un vestito."""
+    return all(x.name in ("__pycache__", ".DS_Store") for x in cartella.iterdir())
 
 
 def esterni_attivi(env: dict | None = None) -> bool:

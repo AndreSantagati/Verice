@@ -105,6 +105,17 @@ def test_i_vestiti_interni_si_caricano_tutti(tmp_path):
     assert {v.origine for v in r.vestiti.values()} == {"interno"}
 
 
+def test_i_resti_di_un_vestito_tolto_non_sono_un_vestito_rotto(tmp_path):
+    base = tmp_path / "v"
+    _vestito(base, "buono")
+    (base / "vuoto").mkdir()
+    (base / "tolto" / "__pycache__").mkdir(parents=True)
+    (base / "tolto" / "__pycache__" / "plugin.cpython-312.pyc").write_bytes(b"x")
+    (base / "senza_manifest").mkdir()
+    (base / "senza_manifest" / "plugin.py").write_text("x = 1", encoding="utf-8")
+    assert [p.name for p in V._cartelle(base)] == ["buono", "senza_manifest"]      # un vestito rotto si vede ancora
+
+
 def test_un_vestito_rotto_non_ferma_gli_altri(tmp_path):
     base = tmp_path / "v"
     _vestito(base, "buono")

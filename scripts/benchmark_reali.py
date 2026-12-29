@@ -472,6 +472,7 @@ def main(argv: list[str] | None = None) -> int:
         out_p = Path(args.out)
         out_p.parent.mkdir(parents=True, exist_ok=True)
         out_p.write_text(rendered + "\n", encoding="utf-8")
+        print(f"Report saved to {out_p.resolve()}")
     else:
         print(rendered)
     return 0

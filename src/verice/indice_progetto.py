@@ -17,10 +17,12 @@ import re
 import stat
 import tempfile
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 from . import allegati
 from .lingua import altra_lingua
+from .ricerca_mirata import Piano, alterna
 
 VERSIONE_INDICE = 2
 MAX_FILE_CARTELLA = 200
@@ -932,7 +934,9 @@ def _tokenizza(testo: str) -> list[str]:
     return tokens
 
 
-def _punteggi_bm25(nodi: list[dict], domanda: str) -> list[float]:
+def _punteggi_bm25(nodi: list[dict], domanda: str, *, trattino_e_sigla: bool = True) -> list[float]:
+    """`trattino_e_sigla`: una parola con il trattino vale come una sigla («REQ-A»). Falso per le parole scelte dal
+    modello, dove è quasi sempre una parola comune («safety-critical») che coprirebbe quella cercata."""
     if not nodi or not (domanda or "").strip():
         return [0.0] * len(nodi)
     q_tokens = _tokenizza(domanda)
@@ -942,7 +946,7 @@ def _punteggi_bm25(nodi: list[dict], domanda: str) -> list[float]:
     codici_forti = [
         m.group(0).lower()
         for m in _RE_TOKEN.finditer(dom_lower)
-        if any(c.isdigit() for c in m.group(0)) or "-" in m.group(0) or "_" in m.group(0)
+        if any(c.isdigit() for c in m.group(0)) or (trattino_e_sigla and ("-" in m.group(0) or "_" in m.group(0)))
     ]
     chiavi_rif_domanda = set(_chiavi_rimando_nel_testo(domanda))
     for m_cl in _RE_CLAUSOLA.finditer(domanda):
@@ -1167,6 +1171,34 @@ def calcola_punteggi_ibridi_rrf(
     return punteggi_rrf, "ibrido_rrf"
 
 
+def _unisci_ricerche(nodi: list[dict], piano: Piano, punteggi_domanda: list[float]) -> tuple[list[float], list[str]]:
+    """(punteggio di ogni nodo fra 0 e 1, id dei nodi nell'ordine in cui prenderli).
+
+    Ogni ricerca del piano dà la sua classifica, fatta solo sui nodi del suo documento; l'ultima è quella con le
+    parole della domanda. Le classifiche si alternano: quella di un documento non toglie il posto alle altre."""
+    uniti = [0.0] * len(nodi)
+    classifiche: list[list[str]] = []
+    ricerche = [([i for i, n in enumerate(nodi) if nome is None or n["file"] == nome], parole)
+                for nome, parole in piano]
+    trovati = [(ix, _punteggi_bm25([nodi[i] for i in ix], parole, trattino_e_sigla=False)) for ix, parole in ricerche]
+    for indici, punti in [*trovati, (list(range(len(nodi))), punteggi_domanda)]:
+        massimo = max(punti, default=0.0) or 1.0
+        for i, p in zip(indici, punti):
+            uniti[i] = max(uniti[i], p / massimo)
+        ordinati = sorted(zip(indici, punti), key=lambda c: (-c[1], c[0]))
+        classifiche.append([nodi[i]["id"] for i, p in ordinati if p > 0.0])
+    return uniti, alterna(classifiche[:-1], classifiche[-1])
+
+
+def _letti_in_parte(documenti: list[dict], interi: list[dict], piano: Piano, primo: str | None) -> bool:
+    """Vero se almeno uno dei documenti di cui parla la domanda non è riportato per intero. Sono quelli del piano;
+    senza un nome nel piano, quello del passaggio più pertinente (`primo`); senza neanche quello, tutti."""
+    cercati = {nome or primo for nome, _ in piano} or {primo}
+    if None in cercati:
+        cercati = {d["nome"] for d in documenti}
+    return not cercati <= {d["nome"] for d in interi}
+
+
 def _documenti_da_leggere_interi(documenti: list[dict], nodi: list[dict], punteggi: list[float],
                                  spazio: int, domanda: str = "", per_passaggi: int = 0) -> list[dict]:
     """I documenti più pertinenti alla domanda che entrano interi in `spazio`, nell'ordine del progetto (così
@@ -1223,11 +1255,15 @@ def seleziona_contesto(
     cache_embedding: str | Path | None = None,
     modello_embed: str = "embed-locale",
     budget_interi: int = 0,
+    pianifica: Callable[[str, list[dict]], Piano] | None = None,
 ) -> dict:
     """Seleziona i contenuti del progetto per il prompt entro ``budget_caratteri``.
 
     ``budget_interi`` (se più grande): spazio totale ammesso quando serve a dare al modello documenti interi invece
-    di passaggi. I passaggi degli altri documenti restano comunque entro ``budget_caratteri``."""
+    di passaggi. I passaggi degli altri documenti restano comunque entro ``budget_caratteri``.
+
+    ``pianifica`` (vedi ``ricerca_mirata``): chiamata solo se il progetto non entra intero, restituisce le parole da
+    cercare in ciascun documento. I passaggi si prendono allora a giro, uno per ricerca."""
     documenti = indice.get("documenti") or []
     avvisi = list(indice.get("avvisi") or [])
     if not documenti:
@@ -1278,6 +1314,11 @@ def seleziona_contesto(
         cache_dir=cache_embedding,
         modello_embed=modello_embed,
     )
+    piano = pianifica(domanda, documenti) if pianifica is not None else []
+    ordine_piano: list[str] = []
+    if piano:
+        punteggi_lex, ordine_piano = _unisci_ricerche(nodi, piano, punteggi)
+        punteggi = punteggi_lex
     # posto da lasciare ai passaggi che rispondono alla domanda (200: intestazione e coda di ogni passaggio)
     per_passaggi = min(budget_caratteri, sum(len(n["testo"]) + 200 for n, p in zip(nodi, punteggi) if p > 0.0))
     interi = _documenti_da_leggere_interi(documenti, nodi, punteggi_lex, budget_interi - testa_toc, domanda,
@@ -1294,7 +1335,10 @@ def seleziona_contesto(
         budget_caratteri = max(budget_caratteri, budget_interi)
         spazio_resid = min(spazio_resid, budget_caratteri - testa_toc - occupati)
     ha_match = max(punteggi, default=0.0) > 0.0
-    if ha_match:
+    if ha_match and ordine_piano:
+        posizione = {n["id"]: i for i, n in enumerate(nodi)}
+        ordine = [posizione[nid] for nid in ordine_piano if nid in posizione]
+    elif ha_match:
         ordine = sorted(range(len(nodi)), key=lambda i: (-punteggi[i], i))
     else:
         # Domanda generica / panoramica: prendi l'inizio di ciascun documento a giro
@@ -1422,6 +1466,8 @@ def seleziona_contesto(
         "nota_trasparenza": nota,
         "selezionati": scelti_id,
         "interi": [d["nome"] for d in interi],
+        "piano": piano,
+        "parziale": _letti_in_parte(documenti, interi, piano, nodi[ordine[0]]["file"] if ha_match and ordine else None),
         "rimandi_aggiunti": rimandi_aggiunti,
         "modalita_recupero": modalita_recupero,
     }

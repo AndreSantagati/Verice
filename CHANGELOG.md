@@ -30,6 +30,8 @@
 - With Ollama, the Chat of a Project reads the most relevant documents whole when they fit and the computer is fast enough, instead of only some passages.
 - With a local model, the draft audit checks every statement, not only the ones with a number or an obligation, and reads the documents the draft is about whole when they fit.
 - The Chat answers in the language of the question (English, Italian, French, Spanish or German) even when the documents are in another one.
+- In a Project too long to read whole, the Chat finds passages written in another language than the question, and looks in each document when a question compares several: the local model first picks the words to search for, with one short extra call made only in these cases.
+- When the Chat has read only some passages of the documents a question is about, the model is told so and asked to say that it did not find something, instead of stating that the document does not contain it.
 
 ### Scope Focus & Archived Experimental Packs
 - Enabled GRC Risk Report and Vulnerability Scanner out of the box without `"Pacchetti"` gating, and disabled host-side generated-code execution during model calibration.

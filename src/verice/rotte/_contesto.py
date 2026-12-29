@@ -597,7 +597,8 @@ class ContestoApp:
         return v
 
     def blocco_progetto(self, conv: dict, vestito, num_ctx: int | None, domanda: str = "",
-                        finestra_interi: int = 0) -> tuple[str, list[str]]:
+                        finestra_interi: int = 0, pianifica=None,
+                        ricerche: list | None = None) -> tuple[str, list[str]]:
         pid = conv.get("progetto_id")
         if not pid or not self.progetti.esiste(pid):
             return "", []
@@ -609,7 +610,16 @@ class ContestoApp:
             ha_dati = bool(p.get("istruzioni") or p.get("file") or p.get("cartella_locale"))
             return "", ([self.srv.AVVISO_PROGETTO_ESCLUSO] if ha_dati else [])
         return self.progetti.contesto(pid, budget_caratteri(num_ctx), domanda=domanda,
-                                      budget_interi=budget_documenti_interi(finestra_interi))
+                                      budget_interi=budget_documenti_interi(finestra_interi),
+                                      pianifica=pianifica, avvisa_parziali=vestito is None, ricerche=ricerche)
+
+    def finestra_modello(self, motore: Motore, modello: str, tetto: int) -> int:
+        """La finestra che la Chat userà con un progetto grande: `tetto`, o meno se la prova di avvio ha trovato
+        un limite. 0 per i motori che decidono da soli la finestra."""
+        if motore.tipo != "ollama":
+            return 0
+        prova = self.prove_avvio(motore).get(calibrazione.normalizza(modello)) or {}
+        return min(tetto, prova.get("finestra_max") or tetto, prova.get("finestra_fluida") or tetto)
 
     def finestra_comoda(self, motore: Motore, modello: str, tetto: int) -> int:
         """La finestra più grande in cui il modello legge documenti lunghi senza rallentare o finire la memoria
@@ -617,10 +627,11 @@ class ContestoApp:
         if motore.tipo != "ollama":
             return 0
         prova = self.prove_avvio(motore).get(calibrazione.normalizza(modello)) or {}
+        finestra = self.finestra_modello(motore, modello, tetto)
         velocita = prova.get("lettura_tok_s")
         # I documenti interi occupano al massimo metà della finestra: qui si limita il tempo per leggerla
         entro_il_tempo = int(2 * MAX_LETTURA_DOCUMENTI_S * velocita) if isinstance(velocita, (int, float)) else tetto
-        return min(tetto, prova.get("finestra_max") or tetto, prova.get("finestra_fluida") or tetto, entro_il_tempo)
+        return min(finestra, entro_il_tempo)
 
     def stato_download(self) -> dict:
         with self.download["lock"]:

@@ -44,10 +44,15 @@ def lingua_messaggio(testo: str) -> str | None:
     return _conta(testo)
 
 
+def lingua_documento(testo: str) -> str | None:
+    """Codice della lingua di un documento, dalle sue prime pagine, o None se non è chiara."""
+    return _conta((testo or "")[:6000])
+
+
 def altra_lingua(domanda: str, documento: str) -> bool:
     """True se la domanda e il documento sono in lingue diverse: le parole in comune allora non dicono se il
     documento è quello giusto."""
-    d, t = lingua_messaggio(domanda), _conta(documento[:6000])
+    d, t = lingua_messaggio(domanda), lingua_documento(documento)
     return bool(d and t and d != t)
 
 

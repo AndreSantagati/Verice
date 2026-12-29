@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
-from .. import allegati, memoria_chat, titoli
+from .. import allegati, memoria_chat, ricerca_mirata, titoli
 from .. import vestiti as V
 from ..calibrazione import normalizza
 from ..lingua import istruzione_lingua
@@ -91,11 +91,30 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         precedente = max((m.get("num_ctx") or 0 for m in conv["messaggi"] if isinstance(m.get("num_ctx"), int)),
                          default=0)
         primo_turno = not any(m.get("ruolo") == "utente" for m in conv["messaggi"])
+        eventi_piano: list[dict] = []
+        piano_ricerca: ricerca_mirata.Piano = []
+        finestra_piano = 0
+
+        def _chiedi_parole(messaggi: list[dict]) -> str:
+            nonlocal finestra_piano
+            finestra_piano = max(ctx.finestra_modello(motore, modello, srv.TETTO_STORIA_CHAT), precedente)
+            finestra = finestra_piano or None
+            eventi_piano.extend(ctx.prepara_memoria(motore, modello, compito, finestra))
+            testo, _ = srv._chat_completa_server(motore, modello, messaggi, temperatura=0.0, finestra=finestra,
+                                                 max_token=ricerca_mirata.MAX_TOKEN_PIANO,
+                                                 schema_json=ricerca_mirata.SCHEMA_PIANO,
+                                                 timeout=ricerca_mirata.ATTESA_PIANO_S)
+            return testo
+
+        def _pianifica(domanda: str, documenti: list[dict]) -> ricerca_mirata.Piano:
+            return ricerca_mirata.crea_piano(domanda, documenti, _chiedi_parole)
+
         progetto, avvisi_progetto = ctx.blocco_progetto(
             conv, vestito, srv.TETTO_STORIA_CHAT if vestito is None
             else max(vestito.manifest.get("num_ctx") or 0, precedente) or None,
             domanda=testo_utente,
-            finestra_interi=ctx.finestra_comoda(motore, modello, srv.TETTO_STORIA_CHAT) if vestito is None else 0)
+            finestra_interi=ctx.finestra_comoda(motore, modello, srv.TETTO_STORIA_CHAT) if vestito is None else 0,
+            pianifica=_pianifica if vestito is None else None, ricerche=piano_ricerca)
         epistemic_meta: dict | None = None
         epistemic_addon = ""
         pid_conv = conv.get("progetto_id")
@@ -106,7 +125,8 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                     summary_ep = ep_store.summary()
                     if summary_ep["documents"] > 0:
                         built = EP.build_verified_context(
-                            ep_store, testo_utente or testo_effettivo, budget_chars=5500, top_k=10
+                            ep_store, testo_utente or testo_effettivo, budget_chars=5500, top_k=10,
+                            searches=piano_ricerca,
                         )
                         if built["span_map"]:
                             # If `progetto` already injected full prose text and there are no structured tables,
@@ -154,7 +174,9 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             riassunto_iniziale = memoria_chat.leggi_riassunto(conv, len(storia_completa))
             prova = ctx.prove_avvio(motore).get(normalizza(modello)) or {}
             massima, fluida = prova.get("finestra_max"), prova.get("finestra_fluida")
-            finestra_bersaglio = max(GRADINI_FINESTRA[0], precedente)
+            # Se il modello ha già cercato le parole, la risposta tiene la stessa finestra: con un num_ctx diverso
+            # Ollama lo ricaricherebbe
+            finestra_bersaglio = max(GRADINI_FINESTRA[0], precedente, finestra_piano)
             if progetto:
                 fissi = stima_token_prudente([{"role": "system", "content": srv.PROMPT_CHAT + progetto}])
                 finestra_bersaglio = finestra_a_gradini(2 * fissi, min(max_token, MARGINE_RISPOSTA_CHAT),
@@ -241,7 +263,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
             try:
                 if auto is not None:
                     yield srv._sse({"tipo": "modello", "modello": modello, "dove": auto["dove"], "nota": auto["nota"]})
-                for ev in ctx.prepara_memoria(motore, modello, compito, finestra_memoria):
+                for ev in [*eventi_piano, *ctx.prepara_memoria(motore, modello, compito, finestra_memoria)]:
                     yield srv._sse(ev)
                 if vestito is None:
                     msgs_correnti, omessi_correnti, fin_corrente = messaggi_chat, omessi_chat, finestra_chat

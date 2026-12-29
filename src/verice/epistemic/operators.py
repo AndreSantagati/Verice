@@ -20,9 +20,12 @@ import json
 import re
 import sqlite3
 import time
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from ..ricerca_mirata import alterna
 from . import schema as S
 from .store import EpistemicStore
 
@@ -588,16 +591,39 @@ def inspect_table_window(
     }
 
 
+def _spans_of_search(store: EpistemicStore, filename: str | None, words: str, top_k: int) -> list[dict]:
+    """Best spans for `words`, only from `filename` when given (compared loosely: uploads are renamed on disk)."""
+    if filename is None:
+        return lookup_entity(store, words, follow_waivers=False, top_k=top_k)["spans"]
+    wanted = _loose_name(filename)
+    spans = lookup_entity(store, words, follow_waivers=False, top_k=top_k * 20)["spans"]
+    return [sp for sp in spans if _loose_name(sp["filename"]) == wanted][:top_k]
+
+
+def _loose_name(filename: str) -> str:
+    return re.sub(r"[\W_]+", " ", Path(filename).name.lower()).strip()
+
+
 def build_verified_context(
     store: EpistemicStore,
     question: str,
     *,
     budget_chars: int = 14_000,
     top_k: int = 14,
+    searches: Sequence[tuple[str | None, str]] = (),
 ) -> dict:
-    """Build a citation-grounded context block + coverage receipt + span metadata map for Verified Ask."""
+    """Build a citation-grounded context block + coverage receipt + span metadata map for Verified Ask.
+
+    `searches`: extra (file name or None, words) lookups from `ricerca_mirata`; their spans alternate with the ones
+    found with the words of the question, so that every document the question is about can be cited."""
     summary = store.summary()
     retrieved = lookup_entity(store, question, include_superseded=True, follow_waivers=True, top_k=top_k)
+    if searches:
+        found = [_spans_of_search(store, name, words, top_k) for name, words in searches]
+        by_id = {sp["span_id"]: sp for spans in [*found, retrieved["spans"]] for sp in spans}
+        order = alterna([[sp["span_id"] for sp in spans] for spans in found],
+                        [sp["span_id"] for sp in retrieved["spans"]])
+        retrieved["spans"] = [by_id[sid] for sid in order[:top_k]]
     tables = list_tables_schema(store, include_superseded=False)
 
     with store._lock:

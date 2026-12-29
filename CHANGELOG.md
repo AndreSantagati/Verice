@@ -17,7 +17,7 @@
 
 ### Built-in Local MCP Server & Zero-Leak Evaluation Harness
 - Added a pure-stdlib Model Context Protocol server (`python -m verice --mcp` over `stdio` and loopback `POST /api/mcp` in `src/verice/mcp_server.py`) exposing 5 tools: `verice_list_workspaces`, `verice_compile_folder`, `verice_query_sql`, `verice_lookup_evidence` and `verice_verify_claims`. AI clients cannot record human judgments: only the analyst can, from the interface.
-- Added a reproducible synthetic EN+IT benchmark (`docs/misure/reali/corpus_pubblico.json`, `scripts/benchmark_reali.py`: 17 checks, `9/17` correct and none wrong without a model, `15/17` with `qwen3.5:4b`, `17/17` with `qwen3.5:9b`) and a zero-leak external-corpus CLI (`python -m verice.bench --corpus /Volumes/T7/...`) emitting only aggregate metrics and SHA-256 hashes.
+- Added a reproducible synthetic EN+IT benchmark (`docs/misure/reali/corpus_pubblico.json`, `scripts/benchmark_reali.py`: 17 checks, `9/17` correct and none wrong without a model, `15/17` or `17/17` with `qwen3.5:4b` depending on the computer, `17/17` with `qwen3.5:9b`) and a zero-leak external-corpus CLI (`python -m verice.bench --corpus /Volumes/T7/...`) emitting only aggregate metrics and SHA-256 hashes.
 
 ### Fixed
 - A claim is no longer approved in code because its number matches the source: the sentence must say the same thing, otherwise the model reads it. This also corrects the risk report, where the error was already present in v0.2.0.

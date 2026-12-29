@@ -145,9 +145,12 @@ Flag principali (dopo il nome del lanciatore, per esempio `./avvia_verice.sh --b
 | Configurazione | Corrette | Conflitti trovati | Frasi valide segnalate come conflitti | Non decise |
 |---|---:|---:|---:|---:|
 | Verice, senza modello | 9/17 | 7/8 | 0/8 | 8/17 |
-| Verice + `qwen3.5:4b` | 15/17 | 8/8 | 2/8 | 0/17 |
-| Verice + `qwen3.5:9b` | 17/17 | 8/8 | 0/8 | 0/17 |
+| Verice + `qwen3.5:4b`, RTX 5080 | 15/17 | 8/8 | 2/8 | 0/17 |
+| Verice + `qwen3.5:4b`, MacBook Pro | 17/17 | 8/8 | 0/8 | 0/17 |
+| Verice + `qwen3.5:9b`, entrambi | 17/17 | 8/8 | 0/8 | 0/17 |
 
+- Due prove sulla RTX 5080, una sul MacBook Pro. Le due righe di `qwen3.5:4b` differiscono di due risposte:
+  troppo poche per dire che un computer è più preciso, abbastanza per vedere che questo modello può cambiare idea.
 - È un test di regressione, non una stima della precisione sui tuoi documenti: quasi tutte le verifiche
   cambiano un numero, un'unità o uno stato su un controllo che ha una sigla esplicita.
 - Senza modello Verice approva solo le frasi scritte come la fonte; le altre restano non decise.

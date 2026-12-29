@@ -141,9 +141,12 @@ real file formats and invented content: `.pdf` with scanned pages, `.xlsx` with 
 | Setup | Correct | Conflicts found | Valid claims flagged as conflicts | Left undecided |
 |---|---:|---:|---:|---:|
 | Verice, no model | 9/17 | 7/8 | 0/8 | 8/17 |
-| Verice + `qwen3.5:4b` | 15/17 | 8/8 | 2/8 | 0/17 |
-| Verice + `qwen3.5:9b` | 17/17 | 8/8 | 0/8 | 0/17 |
+| Verice + `qwen3.5:4b`, RTX 5080 | 15/17 | 8/8 | 2/8 | 0/17 |
+| Verice + `qwen3.5:4b`, MacBook Pro | 17/17 | 8/8 | 0/8 | 0/17 |
+| Verice + `qwen3.5:9b`, both | 17/17 | 8/8 | 0/8 | 0/17 |
 
+- Two runs on the RTX 5080, one on the MacBook Pro. The two `qwen3.5:4b` rows differ by two answers: too few
+  to say that one computer is more accurate, enough to show that this model can change its mind.
 - It is a regression test, not an estimate of accuracy on your documents: most checks change a number, a
   unit or a status on a control that has an explicit code.
 - Without a model Verice approves only claims worded like the source; the others stay undecided.

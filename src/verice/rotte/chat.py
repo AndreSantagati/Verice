@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from .. import allegati, memoria_chat, titoli
 from .. import vestiti as V
 from ..calibrazione import normalizza
+from ..lingua import istruzione_lingua
 from ..motori import (GRADINI_FINESTRA, MARGINE_RISPOSTA_CHAT, TOKEN_PER_IMMAGINE,
                       ImmaginiNonSupportate, finestra_a_gradini, keep_alive_ollama,
                       stima_token, stima_token_prudente)
@@ -93,7 +94,8 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         progetto, avvisi_progetto = ctx.blocco_progetto(
             conv, vestito, srv.TETTO_STORIA_CHAT if vestito is None
             else max(vestito.manifest.get("num_ctx") or 0, precedente) or None,
-            domanda=testo_utente)
+            domanda=testo_utente,
+            finestra_interi=ctx.finestra_comoda(motore, modello, srv.TETTO_STORIA_CHAT) if vestito is None else 0)
         epistemic_meta: dict | None = None
         epistemic_addon = ""
         pid_conv = conv.get("progetto_id")
@@ -146,7 +148,9 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
         avvisi_scheletro = list(avvisi_allegati) + avvisi_progetto
         opzioni: dict = {}
         if vestito is None:
-            prompt_chat = srv.PROMPT_CHAT + progetto + epistemic_addon
+            passati = [m.get("testo_utente") or m["testo"] for m in conv["messaggi"] if m["ruolo"] == "utente"]
+            prompt_chat = srv.PROMPT_CHAT + progetto + epistemic_addon + istruzione_lingua(
+                testo_utente, passati, con_documenti=bool(progetto))
             riassunto_iniziale = memoria_chat.leggi_riassunto(conv, len(storia_completa))
             prova = ctx.prove_avvio(motore).get(normalizza(modello)) or {}
             massima, fluida = prova.get("finestra_max"), prova.get("finestra_fluida")

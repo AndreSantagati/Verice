@@ -39,6 +39,7 @@ _FORBIDDEN_SQL_FUNCTIONS = frozenset({
     "edit",
 })
 _RE_TOKEN_WORDS = re.compile(r"[A-Za-z0-9À-ÖØ-öø-ÿ]{2,}(?:[-_.][A-Za-z0-9À-ÖØ-öø-ÿ]+)*")
+EVIDENCE_LABEL_CHARS = 12      # «[E123]» and the line breaks around each span in a prompt
 _RE_CODE_TOKEN = re.compile(r"\b([A-Z]{2,8}[-_]\d{1,5}(?:[-_.][A-Za-z0-9]+)*)\b")
 _STOPWORDS = frozenset({
     "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "what", "which",
@@ -428,6 +429,39 @@ def lookup_entity(
         "xrefs": xrefs_out,
         "superseded_hits": superseded_hits,
     }
+
+
+def whole_documents_for(store: EpistemicStore, claims: list[str], budget_chars: int) -> list[dict]:
+    """Every active span, in reading order, of the documents a draft is about, when they fit in `budget_chars`.
+
+    The documents are chosen once for the whole draft: a sentence that shares no word with its source (another
+    language, a paraphrase) still gets the right document from the sentences around it."""
+    if budget_chars <= 0:
+        return []
+    votes: dict[str, float] = {}
+    for claim in claims:
+        for rank, sp in enumerate(lookup_entity(store, claim, follow_waivers=False, top_k=6)["spans"], 1):
+            votes[sp["doc_id"]] = votes.get(sp["doc_id"], 0.0) + 1.0 / rank
+    best = max(votes.values(), default=0.0)
+    chosen: list[dict] = []
+    for doc_id in sorted(votes, key=lambda d: (-votes[d], d)):
+        if votes[doc_id] < best / 3:
+            break
+        with store._lock:
+            rows = [dict(r) for r in store.db.execute(
+                """
+                SELECT s.*, d.filename, d.doc_type, d.revision_label, d.is_superseded, d.read_at
+                FROM spans s JOIN documents d ON d.doc_id = s.doc_id
+                WHERE s.doc_id = ? AND d.is_superseded = 0
+                ORDER BY COALESCE(s.page_num, 0), s.rowid
+                """,
+                (doc_id,),
+            ).fetchall()]
+        size = sum(len(r["verbatim_masked"]) + EVIDENCE_LABEL_CHARS for r in rows)
+        if size <= budget_chars:
+            chosen += rows
+            budget_chars -= size
+    return chosen
 
 
 def verify_absence_against_coverage(store: EpistemicStore, search_query: str) -> dict:

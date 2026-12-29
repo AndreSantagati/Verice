@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 from verice import motori, server, titoli
 from verice import vestiti as V
 from verice.conversazioni import Archivio
-from verice.progetti import MAX_FILE, MAX_ISTRUZIONI, ErroreProgetto, Progetti, budget_caratteri
+from verice.progetti import (MAX_FILE, MAX_ISTRUZIONI, ErroreProgetto, Progetti, budget_caratteri,
+                             budget_documenti_interi)
 from verice.server import crea_app
 
 GIB = 2 ** 30
@@ -266,7 +267,7 @@ def test_budget_dei_file_di_progetto_seleziona_con_nota_di_trasparenza(tmp_path,
     chiamate = _spia_chat(monkeypatch)
     c = _app(tmp_path)
     pid = c.post("/api/progetti", json={"nome": "Alfa"}).json()["id"]
-    budget = budget_caratteri(server.TETTO_STORIA_CHAT)
+    budget = budget_documenti_interi(server.TETTO_STORIA_CHAT)
     _file(c, pid, "corto.txt", "breve contenuto iniziale")
     _file(c, pid, "lungo.txt", "L" * (budget + 5000))
     _file(c, pid, "terzo.txt", "contenuto terzo documento")

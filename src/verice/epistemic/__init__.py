@@ -27,6 +27,7 @@ from .falsifier import (
     VERDICT_VERIFIED,
     audit_draft_stream,
     evaluate_deterministic_invariants,
+    scan_draft,
     split_atomic_claims,
     verify_claim,
 )
@@ -42,6 +43,7 @@ from .operators import (
     lookup_entity,
     query_table_sql,
     verify_absence_against_coverage,
+    whole_documents_for,
 )
 from .schema import SCHEMA_VERSION, extract_canonical_quantities, infer_revision_info, normalize_entity_key
 from .store import EpistemicStore, SecretMasker, compute_ledger_fingerprint
@@ -80,7 +82,9 @@ __all__ = [
     "render_pdf_page_png",
     "run_local_ocr",
     "save_project_raw_file",
+    "scan_draft",
     "split_atomic_claims",
     "verify_absence_against_coverage",
     "verify_claim",
+    "whole_documents_for",
 ]

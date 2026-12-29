@@ -20,6 +20,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import allegati
+from .lingua import altra_lingua
 
 VERSIONE_INDICE = 2
 MAX_FILE_CARTELLA = 200
@@ -1166,6 +1167,51 @@ def calcola_punteggi_ibridi_rrf(
     return punteggi_rrf, "ibrido_rrf"
 
 
+def _documenti_da_leggere_interi(documenti: list[dict], nodi: list[dict], punteggi: list[float],
+                                 spazio: int, domanda: str = "", per_passaggi: int = 0) -> list[dict]:
+    """I documenti più pertinenti alla domanda che entrano interi in `spazio`, nell'ordine del progetto (così
+    due domande sullo stesso documento hanno lo stesso inizio e il modello non lo rilegge da capo).
+
+    Conta sia il passaggio migliore (una parola rara basta a indicare il documento) sia la somma dei primi tre
+    (un documento che parla sempre dell'argomento), ciascuno rispetto al documento che va meglio. Sotto metà del
+    primo non si aggiunge: allungherebbe la lettura senza aiutare la risposta.
+
+    Se la domanda è in una lingua diversa dai documenti le parole in comune non bastano a scegliere: si aggiungono
+    altri documenti che ci stanno, a parità di punteggio dal più corto, ma lasciando `per_passaggi` caratteri ai
+    passaggi degli altri (la risposta può essere in un manuale troppo lungo per entrare intero)."""
+    straniero = {d["nome"] for d in documenti if altra_lingua(domanda, d.get("testo_intero") or "")}
+    per_file: dict[str, list[float]] = {}
+    for n, p in zip(nodi, punteggi):
+        per_file.setdefault(n["file"], []).append(p)
+    singoli = {f: max(v) for f, v in per_file.items()}
+    somme = {f: sum(sorted(v)[-3:]) for f, v in per_file.items()}
+    primo, prima_somma = max(singoli.values(), default=0.0), max(somme.values(), default=0.0)
+    if primo <= 0.0 and not straniero:
+        return []
+    voti = {f: singoli[f] / primo + somme[f] / prima_somma for f in per_file} if primo > 0.0 else {}
+    ordinati = sorted(documenti, key=lambda d: (-voti.get(d["nome"], 0.0), len(d.get("testo_intero") or "")))
+    migliore = voti.get(ordinati[0]["nome"], 0.0)
+    scelti: set[str] = set()
+
+    def _aggiungi(candidati: list[dict], libero: int) -> int:
+        for d in candidati:
+            blocco = len(_blocco_intero(d)) + 2
+            if blocco <= libero:
+                scelti.add(d["nome"])
+                libero -= blocco
+        return libero
+
+    pertinenti = [d for d in ordinati if migliore > 0.0 and voti.get(d["nome"], 0.0) >= migliore / 2]
+    spazio = _aggiungi(pertinenti, spazio)
+    _aggiungi([d for d in ordinati if d["nome"] in straniero and d not in pertinenti], spazio - per_passaggi)
+    return [d for d in documenti if d["nome"] in scelti]
+
+
+def _blocco_intero(d: dict) -> str:
+    testo_n = _neutralizza_delimitatori(d.get("testo_intero") or "")
+    return f"--- File di progetto: {d['nome']} ---\n{testo_n}\n--- Fine file: {d['nome']} ---"
+
+
 def seleziona_contesto(
     indice: dict,
     nome_progetto: str,
@@ -1176,8 +1222,12 @@ def seleziona_contesto(
     funzione_embedding=None,
     cache_embedding: str | Path | None = None,
     modello_embed: str = "embed-locale",
+    budget_interi: int = 0,
 ) -> dict:
-    """Seleziona i contenuti del progetto per il prompt entro ``budget_caratteri``."""
+    """Seleziona i contenuti del progetto per il prompt entro ``budget_caratteri``.
+
+    ``budget_interi`` (se più grande): spazio totale ammesso quando serve a dare al modello documenti interi invece
+    di passaggi. I passaggi degli altri documenti restano comunque entro ``budget_caratteri``."""
     documenti = indice.get("documenti") or []
     avvisi = list(indice.get("avvisi") or [])
     if not documenti:
@@ -1197,14 +1247,8 @@ def seleziona_contesto(
         }
 
     # Corsia 1: progetto piccolo -> tutto integrale come prima
-    blocchi_interi = []
-    for d in documenti:
-        testo_n = _neutralizza_delimitatori(d.get("testo_intero") or "")
-        blocchi_interi.append(
-            f"--- File di progetto: {d['nome']} ---\n{testo_n}\n--- Fine file: {d['nome']} ---"
-        )
-    tutto = "\n\n".join(blocchi_interi)
-    if len(tutto) <= budget_caratteri:
+    tutto = "\n\n".join(_blocco_intero(d) for d in documenti)
+    if len(tutto) <= max(budget_caratteri, budget_interi):
         return {
             "testo": tutto,
             "corsia": 1,
@@ -1223,7 +1267,7 @@ def seleziona_contesto(
 
     budget_toc = min(MAX_TOC_CARATTERI, max(500, int(budget_caratteri * 0.15))) if budget_caratteri >= 1800 else 0
     toc = _costruisci_toc(documenti, budget_toc)
-    spazio_resid = budget_caratteri - (len(toc) + 2 if toc else 0)
+    testa_toc = len(toc) + 2 if toc else 0
 
     punteggi_lex = _punteggi_bm25(nodi, domanda)
     punteggi, modalita_recupero = calcola_punteggi_ibridi_rrf(
@@ -1234,6 +1278,21 @@ def seleziona_contesto(
         cache_dir=cache_embedding,
         modello_embed=modello_embed,
     )
+    # posto da lasciare ai passaggi che rispondono alla domanda (200: intestazione e coda di ogni passaggio)
+    per_passaggi = min(budget_caratteri, sum(len(n["testo"]) + 200 for n, p in zip(nodi, punteggi) if p > 0.0))
+    interi = _documenti_da_leggere_interi(documenti, nodi, punteggi_lex, budget_interi - testa_toc, domanda,
+                                          per_passaggi) \
+        if budget_interi > budget_caratteri else []
+    blocchi_interi = [_blocco_intero(d) for d in interi]
+    spazio_resid = budget_caratteri - testa_toc
+    if interi:
+        nomi_interi = {d["nome"] for d in interi}
+        fuori = [i for i, n in enumerate(nodi) if n["file"] not in nomi_interi]
+        nodi, punteggi = [nodi[i] for i in fuori], [punteggi[i] for i in fuori]
+        nodi_per_id = {n["id"]: n for n in nodi}
+        occupati = sum(len(b) + 2 for b in blocchi_interi)
+        budget_caratteri = max(budget_caratteri, budget_interi)
+        spazio_resid = min(spazio_resid, budget_caratteri - testa_toc - occupati)
     ha_match = max(punteggi, default=0.0) > 0.0
     if ha_match:
         ordine = sorted(range(len(nodi)), key=lambda i: (-punteggi[i], i))
@@ -1296,7 +1355,7 @@ def seleziona_contesto(
         return False
 
     for idx_n in ordine:
-        if spazio_resid < MIN_PASSAGGIO_TAGLIO:
+        if spazio_resid < MIN_PASSAGGIO_TAGLIO or (interi and not ha_match):
             break
         n = nodi[idx_n]
         if ha_match and punteggi[idx_n] <= 0.0 and scelti_id:
@@ -1317,7 +1376,7 @@ def seleziona_contesto(
                 if len(blocco_padre) <= spazio_resid // 2:
                     _prova_aggiungere(padre_id, ruolo="sezione contenitore")
 
-    parti_finale = [*([toc] if toc else []), *blocchi_passaggi]
+    parti_finale = [*([toc] if toc else []), *blocchi_interi, *blocchi_passaggi]
     testo_finale = "\n\n".join(parti_finale)
     if len(testo_finale) > budget_caratteri:
         testo_finale = testo_finale[:budget_caratteri]
@@ -1332,6 +1391,8 @@ def seleziona_contesto(
         if n.get("pagine"):
             pagine_per_file.setdefault(n["file"], []).append(n["pagine"])
 
+    letti = (f"{'letto' if len(interi) == 1 else 'letti'} per intero {_elenco_nomi([d['nome'] for d in interi])}"
+             if interi else "")
     if file_usati:
         dettagli_file = []
         for fn in file_usati[:4]:
@@ -1345,9 +1406,11 @@ def seleziona_contesto(
         )
         n_pass = len(scelti_id)
         nota = (
-            f"Progetto «{nome_progetto}»: consultati {n_pass} "
+            f"Progetto «{nome_progetto}»: {letti + '; ' if letti else ''}consultati {n_pass} "
             f"{'passaggio' if n_pass == 1 else 'passaggi'} da {', '.join(dettagli_file)}{extra_rim}."
         )
+    elif interi:
+        nota = f"Progetto «{nome_progetto}»: {letti}."
     else:
         nota = f"Progetto «{nome_progetto}»: incluso l'indice di {len(documenti)} file."
     avvisi.append(nota)
@@ -1358,6 +1421,7 @@ def seleziona_contesto(
         "avvisi": avvisi,
         "nota_trasparenza": nota,
         "selezionati": scelti_id,
+        "interi": [d["nome"] for d in interi],
         "rimandi_aggiunti": rimandi_aggiunti,
         "modalita_recupero": modalita_recupero,
     }

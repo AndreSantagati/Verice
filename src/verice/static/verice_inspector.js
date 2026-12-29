@@ -417,7 +417,7 @@
     const notCheckable = (auditSummary && auditSummary.sentences_not_checkable) || 0;
     const rows = [
       unchecked ? `⚠ ${unchecked} ${tr("audit_unchecked", "claim(s) of the draft were NOT checked")}` : "",
-      notCheckable ? `${notCheckable} ${tr("audit_not_checkable", "sentence(s) skipped: no value, code or obligation to check")}` : "",
+      notCheckable ? `${notCheckable} ${tr("audit_not_checkable", "sentence(s) skipped: nothing this check can verify")}` : "",
     ].filter(Boolean);
     return rows.length ? `<div class="isp-gap-box" id="audit-limits"><div class="isp-gap-testo">${rows.map((t) => `<div>${esc(t)}</div>`).join("")}</div></div>` : "";
   }

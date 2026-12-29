@@ -789,6 +789,30 @@ class EpistemicStore:
             ).fetchone()
             return dict(row) if row else None
 
+    def judged_spans(self, claim_text: str) -> list[tuple[dict, dict]]:
+        """(active span, human judgment) for every source on which a person decided about this claim, whether or not
+        a search for the claim would find that source."""
+        with self._lock:
+            ledger = {r["fingerprint"]: dict(r) for r in self.db.execute("SELECT * FROM human_ledger")}
+            if not ledger:
+                return []
+            shas = [r[0] for r in self.db.execute(
+                "SELECT DISTINCT s.sha256_masked FROM spans s JOIN documents d ON d.doc_id = s.doc_id "
+                "WHERE d.is_superseded = 0"
+            )]
+            out = []
+            for sha in shas:
+                entry = ledger.get(compute_ledger_fingerprint(claim_text, sha))
+                if entry is None:
+                    continue
+                rows = self.db.execute(
+                    "SELECT s.*, d.filename, d.doc_type, d.revision_label, d.is_superseded, d.read_at FROM spans s "
+                    "JOIN documents d ON d.doc_id = s.doc_id WHERE s.sha256_masked = ? AND d.is_superseded = 0",
+                    (sha,),
+                ).fetchall()
+                out += [(dict(r), entry) for r in rows]
+            return out
+
     def list_human_ledger(self, limit: int = 200) -> list[dict]:
         with self._lock:
             rows = self.db.execute(

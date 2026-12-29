@@ -27,6 +27,9 @@
 - Unreadable files, unavailable or partly read folders and claims left unchecked are reported in the interface, over MCP and in the exported workpaper.
 - Revisions are ordered by version, then by full date; drafts and files marked as obsolete never replace the one in force. Existing projects are compiled again once, keeping the analyst's judgments.
 - A workpaper exported without an audit says so and no longer marks its rows as `VERIFIED`.
+- With Ollama, the Chat of a Project reads the most relevant documents whole when they fit and the computer is fast enough, instead of only some passages.
+- With a local model, the draft audit checks every statement, not only the ones with a number or an obligation, and reads the documents the draft is about whole when they fit.
+- The Chat answers in the language of the question (English, Italian, French, Spanish or German) even when the documents are in another one.
 
 ### Scope Focus & Archived Experimental Packs
 - Enabled GRC Risk Report and Vulnerability Scanner out of the box without `"Pacchetti"` gating, and disabled host-side generated-code execution during model calibration.

@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field
 from .. import epistemic as EP
 from .. import export_workpaper as EW
 from .. import i18n, mcp_server
+from ..motori import GRADINI_FINESTRA, MARGINE_RISPOSTA_CHAT, finestra_a_gradini, stima_token
+from ..progetti import budget_documenti_interi
 from ._contesto import ContestoApp, SceltaModello, corpo_json
 
 
@@ -252,9 +254,14 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
 
         def _stream_events():
             with EP.compile_project_tier0(ctx.dati, ctx.progetti, pid) as store:
-                llm_fn = None
+                llm_fn, documenti = None, []
                 if motore is not None and modello is not None:
-                    for mem_ev in ctx.prepara_memoria(motore, modello, "sicurezza_analisi", 8192):
+                    comoda = ctx.finestra_comoda(motore, modello, GRADINI_FINESTRA[-1])
+                    frasi = [c["text"] for c in EP.scan_draft(r.draft_text, every_statement=True)[0][:r.max_claims]]
+                    documenti = EP.whole_documents_for(store, frasi, budget_documenti_interi(comoda))
+                    testo = "".join(sp["verbatim_masked"] + " " * 12 for sp in documenti)
+                    finestra = finestra_a_gradini(stima_token([{"content": testo}]), MARGINE_RISPOSTA_CHAT, 8192)
+                    for mem_ev in ctx.prepara_memoria(motore, modello, "sicurezza_analisi", finestra):
                         yield srv._sse(mem_ev)
 
                     def _call(msgs: list[dict], schema: dict) -> str:
@@ -264,7 +271,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                             msgs,
                             temperatura=0.0,
                             max_token=420,
-                            finestra=8192 if motore.tipo == "ollama" else None,
+                            finestra=finestra if motore.tipo == "ollama" else None,
                             schema=schema,
                             traccia=controllo.traccia,
                         )
@@ -279,6 +286,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                     locale=locale,
                     max_claims=r.max_claims,
                     should_stop=controllo.annullato.is_set,
+                    documents=documenti,
                 ):
                     yield srv._sse(ev)
 

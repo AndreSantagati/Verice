@@ -87,9 +87,12 @@ def split_atomic_claims(draft_text: str, *, max_claims: int = 60) -> list[dict]:
     return scan_draft(draft_text)[0][:max_claims]
 
 
-def scan_draft(draft_text: str) -> tuple[list[dict], int]:
-    """Every verifiable claim of the draft, plus the number of sentences left out because they state nothing
-    checkable (no value, code, obligation or frequency)."""
+def scan_draft(draft_text: str, *, every_statement: bool = False) -> tuple[list[dict], int]:
+    """The claims of the draft, plus the number of sentences left out.
+
+    Without a model only sentences with a value, code, obligation or frequency can be checked. With one
+    (`every_statement`) every statement is a claim: «governed by the laws of California» has no number and can
+    still be wrong. Questions and lines that only introduce a list state nothing and are always left out."""
     text = (draft_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
         return [], 0
@@ -142,15 +145,15 @@ def scan_draft(draft_text: str) -> tuple[list[dict], int]:
             s = sent.strip()
             if len(s) < 15:
                 continue
-            if _RE_VERIFIABLE_SIGNAL.search(s):
+            if s.endswith(("?", ":")) if every_statement else not _RE_VERIFIABLE_SIGNAL.search(s):
+                left_out += 1
+            else:
                 claims.append({
                     "claim_index": len(claims) + 1,
                     "section": section,
                     "kind": "prose",
                     "text": s,
                 })
-            else:
-                left_out += 1
 
     if not claims and len(text) >= 10:
         claims.append({"claim_index": 1, "section": section, "kind": "prose", "text": text[:600]})
@@ -346,8 +349,11 @@ def verify_claim(
     llm_call: Callable[[list[dict], dict], str] | None = None,
     locale: str = "en",
     top_k: int = 6,
+    documents: list[dict] | None = None,
 ) -> dict:
     """Verify a single atomic claim through Ledger -> Invariant Judge -> Prosecutor -> Defender.
+
+    `documents`: whole documents for the Prosecutor to read (`whole_documents_for`), besides the best passages.
 
     A human judgment is about the claim and ONE source, not about the claim as a whole:
     - a confirmed conflict holds as long as that source is in force, whatever the other sources say;
@@ -362,7 +368,8 @@ def verify_claim(
             entry = store.lookup_human_judgment(compute_ledger_fingerprint(claim_text, sp["sha256_masked"]))
             if entry is not None:
                 out.append((sp, entry))
-        return out
+        seen = {sp["span_id"] for sp, _ in out}
+        return out + [x for x in store.judged_spans(claim_text) if x[0]["span_id"] not in seen]
 
     def from_ledger(sp: dict, entry: dict, caveat: str = "") -> dict:
         act = entry["action"]
@@ -382,7 +389,8 @@ def verify_claim(
     retrieved = lookup(top_k)
     judged = judged_sources(retrieved)
     if not judged:
-        return _verify_on_evidence(store, claim_text, retrieved, llm_call=llm_call, locale=locale, top_k=top_k)
+        return _verify_on_evidence(store, claim_text, retrieved, llm_call=llm_call, locale=locale, top_k=top_k,
+                                   documents=documents)
 
     # Judged sources must not take the place of the ones still to be checked
     retrieved = lookup(top_k + len(judged))
@@ -393,7 +401,8 @@ def verify_claim(
 
     dismissed_ids = {sp["span_id"] for sp, _ in judged}
     others = [sp for sp in retrieved["spans"] if sp["span_id"] not in dismissed_ids][:top_k]
-    if not others:
+    unread = [sp for sp in documents or [] if sp["span_id"] not in dismissed_ids]
+    if not others and not unread:
         return from_ledger(*judged[0])
 
     def still_open(conflict: dict) -> dict:
@@ -433,7 +442,8 @@ def verify_claim(
         "spans": others,
         "xrefs": [x for x in retrieved["xrefs"] if x["linked_span_id"] not in dismissed_ids],
     }
-    res = _verify_on_evidence(store, claim_text, rest, llm_call=llm_call, locale=locale, top_k=top_k)
+    res = _verify_on_evidence(store, claim_text, rest, llm_call=llm_call, locale=locale, top_k=top_k,
+                              documents=unread)
     return still_open(res) if res["verdict"] == VERDICT_CONFLICT else from_ledger(*judged[0])
 
 
@@ -466,13 +476,15 @@ def _verify_on_evidence(
     llm_call: Callable[[list[dict], dict], str] | None,
     locale: str,
     top_k: int,
+    documents: list[dict] | None = None,
 ) -> dict:
     """Judge -> Prosecutor -> Defender on the given evidence, none of which has a human judgment."""
     active_spans = retrieved["spans"]
     xrefs = retrieved["xrefs"]
+    documents = documents if llm_call is not None and documents else []
 
     # Check if there is NO active evidence at all
-    if not active_spans:
+    if not active_spans and not documents:
         cov = OP.verify_absence_against_coverage(store, claim_text)
         return {
             "claim": claim_text,
@@ -487,7 +499,7 @@ def _verify_on_evidence(
             "reasoning": cov.get("reason") or "No matching active evidence span found in compiled corpus.",
         }
 
-    primary_sp = active_spans[0]
+    primary_sp = (active_spans or documents)[0]
     fp = compute_ledger_fingerprint(claim_text, primary_sp["sha256_masked"])
 
     # ── Stage 2: Universal Deterministic Invariant Judge (0 LLM calls) ─────────
@@ -509,11 +521,20 @@ def _verify_on_evidence(
             "reasoning": "Requires semantic SLM verification (Prosecutor/Defender pass).",
         }
 
-    # ── Stage 3A: Prosecutor Pass (<450 tokens, closed Evidence ID enum) ───────
-    ev_catalog: dict[str, dict] = {}
+    # ── Stage 3A: Prosecutor Pass (closed Evidence ID enum) ────────────────────
+    # Whole documents come first and are the same for every claim: the engine reads them once.
+    ev_catalog: dict[str, dict] = {f"E{i}": sp for i, sp in enumerate(documents, 1)}
+    doc_lines: list[str] = []
+    for eid, sp in ev_catalog.items():
+        if not doc_lines or sp["filename"] != documents[int(eid[1:]) - 2]["filename"]:
+            doc_lines.append(f"=== {sp['filename']} ===")
+        doc_lines.append(f"[{eid}] {sp['verbatim_masked']}")
+    read = {sp["span_id"] for sp in documents}
     ev_lines: list[str] = []
-    for idx, sp in enumerate(active_spans[:top_k], 1):
-        eid = f"E{idx}"
+    for sp in active_spans[:top_k]:
+        if sp["span_id"] in read:
+            continue
+        eid = f"E{len(ev_catalog) + 1}"
         ev_catalog[eid] = sp
         ev_lines.append(
             f"[{eid}] (span {sp['span_id']} · {sp['filename']} · {sp['section_path']})\n{sp['verbatim_masked']}"
@@ -535,6 +556,10 @@ def _verify_on_evidence(
         {
             "role": "user",
             "content": (
+                "FULL DOCUMENTS (every passage, in reading order):\n" + "\n".join(doc_lines)
+                + ("\n\nPASSAGES FROM OTHER DOCUMENTS:\n" + "\n\n".join(ev_lines) if ev_lines else "")
+                + f"\n\nTARGET CLAIM:\n{claim_text}"
+            ) if documents else (
                 f"TARGET CLAIM:\n{claim_text}\n\n"
                 f"COMPILED EVIDENCE SPANS:\n" + "\n\n".join(ev_lines)
             ),
@@ -590,6 +615,13 @@ def _verify_on_evidence(
         f"ACTIVE SOURCE EVIDENCE [{chosen_sp['span_id']}] ({chosen_sp['filename']} · {chosen_sp['section_path']}):\n"
         f"{chosen_sp['verbatim_masked']}\n"
     )
+    if documents and chosen_sp["span_id"] in read:
+        # A PDF block is often half a sentence: the ones around it complete it
+        at = next(i for i, sp in enumerate(documents) if sp["span_id"] == chosen_sp["span_id"])
+        near = [sp["verbatim_masked"][:600] for i, sp in enumerate(documents[max(0, at - 1):at + 2], max(0, at - 1))
+                if i != at and sp["filename"] == chosen_sp["filename"]]
+        if near:
+            def_user += "\nTEXT JUST BEFORE AND AFTER IT:\n" + "\n[…]\n".join(near) + "\n"
     if waiver_context:
         def_user += f"\nJOINED WAIVERS / EXCEPTIONS:\n{waiver_context}\n"
     if src_quote:
@@ -654,11 +686,13 @@ def audit_draft_stream(
     locale: str = "en",
     max_claims: int = 40,
     should_stop: Callable[[], bool] | None = None,
+    documents: list[dict] | None = None,
 ) -> Iterator[dict]:
     """Stream claim-by-claim falsification verdicts + final aggregated audit summary.
 
+    With a model every statement of the draft is checked; `documents` are the whole documents it reads.
     The summary always says how many claims of the draft were not checked (limit reached or audit stopped)."""
-    found, left_out = scan_draft(draft_text)
+    found, left_out = scan_draft(draft_text, every_statement=llm_call is not None)
     atomic = found[:max_claims]
     total = len(atomic)
     results: list[dict] = []
@@ -673,7 +707,7 @@ def audit_draft_stream(
             "claims_found": len(found),
             "claim": item["text"],
         }
-        verdict_obj = verify_claim(store, item["text"], llm_call=llm_call, locale=locale)
+        verdict_obj = verify_claim(store, item["text"], llm_call=llm_call, locale=locale, documents=documents)
         verdict_obj["claim_index"] = item["claim_index"]
         verdict_obj["section"] = item["section"]
         results.append(verdict_obj)

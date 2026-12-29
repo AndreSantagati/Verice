@@ -22,7 +22,7 @@ from ..impostazioni import Impostazioni
 from ..locale import URLNonLocaleError
 from ..motori import (KEEP_ALIVE_AMMESSI, SERVER_NOTI, Motore, esperti_in_ram, keep_alive_ollama,
                       scarica_tutti)
-from ..progetti import Progetti, budget_caratteri
+from ..progetti import Progetti, budget_caratteri, budget_documenti_interi
 from ..registratore_llm import RegistratoreLLM
 from ..sessione import Sessione
 from ..sottofondo import ASPETTA, PRONTO, TOGLI, Sottofondo
@@ -32,6 +32,7 @@ from ._schemi import (AllegatoChat, ImmagineChat, RichiestaCalibrazione, Richies
                       SceltaModello)
 
 _log = logging.getLogger(__name__)
+MAX_LETTURA_DOCUMENTI_S = 40    # attesa massima per leggere documenti interi, alla velocità misurata su questo PC
 
 
 class MemoriaSessione:
@@ -595,7 +596,8 @@ class ContestoApp:
                                                    "modello a mano.")
         return v
 
-    def blocco_progetto(self, conv: dict, vestito, num_ctx: int | None, domanda: str = "") -> tuple[str, list[str]]:
+    def blocco_progetto(self, conv: dict, vestito, num_ctx: int | None, domanda: str = "",
+                        finestra_interi: int = 0) -> tuple[str, list[str]]:
         pid = conv.get("progetto_id")
         if not pid or not self.progetti.esiste(pid):
             return "", []
@@ -606,7 +608,19 @@ class ContestoApp:
                 return "", []
             ha_dati = bool(p.get("istruzioni") or p.get("file") or p.get("cartella_locale"))
             return "", ([self.srv.AVVISO_PROGETTO_ESCLUSO] if ha_dati else [])
-        return self.progetti.contesto(pid, budget_caratteri(num_ctx), domanda=domanda)
+        return self.progetti.contesto(pid, budget_caratteri(num_ctx), domanda=domanda,
+                                      budget_interi=budget_documenti_interi(finestra_interi))
+
+    def finestra_comoda(self, motore: Motore, modello: str, tetto: int) -> int:
+        """La finestra più grande in cui il modello legge documenti lunghi senza rallentare o finire la memoria
+        (prova di avvio), entro `tetto`. 0 per i motori che decidono da soli la finestra: non sappiamo quanto è."""
+        if motore.tipo != "ollama":
+            return 0
+        prova = self.prove_avvio(motore).get(calibrazione.normalizza(modello)) or {}
+        velocita = prova.get("lettura_tok_s")
+        # I documenti interi occupano al massimo metà della finestra: qui si limita il tempo per leggerla
+        entro_il_tempo = int(2 * MAX_LETTURA_DOCUMENTI_S * velocita) if isinstance(velocita, (int, float)) else tetto
+        return min(tetto, prova.get("finestra_max") or tetto, prova.get("finestra_fluida") or tetto, entro_il_tempo)
 
     def stato_download(self) -> dict:
         with self.download["lock"]:

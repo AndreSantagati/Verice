@@ -1027,3 +1027,46 @@ def test_chiave_aws_lunga_in_assegnazione_esplicita(libreria):
     s_ph = MS.scansiona('```python file=cfg2.py\nAWS_SECRET_ACCESS_KEY = "your-secret-key-here-xxxx"\n```',
                         "auto", libreria)
     assert [f for f in s_ph.finding if f["categoria"] == "segreti"] == []
+
+
+# ── falsi allarmi visti su pacchetti Python veri (30 dicembre 2026) ─────────
+
+def _gravita(tmp_path, nome, testo):
+    from verice.vestiti.vuln_scanner import motore_scan as MS
+    d = tmp_path / "p"
+    d.mkdir(exist_ok=True)
+    for f in d.iterdir():
+        f.unlink()
+    (d / nome).write_text(testo, encoding="utf-8")
+    s = MS.scansiona(f"PATH: {d}", "auto", MS.Libreria(MS.carica_regole()))
+    return [(f["regola"], f["severita"]) for f in s.finding]
+
+
+@pytest.mark.parametrize("riga", [
+    'apiKey = "apiKey"', "Token: '#dddddd',", 'u = "https://user:pass@host:80/x"', 'u = "https://jo:a%20secret@www.example.com/x"',
+    'u = "postgres://user:password@localhost:5432/db"', 'u = "https://bob:h8Xk2pQ@api.example.org"'])
+def test_esempi_che_non_possono_essere_segreti_non_sono_allarmi(tmp_path, riga):
+    assert _gravita(tmp_path, "a.py", riga.rstrip(",") if riga.startswith("u") or riga.startswith("api") else "x = {\n" + riga.replace("Token", "token") + "\n}\n") == []
+
+
+@pytest.mark.parametrize("riga,regola", [
+    ('password = "h8Xk2pQz"', "seg_password"), ('token = "#dddddg"', "seg_password"), ('api_key = "apikey-9f3Kd81"', "seg_password"),
+    ('u = "postgres://user:password@db.acme.internal/x"', "seg_url_credenziali"), ('u = "postgres://admin:h8Xk2pQ@localhost/x"', "seg_url_credenziali"),
+    ('u = "https://bob:h8Xk2pQ@example.com.acme.io/x"', "seg_url_credenziali"), ('u = "https://bob:h8Xk2pQ@myexample.com/x"', "seg_url_credenziali")])
+def test_un_segreto_verosimile_resta_un_allarme_grave(tmp_path, riga, regola):
+    assert (regola, "alta") in _gravita(tmp_path, "a.py", riga + "\n")
+    # In una docstring si vede ancora, con gravità bassa; in un commento e in un altro linguaggio resta grave
+    assert _gravita(tmp_path, "a.py", f"def f():\n    '''Uso:\n    {riga}\n    '''\n") == [(regola, "bassa")]
+    assert (regola, "alta") in _gravita(tmp_path, "a.py", f"# {riga}\n")
+    assert (regola, "alta") in _gravita(tmp_path, "a.js", riga + "\n")
+
+
+def test_una_chiave_di_formato_noto_resta_grave_anche_in_una_docstring(tmp_path):
+    chiave = "AKIA" + "Q7RSTUVWXYZ23456"
+    trovati = _gravita(tmp_path, "a.py", f'"""Esempio: {chiave}"""\n')
+    assert trovati and all(s in ("alta", "critica") for _, s in trovati)
+
+
+def test_requirements_py_e_un_modulo_e_requirements_txt_un_elenco(tmp_path):
+    assert _gravita(tmp_path, "requirements.py", "from __future__ import annotations\nimport os\nname = os.name\n") == []
+    assert _gravita(tmp_path, "requirements-dev.txt", "requests>=2\n") == [("dip_senza_pin", "media")]

@@ -640,7 +640,8 @@ def applicabile(regola: dict, nome: str) -> bool:
         if e.startswith("."):
             if b.endswith(e) or b == e or b.startswith(e + "."):
                 return True
-        elif b == e or b.startswith(e):
+        # «requirements-dev.txt» sì, «requirements.py» no: è un modulo Python con quel nome.
+        elif b == e or (b.startswith(e) and Path(b).suffix not in ESTENSIONI_CODICE):
             return True
     return False
 
@@ -1228,6 +1229,32 @@ def _mascherato(f: dict, libreria: Libreria) -> dict:
     return pulito
 
 
+# Le due regole generiche sui segreti riconoscono una forma («password = "…"»), non una chiave: nella documentazione
+# trovano gli esempi. Le regole per le chiavi di un formato noto (AWS, GitHub…) non passano di qui.
+_REGOLE_GENERICHE_SEGRETI = frozenset({"seg_password", "seg_url_credenziali"})
+_URL_CREDENZIALI = re.compile(r"://(?P<utente>[^\s/:@'\"]+):(?P<password>[^\s/@'\"]+)@(?P<host>[^\s/:'\"?#`]+)")
+_HOST_RISERVATI = re.compile(r"(?i)(?:^|\.)example(?:\.(?:com|net|org))?$")                       # RFC 2606 e 6761
+_HOST_FINTI = re.compile(r"(?i)^(?:host(?:name)?|server|localhost|127\.0\.0\.1)$|\.(?:test|invalid)$")
+_COPPIE_FINTE = frozenset({"user:pass", "user:password", "username:password", "username:pass"})
+
+
+def _segreto_di_esempio(regola_id: str, m: re.Match) -> bool:
+    """Vero solo quando non può essere un segreto: il valore è il nome del campo o un colore, o l'indirizzo è inventato."""
+    if regola_id == "seg_password":
+        valore = m.group("segreto").lower()
+        return re.match(r"[\w-]+", m.group(0)).group(0).lower() == valore or bool(re.fullmatch(r"#(?:[0-9a-f]{6}|[0-9a-f]{8})", valore))
+    u = _URL_CREDENZIALI.search(m.group(0)) if regola_id == "seg_url_credenziali" else None
+    if u is None:
+        return False
+    return bool(_HOST_RISERVATI.search(u["host"])) or (
+        f"{u['utente']}:{u['password']}".lower() in _COPPIE_FINTE and bool(_HOST_FINTI.search(u["host"])))
+
+
+def _righe_docstring(albero) -> set[int]:
+    return {n for nodo in ast.walk(albero) if isinstance(nodo, ast.Expr) and isinstance(nodo.value, ast.Constant)
+            and isinstance(nodo.value.value, str) for n in range(nodo.lineno, nodo.end_lineno + 1)}
+
+
 def analizza_elemento(el: Elemento, libreria: Libreria, ambito: str, scansione: Scansione) -> list[dict]:
     nome_file = el.percorso or el.nome
     # Un sorgente letto da disco resta codice anche se nei commenti o nelle stringhe ha righe
@@ -1277,6 +1304,8 @@ def analizza_elemento(el: Elemento, libreria: Libreria, ambito: str, scansione: 
                 valore = m.group("segreto") if "segreto" in espressione.groupindex else m.group(0)
                 if escludi and valore and escludi.search(valore):
                     continue
+                if _segreto_di_esempio(regola["id"], m):
+                    continue
                 aggiungi(regola, n)
                 break
     if el.nome.lower().endswith(".py") and any(c in per_controllo for c in CONTROLLI if c != "requirements_senza_pin"):
@@ -1285,6 +1314,12 @@ def analizza_elemento(el: Elemento, libreria: Libreria, ambito: str, scansione: 
             scansione.avvisi.append(f"{nome_file}: il codice Python non si analizza (errore di sintassi): "
                                     f"solo i controlli riga per riga.")
         else:
+            # In una docstring è quasi sempre un esempio: resta nel rapporto, ma non fra i problemi gravi.
+            docstring = _righe_docstring(albero) if any(f["regola"] in _REGOLE_GENERICHE_SEGRETI for f in out) else ()
+            for f in out:
+                if f["regola"] in _REGOLE_GENERICHE_SEGRETI and f["riga"] - salta in docstring:
+                    f["severita"] = "bassa"
+                    f["titolo"] += " (in un commento di documentazione)"
             for controllo, riga in controlli_python(albero):
                 if controllo in per_controllo:
                     aggiungi(per_controllo[controllo], riga + salta)

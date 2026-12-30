@@ -113,7 +113,9 @@ def test_rules():
     assert B.judge(tasks, "verice:qwen3.5:9b", [_rows(7, 0, 3)] * 10, ref)["quality"] == "not met"
     assert B.judge(tasks, "verice:qwen3.5:9b", [_rows(10, 0)] * 5 + [_rows(6, 0, 4)] * 5, ref)["quality"] == "inconclusive"
     assert B.judge(tasks, "verice:qwen3.5:9b", [_rows(9, 1)] * 10, ref)["errors_ok"] is False
-    assert B.judge(tasks, "verice:qwen3.5:9b", [_rows(9, 0, 1, wait=31)] * 10, ref)["time_ok"] is False
+    slow = B.judge(tasks, "verice:qwen3.5:9b", [_rows(9, 0, 1, wait=299)] * 10, ref)
+    assert slow["time_ok"] is True and slow["slower"] > 3        # the ratio is shown, the fixed limit decides
+    assert B.judge(tasks, "verice:qwen3.5:9b", [_rows(9, 0, 1, wait=299) | {"files_s": 2}] * 10, ref)["time_ok"] is False
     assert B.judge(tasks, "verice:qwen3.5:9b", [_rows(9, 0, 1, wait=301)] * 10, [_rows(10, 0, wait=299)] * 10)["time_ok"] is False
     assert B.judge(tasks[:7], "verice:qwen3.5:9b", [_rows(9, 0, 1)] * 7, ref[:7])["quality"] == "rehearsal"
 

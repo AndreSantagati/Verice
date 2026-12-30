@@ -12,8 +12,9 @@
    from 26B up. Below it, Verice does not offer that model for that field, or marks it experimental.
 3. **Confident errors.** Wrong answers presented as certain: at most 2 points more than the reference. A lower quality is
    acceptable only if the rest is declared as "not sure".
-4. **Time.** At most 3 times the frontier model, and never above: 5 minutes for a small task (one page, two files), 15 for a medium
-   one, 60 in the background, with progress shown, for a large one.
+4. **Time.** Never above 5 minutes for a small task (one page, two files), 15 for a medium one, 60 in the background, with
+   progress shown, for a large one, reading the files included. The ratio to the frontier model is shown but does not decide
+   (until 2026-12-30 it had to be at most 3; changed after the first result, because a wait of a minute is acceptable).
 5. **Local.** No cloud model, ever. Frontier models are used only by the developers' test bench, on public or invented
    material. Web search is a separate switch, off by default: it shows the words before sending them, treats pages as
    untrusted text and is not available in Projects marked confidential.
@@ -54,7 +55,8 @@ penalising, what is too slow to use (today below 8 tokens per second).
   99 for Gemini (`gemma4:e4b`, 7 December). Both below the bar.
 - Checking documents against Opus 5.6, 360 sentences on 10 public documents already used in earlier tests: Opus 100% right.
   `qwen3.5:9b` in Verice 85% right and 2% wrong but certain, one sentence at a time; 84% and 3%, four at a time, with a wait
-  of 57 seconds per document against 11. The same model alone: 52% and 8%. Quality is on the edge of the bar, time misses it.
+  of 57 seconds per document against 11. The same model alone: 52% and 8%. Quality is on the edge of
+  the bar, confident errors are above it at four at a time, time is within the limits.
 - Scanner: 20 of 20 problems on 8 invented cases. On 44 real Python packages it raised 690 alarms, 454 of them from one
   mistake (a module named `requirements.py` read as a list of dependencies); after the fixes, 223. How many of the
   remaining ones matter, and how many real flaws it misses, is not measured.

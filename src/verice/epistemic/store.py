@@ -10,6 +10,7 @@ Pure Python 3.11+ stdlib + `verice.utilita_verifica` (zero imports from `verice.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -18,7 +19,7 @@ from pathlib import Path
 import re
 import sqlite3
 import threading
-from typing import Any
+from typing import Any, Iterator
 
 from .. import utilita_verifica as UV
 from . import schema as S
@@ -186,16 +187,31 @@ class EpistemicStore:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    @contextmanager
+    def many_writes(self) -> Iterator[None]:
+        """Thousands of small commits in a row, without waiting for the disk at each one.
+
+        For content that can be compiled again: the next ordinary commit (a human judgment too) waits for the disk
+        and makes these permanent with it, and in WAL mode a power cut cannot corrupt the file."""
+        with self._lock:
+            self.db.commit()                # SQLite refuses to change this setting inside a transaction
+            before = self.db.execute("PRAGMA synchronous").fetchone()[0]
+            self.db.execute("PRAGMA synchronous = NORMAL")
+        try:
+            yield
+        finally:
+            with self._lock:
+                self.db.commit()
+                self.db.execute(f"PRAGMA synchronous = {int(before)}")
+
     # ---------- ID Allocators ----------
 
     def _next_counter(self, prefix: str, table: str, col: str) -> str:
-        pat = re.compile(rf"^{re.escape(prefix)}(\d+)(?::.*)?$")
-        max_n = 0
-        for row in self.db.execute(f"SELECT {col} FROM {table} WHERE {col} LIKE ?", (f"{prefix}%",)):
-            m = pat.match(str(row[0]))
-            if m:
-                max_n = max(max_n, int(m.group(1)))
-        return f"{prefix}{max_n + 1}"
+        # «T12» and «T12:r3» both count as 12
+        row = self.db.execute(
+            f"SELECT MAX(CAST(SUBSTR({col}, {len(prefix) + 1}) AS INTEGER)) FROM {table} WHERE {col} GLOB ?",
+            (f"{prefix}[0-9]*",)).fetchone()
+        return f"{prefix}{int(row[0] or 0) + 1}"
 
     def next_prose_span_id(self) -> str:
         with self._lock:

@@ -17,6 +17,8 @@ Pure Python 3.11+ stdlib + local core modules. Zero imports from `verice.vestiti
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import re
 from typing import Any, Callable, Iterator
 
@@ -30,6 +32,9 @@ VERDICT_VERIFIED = "VERIFIED"
 VERDICT_CONFLICT = "CONFIRMED_CONFLICT"
 VERDICT_UNKNOWN = "COVERAGE_UNKNOWN"
 
+# Claims checked together with a model. An engine that serves one request at a time queues them, at no cost;
+# one that serves four (Ollama with OLLAMA_NUM_PARALLEL=4) took 2.4 s instead of 6.4 for four answers.
+CLAIMS_TOGETHER = 4
 PASSAGES_CHARS = 8_000     # best passages plus the text around them: they must fit the smallest window (4,096 tokens)
 
 _NEGATIVE_MARKERS = re.compile(
@@ -51,6 +56,14 @@ _RE_VERIFIABLE_SIGNAL = re.compile(
     r"enabled|disabled|encrypted|daily|weekly|monthly|quarterly|annual|annually|within|every|"
     r"deve|devono|obbligatori|vietat|abilitat|disabilitat|cifrat|ogni|entro|mensil|trimestral|annual)\b)"
 )
+
+
+# «decreto legislativo n. 81/2008», «Regulation (EU) 2016/679»: number and year of an act, not a date or a fraction
+_RE_ACT = re.compile(r"(?<![\d/.,-])(\d{1,5})/((?:19|20)\d{2})(?![\d/-])|(?<![\d/.,-])((?:19|20)\d{2})/(\d{1,5})(?![\d/-])")
+
+
+def _acts(text: str) -> set[str]:
+    return {f"{int(m[1] or m[4])}/{m[2] or m[3]}" for m in _RE_ACT.finditer(text)}
 
 
 def make_prosecutor_schema(valid_evidence_ids: list[str]) -> dict:
@@ -175,6 +188,24 @@ def _quantities_by_family(text: str) -> dict[str, list[Any]]:
         if val not in by_fam[u]:
             by_fam[u].append(val)
     return by_fam
+
+
+def _other_value(claim_text: str, source: str) -> tuple[Any, list[Any]] | None:
+    """(claimed value, source values) when the source gives that kind of quantity, or cites acts by number and year,
+    but never the claimed one.
+
+    A model approves «at least 12 characters» on a source that says 14, because 14 satisfies it too: the claim is still
+    not what the source says."""
+    stated = _quantities_by_family(source)
+    for unit, values in _quantities_by_family(claim_text).items():
+        if unit not in stated or unit.startswith("DATE"):
+            continue
+        for v in values:
+            if not any(abs(v - s) <= 1e-3 if isinstance(v, float) and isinstance(s, float) else v == s for s in stated[unit]):
+                return v, stated[unit]
+    cited = _acts(source)
+    other = sorted(_acts(claim_text) - cited)
+    return (other[0], sorted(cited)) if other and cited else None
 
 
 def _status_polarity(text: str) -> str | None:
@@ -598,7 +629,14 @@ def _verify_on_evidence(
     # Anti-fabrication quote check: if Prosecutor claims contradiction with a fabricated `source_value`
     # whose numbers don't even exist in `chosen_sp`, downgrade or reject
     src_quote = str(pros.get("source_value") or "").strip()
-    if p_verdict == "supported":
+    near: list[str] = []
+    if documents and chosen_sp["span_id"] in read:
+        # A PDF block is often half a sentence: the ones around it complete it
+        at = next(i for i, sp in enumerate(documents) if sp["span_id"] == chosen_sp["span_id"])
+        near = [sp["verbatim_masked"][:600] for i, sp in enumerate(documents[max(0, at - 1):at + 2], max(0, at - 1))
+                if i != at and sp["filename"] == chosen_sp["filename"]]
+    other_value = p_verdict == "supported" and _other_value(claim_text, "\n".join([chosen_sp["verbatim_masked"], *near])) is not None
+    if p_verdict == "supported" and not other_value:
         return {
             "claim": claim_text,
             "verdict": VERDICT_VERIFIED,
@@ -622,13 +660,8 @@ def _verify_on_evidence(
         f"ACTIVE SOURCE EVIDENCE [{chosen_sp['span_id']}] ({chosen_sp['filename']} · {chosen_sp['section_path']}):\n"
         f"{chosen_sp['verbatim_masked']}\n"
     )
-    if documents and chosen_sp["span_id"] in read:
-        # A PDF block is often half a sentence: the ones around it complete it
-        at = next(i for i, sp in enumerate(documents) if sp["span_id"] == chosen_sp["span_id"])
-        near = [sp["verbatim_masked"][:600] for i, sp in enumerate(documents[max(0, at - 1):at + 2], max(0, at - 1))
-                if i != at and sp["filename"] == chosen_sp["filename"]]
-        if near:
-            def_user += "\nTEXT JUST BEFORE AND AFTER IT:\n" + "\n[…]\n".join(near) + "\n"
+    if near:
+        def_user += "\nTEXT JUST BEFORE AND AFTER IT:\n" + "\n[…]\n".join(near) + "\n"
     if waiver_context:
         def_user += f"\nJOINED WAIVERS / EXCEPTIONS:\n{waiver_context}\n"
     if src_quote:
@@ -655,7 +688,7 @@ def _verify_on_evidence(
             "fingerprint": chosen_fp,
             "defender_suppressed": True,
             "style_note": def_reason,
-            "reasoning": f"{i18n.prompt('defender_doubt', locale)} {def_reason}".strip(),
+            "reasoning": f"{i18n.prompt('other_value_doubt' if other_value else 'defender_doubt', locale)} {def_reason}".strip(),
         }
 
     if ruling == "INSUFFICIENT_EVIDENCE":
@@ -699,27 +732,42 @@ def audit_draft_stream(
     """Stream claim-by-claim falsification verdicts + final aggregated audit summary.
 
     With a model every statement of the draft is checked; `documents` are the whole documents it reads.
-    The summary always says how many claims of the draft were not checked (limit reached or audit stopped)."""
+    The summary always says how many claims of the draft were not checked (limit reached or audit stopped).
+    With a model several claims are checked together; the verdicts still come out in the order of the draft."""
     found, left_out = scan_draft(draft_text, every_statement=llm_call is not None)
     atomic = found[:max_claims]
     total = len(atomic)
     results: list[dict] = []
 
-    for idx, item in enumerate(atomic, 1):
+    def check(item: dict) -> dict | None:
         if should_stop is not None and should_stop():
-            break
-        yield {
-            "type": "progress",
-            "step": idx,
-            "total": total,
-            "claims_found": len(found),
-            "claim": item["text"],
-        }
-        verdict_obj = verify_claim(store, item["text"], llm_call=llm_call, locale=locale, documents=documents)
-        verdict_obj["claim_index"] = item["claim_index"]
-        verdict_obj["section"] = item["section"]
-        results.append(verdict_obj)
-        yield {"type": "claim_verdict", "item": verdict_obj}
+            return None
+        return verify_claim(store, item["text"], llm_call=llm_call, locale=locale, documents=documents)
+
+    pool = ThreadPoolExecutor(CLAIMS_TOGETHER, thread_name_prefix="audit") if llm_call is not None else None
+    try:
+        checks = [pool.submit(check, item).result if pool else partial(check, item) for item in atomic]
+        for idx, (item, result) in enumerate(zip(atomic, checks), 1):
+            if should_stop is not None and should_stop():
+                break
+            yield {
+                "type": "progress",
+                "step": idx,
+                "total": total,
+                "claims_found": len(found),
+                "claim": item["text"],
+            }
+            verdict_obj = result()
+            if verdict_obj is None:
+                break
+            verdict_obj["claim_index"] = item["claim_index"]
+            verdict_obj["section"] = item["section"]
+            results.append(verdict_obj)
+            yield {"type": "claim_verdict", "item": verdict_obj}
+    finally:
+        # Whoever called closes the store after this: no check may still be reading it
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
 
     conflicts = [r for r in results if r["verdict"] == VERDICT_CONFLICT]
     unknowns = [r for r in results if r["verdict"] == VERDICT_UNKNOWN]

@@ -80,6 +80,71 @@ def test_tier0_xlsx_lifts_500_row_ceiling_and_sets_0600_permissions(tmp_path):
         assert (db_file.stat().st_mode & 0o777) == 0o600
 
 
+def _pdf_with_table() -> bytes:
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_text((60, 60), "Table of the backup windows agreed for every service of the company.")
+    for i in range(4):
+        page.draw_line((60, 100 + 25 * i), (360, 100 + 25 * i))
+    for i in range(3):
+        page.draw_line((60 + 150 * i, 100), (60 + 150 * i, 175))
+    for r, row in enumerate((("Service", "Window"), ("Mail", "4 hours"), ("Web", "8 hours"))):
+        for c, cell in enumerate(row):
+            page.insert_text((70 + 150 * c, 118 + 25 * r), cell)
+    return pdf.tobytes()
+
+
+def test_the_tables_of_an_uploaded_pdf_are_read_once_and_compile_to_the_same_content(monkeypatch):
+    from verice import tabelle_doc as TD
+    from verice.epistemic import compiler as C
+    data = _pdf_with_table()
+
+    def content():
+        with EP.EpistemicStore(":memory:") as s:
+            info = EP.compile_tier0(s, filename="w.pdf", data=data)
+            return info["tables"], [tuple(r) for r in s.db.execute("SELECT span_id, verbatim_masked FROM spans ORDER BY 1")]
+
+    read_now = content()
+    assert read_now[0] == 1 and TD.prendi_tabelle_pdf(data) is None
+    TD.estrai_pdf_strutturato("w.pdf", data)
+
+    def read_again(*a, **k):
+        raise AssertionError("the PDF was read twice")
+    with monkeypatch.context() as m:
+        m.setattr(C.pdfplumber, "open", read_again)
+        assert content() == read_now
+    assert TD.prendi_tabelle_pdf(data) is None and content() == read_now
+
+
+def test_only_a_few_read_pdfs_are_kept():
+    from verice import tabelle_doc as TD
+    for i in range(6):
+        TD._ricorda_tabelle_pdf(b"%d" % i, [[i]])
+    assert [TD.prendi_tabelle_pdf(b"%d" % i) for i in range(6)] == [None, None, [[2]], [[3]], [[4]], [[5]]]
+
+
+def test_many_writes_go_back_to_the_safe_setting_even_after_an_error(tmp_path):
+    with EP.EpistemicStore(tmp_path / "x.sqlite") as s:
+        level = lambda: s.db.execute("PRAGMA synchronous").fetchone()[0]
+        before = level()
+        try:
+            with s.many_writes():
+                assert level() == 1
+                raise ValueError
+        except ValueError:
+            pass
+        assert level() == before == 2
+
+
+def test_span_ids_continue_after_the_highest_and_ignore_other_kinds():
+    with EP.EpistemicStore(":memory:") as s:
+        assert s.next_prose_span_id() == "S1"
+        s.upsert_document(doc_id="d", filename="d.txt", sha256="", doc_type="txt")
+        for sid in ("S9", "S10", "S11:x", "F40", "Sx99"):
+            s.db.execute("INSERT INTO spans (span_id, doc_id, span_kind, verbatim_masked, sha256_masked) VALUES (?, 'd', 'prose', 'x', 'x')", (sid,))
+        assert (s.next_prose_span_id(), s.next_finding_span_id()) == ("S12", "F41")
+
+
 def test_tier0_pdf_bounding_boxes_scanned_page_detection_png_render_and_local_ocr():
     pdf_bytes = _make_pdf_bytes([
         "Section 1. Access Policy\nControl AC-01 requires MFA within 24 hours for all administrators.",

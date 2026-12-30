@@ -122,3 +122,98 @@ def test_human_epistemic_ledger_persists_dismissals_and_confirmations():
         assert second["verdict"] == EP.VERDICT_VERIFIED
         assert second["stage"] == "human_ledger"
         assert second["defender_suppressed"] is True
+
+
+def test_a_different_limit_is_never_approved_because_the_source_satisfies_it_too():
+    store = EP.EpistemicStore(":memory:")
+    EP.compile_tier0(store, filename="access.md", finalize=True, data=(
+        "# Access policy\n\nPasswords are at least 14 characters long. Accounts of people who leave the company are "
+        "disabled within 24 hours, and shared folders are reviewed by their owner.\n").encode("utf-8"))
+
+    def verdict(claim, ruling="COMPATIBLE_OR_OMISSION", locale="en"):
+        calls = []
+
+        def llm(messages, schema):
+            calls.append(messages)
+            if "verdict" in schema["properties"]:
+                return json.dumps({"reasoning": "14 satisfies it", "evidence_id": "E1", "source_value": "at least 14 characters",
+                                   "claimed_value": "x", "verdict": "supported"})
+            return json.dumps({"reasoning": "ok", "ruling": ruling})
+        r = EP.verify_claim(store, claim, llm_call=llm, locale=locale)
+        return r["verdict"], len(calls), r["reasoning"]
+
+    for claim in ("Passwords must have at least 12 characters.", "Leavers' accounts are disabled within 48 hours."):
+        v, calls, why = verdict(claim)
+        assert (v, calls) == ("COVERAGE_UNKNOWN", 2) and why.startswith("To check: the source gives another value")
+        assert verdict(claim, locale="it")[2].startswith("Da controllare: qui la fonte dà un altro valore")
+        assert verdict(claim, ruling="TRUE_CONTRADICTION")[0] == "CONFIRMED_CONFLICT"
+    # The same value in other words, a value the source does not measure, and no value at all: one reading is enough
+    for claim in ("Leavers' accounts are disabled within one day.", "Leavers' accounts are disabled within 24 hours, under article 7.",
+                  "Folders that are shared get a review by the owner."):
+        assert verdict(claim)[:2] == ("VERIFIED", 1), claim
+    store.close()
+
+
+# ── several claims checked together ─────────────────────────────────────────
+
+def _many_claims(n: int = 9) -> tuple[bytes, str]:
+    lines = [f"The archive number {i} of the northern office is opened by the local keeper." for i in range(n)]
+    return "\n\n".join(lines).encode(), "\n".join(f"- {x}" for x in lines)
+
+
+def test_claims_are_checked_together_and_come_out_in_the_order_of_the_draft():
+    import threading
+    import time
+    source, draft = _many_claims()
+    lock, now, most = threading.Lock(), [0], [0]
+
+    def model(msgs, schema):
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        time.sleep(0.02 if "number 0" in msgs[1]["content"].split("EVIDENCE")[0] else 0.005)
+        with lock:
+            now[0] -= 1
+        return json.dumps({"reasoning": "ok", "evidence_id": "E1", "source_value": "", "claimed_value": "", "verdict": "supported"})
+
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="a.txt", data=source)
+        events = list(EP.audit_draft_stream(s, draft, llm_call=model))
+    items = [e["item"]["claim"] for e in events if e["type"] == "claim_verdict"]
+    assert len(items) == 9 and [int(x.split("number ")[1].split()[0]) for x in items] == list(range(9))
+    assert [e["type"] for e in events[:4]] == ["progress", "claim_verdict"] * 2
+    assert 1 < most[0] <= 4
+
+
+def test_stopping_an_audit_starts_no_other_check_and_leaves_none_running():
+    import threading
+    source, draft = _many_claims()
+    stop, calls = threading.Event(), []
+
+    def model(msgs, schema):
+        calls.append(1)
+        stop.set()
+        return json.dumps({"reasoning": "ok", "evidence_id": "E1", "source_value": "", "claimed_value": "", "verdict": "supported"})
+
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="a.txt", data=source)
+        summary = list(EP.audit_draft_stream(s, draft, llm_call=model, should_stop=stop.is_set))[-1]["summary"]
+        assert len(calls) <= 4 and summary["claims_unchecked"] >= 5
+    assert not [t for t in threading.enumerate() if t.name.startswith("audit") and t.is_alive()]
+
+
+def test_an_act_cited_with_another_number_or_year_is_not_approved():
+    source = b"The safety papers required by legislative decree no. 81/2008 are kept on the building site."
+
+    def model(msgs, schema):
+        if "ruling" in schema["properties"]:
+            return json.dumps({"reasoning": "another year", "ruling": "TRUE_CONTRADICTION"})
+        return json.dumps({"reasoning": "ok", "evidence_id": "E1", "source_value": "", "claimed_value": "", "verdict": "supported"})
+
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="a.txt", data=source)
+        verdict = lambda act: EP.verify_claim(
+            s, f"The safety papers required by {act} are kept on the building site.", llm_call=model)["verdict"]
+        assert verdict("legislative decree no. 81/2006") == "CONFIRMED_CONFLICT"
+        assert verdict("legislative decree no. 81/2008") == "VERIFIED"
+        assert verdict("the law") == "VERIFIED"

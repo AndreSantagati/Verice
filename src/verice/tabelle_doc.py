@@ -7,11 +7,14 @@
 - Compatibile con Python 3.11+.
 """
 import csv
+from collections import OrderedDict
 from datetime import date, timedelta
+import hashlib
 import importlib
 import io
 import math
 import re
+import threading
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -839,6 +842,26 @@ def _estrai_tabelle_da_layout(
     return "\n\n".join(out_blocchi).strip(), tabelle
 
 
+# Leggere le tabelle di un PDF lungo costa decine di secondi, e un file caricato in un progetto le usa due volte: per il
+# testo e, subito dopo, per la compilazione delle fonti. Le ultime lette restano qui finché la compilazione non le prende.
+_MAX_PDF_LETTI = 4
+_PDF_LETTI: OrderedDict[str, list[list]] = OrderedDict()
+_LUCCHETTO_PDF_LETTI = threading.Lock()
+
+
+def _ricorda_tabelle_pdf(dati: bytes, pagine: list[list]) -> None:
+    with _LUCCHETTO_PDF_LETTI:
+        _PDF_LETTI[hashlib.sha256(dati).hexdigest()] = pagine
+        while len(_PDF_LETTI) > _MAX_PDF_LETTI:
+            _PDF_LETTI.popitem(last=False)
+
+
+def prendi_tabelle_pdf(dati: bytes) -> list[list] | None:
+    """Le tabelle grezze di ogni pagina, se questo PDF è appena stato letto per intero; poi si dimenticano."""
+    with _LUCCHETTO_PDF_LETTI:
+        return _PDF_LETTI.pop(hashlib.sha256(dati).hexdigest(), None)
+
+
 def estrai_pdf_strutturato(
     nome_file: str,
     dati: bytes,
@@ -853,10 +876,12 @@ def estrai_pdf_strutturato(
     if plumber is not None:
         try:
             tabelle_totali = 0
+            lette: list[list] = []
             with plumber.open(io.BytesIO(dati)) as pdf:
                 for num_pag, page in enumerate(pdf.pages, 1):
                     testo_p = (page.extract_text() or "").strip()
                     tabs_p = page.extract_tables() or []
+                    lette.append(tabs_p)
                     parti_p: list[str] = []
                     if numera_pagine and (testo_p or tabs_p):
                         parti_p.append(f"[Pagina {num_pag}]")
@@ -893,6 +918,7 @@ def estrai_pdf_strutturato(
                         parti_p.append(formatta_blocco_tabella(tab))
                     if parti_p:
                         blocchi_pagina.append("\n\n".join(parti_p))
+            _ricorda_tabelle_pdf(dati, lette)
             if tabelle_totali > len(tabelle) and tabelle:
                 av_file = (
                     f"{nome_file}: lette {len(tabelle)} tabelle su {tabelle_totali} "

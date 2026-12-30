@@ -29,7 +29,7 @@ import sqlite3
 import threading
 import subprocess
 import tempfile
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 import zipfile
 
 import docx
@@ -154,16 +154,10 @@ def compile_tier0(
 
     ext = os.path.splitext(filename)[1].lower()
     # The hash is saved only at the end: a compilation interrupted halfway is done again, not taken as complete.
-    if ext == ".pdf":
-        info = _compile_pdf(store, did, filename, data, "", source_kind, source_path, mtime)
-    elif ext == ".xlsx":
-        info = _compile_xlsx(store, did, filename, data, "", source_kind, source_path, mtime)
-    elif ext == ".docx":
-        info = _compile_docx(store, did, filename, data, "", source_kind, source_path, mtime)
-    elif ext == ".csv":
-        info = _compile_csv(store, did, filename, data, "", source_kind, source_path, mtime)
-    else:
-        info = _compile_text_or_security(store, did, filename, data, "", source_kind, source_path, mtime)
+    compile_as = {".pdf": _compile_pdf, ".xlsx": _compile_xlsx, ".docx": _compile_docx, ".csv": _compile_csv}.get(
+        ext, _compile_text_or_security)
+    with store.many_writes():
+        info = compile_as(store, did, filename, data, "", source_kind, source_path, mtime)
     with store._lock, store.db:
         store.db.execute("UPDATE documents SET sha256 = ? WHERE doc_id = ?", (digest, did))
 
@@ -279,6 +273,17 @@ def _chunk_paragraph(text: str, max_chars: int = MAX_PROSE_SPAN_CHARS) -> list[s
 
 # ---------- Format Compilers ----------
 
+def _pdf_tables(data: bytes) -> Iterator[list]:
+    """The raw tables of each page: the ones just read while the file was uploaded, or read now."""
+    read = TD.prendi_tabelle_pdf(data)
+    if read is not None:
+        yield from read
+        return
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        for page in pdf.pages:
+            yield page.extract_tables() or []
+
+
 def _compile_pdf(
     store: EpistemicStore,
     doc_id: str,
@@ -367,25 +372,23 @@ def _compile_pdf(
     # Extract structured tables with pdfplumber when present
     tables_loaded = 0
     try:
-        with pdfplumber.open(io.BytesIO(data)) as pl_pdf:
-            for p_idx, pl_page in enumerate(pl_pdf.pages, 1):
-                extracted = pl_page.extract_tables() or []
-                for t_idx, raw_tbl in enumerate(extracted, 1):
-                    cleaned = [
-                        [(c or "").replace("\n", " ").strip() for c in (row or [])]
-                        for row in raw_tbl
-                        if row and any((c or "").strip() for c in row)
-                    ]
-                    if len(cleaned) >= 2 and max(len(r) for r in cleaned) >= 2:
-                        store.materialize_table(
-                            doc_id=doc_id,
-                            headers=cleaned[0],
-                            rows=cleaned[1:],
-                            title=f"{filename} p.{p_idx} Table {t_idx}",
-                            sheet_or_section=f"Page {p_idx} · Table {t_idx}",
-                            page_num=p_idx,
-                        )
-                        tables_loaded += 1
+        for p_idx, extracted in enumerate(_pdf_tables(data), 1):
+            for t_idx, raw_tbl in enumerate(extracted, 1):
+                cleaned = [
+                    [(c or "").replace("\n", " ").strip() for c in (row or [])]
+                    for row in raw_tbl
+                    if row and any((c or "").strip() for c in row)
+                ]
+                if len(cleaned) >= 2 and max(len(r) for r in cleaned) >= 2:
+                    store.materialize_table(
+                        doc_id=doc_id,
+                        headers=cleaned[0],
+                        rows=cleaned[1:],
+                        title=f"{filename} p.{p_idx} Table {t_idx}",
+                        sheet_or_section=f"Page {p_idx} · Table {t_idx}",
+                        page_num=p_idx,
+                    )
+                    tables_loaded += 1
     except Exception as e:  # noqa: BLE001 — malformed PDF vector lines must never abort compilation
         store.insert_coverage_gap(
             doc_id=doc_id, gap_type="unreadable_file",

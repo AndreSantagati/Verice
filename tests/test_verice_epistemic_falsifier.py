@@ -80,15 +80,17 @@ def test_adversarial_defender_kills_sycophantic_omission_false_alarms_and_keeps_
         })
 
     with _compiled_store() as store:
-        # Case A: Accurate high-level summary -> Prosecutor cries wolf, Defender suppresses false alarm!
+        # Case A: accurate summary -> the Prosecutor cries wolf and the Defender withdraws the alarm. Two readings
+        # that disagree are not a proof: no conflict, but no approval either.
         res_ok = EP.verify_claim(
             store,
             "Under REV-09, external gateway vulnerability scans must include authenticated checks.",
             llm_call=sycophantic_prosecutor_honest_defender,
         )
-        assert res_ok["verdict"] == EP.VERDICT_VERIFIED
+        assert res_ok["verdict"] == EP.VERDICT_UNKNOWN
         assert res_ok["defender_suppressed"] is True
         assert res_ok["stage"] == "defender_falsified_alarm"
+        assert res_ok["reasoning"].startswith("To check:") and "archival detail" in res_ok["reasoning"]
 
         # Case B: Genuine factual contradiction -> Defender confirms TRUE_CONTRADICTION!
         res_bad = EP.verify_claim(

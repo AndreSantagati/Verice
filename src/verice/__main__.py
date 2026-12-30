@@ -29,6 +29,7 @@ import platform
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import webbrowser
 from pathlib import Path
@@ -108,10 +109,30 @@ _LOCKFILE_WINDOWS = "lockfile"
 ATTESA_AVVIO = 1.5      # secondi per accorgersi di un browser che esce subito con un errore
 
 
+def _pid_vivo_windows(pid: int) -> bool:
+    """Su Windows il segnale 0 è CTRL_C_EVENT: `os.kill(pid, 0)` manderebbe un vero Ctrl+C. Si chiede al sistema."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    processo = k.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not processo:
+        return ctypes.get_last_error() != 87              # ERROR_INVALID_PARAMETER: non c'è; altro: prudenza
+    try:
+        codice = wintypes.DWORD()
+        return not k.GetExitCodeProcess(processo, ctypes.byref(codice)) or codice.value == 259      # STILL_ACTIVE
+    finally:
+        k.CloseHandle(processo)
+
+
 def _pid_vivo(pid: int) -> bool:
     """Il processo `pid` esiste su questo computer (segnale 0: non lo tocca). Nel dubbio: vivo."""
     if pid <= 0:
         return False
+    if sys.platform == "win32":
+        return _pid_vivo_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

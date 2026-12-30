@@ -727,12 +727,14 @@ def chat_stream(motore: Motore, modello: str, messaggi: list[dict], *,
                 schema: dict | None = None, schema_json: dict | None = None,
                 logprobs: bool = False, finestra: int | None = None, traccia=None,
                 keep_alive: str | int | None = None, tools: list[dict] | None = None,
-                ragionamento: bool = False):
+                ragionamento: bool = False, top_logprobs: int = 0):
     """Generatore di eventi della risposta in streaming.
 
     `schema` / `schema_json` (JSON Schema) vincola la decodifica: `format` di Ollama,
     `response_format` delle API OpenAI (con fallback automatico su HTTP 400 di mancato supporto).
     `logprobs`: se True richiede i logprob dei token sui backend OpenAI-compat e calcola `confidenza` in `fine`.
+    `top_logprobs`: se > 0 chiede (anche a Ollama) i token più probabili al posto del primo generato: arrivano in
+    `fine["primo_token"]` come [{"token", "logprob"}], o None se il server non li dà.
     `finestra` fissa num_ctx di Ollama invece di dimensionarlo sul prompt: la regia del modo rapporto manda sempre lo stesso
     prefisso, e un num_ctx che cambia fra le chiamate fa ricaricare il modello e
     butta la cache. `traccia` è il callback `trace` di httpcore: il modo rapporto lo usa
@@ -766,10 +768,11 @@ def chat_stream(motore: Motore, modello: str, messaggi: list[dict], *,
             ka = keep_alive if keep_alive is not None else getattr(motore, "keep_alive", None)
             flusso = _stream_ollama(client, motore, modello, messaggi, temperatura,
                                     max_token, tetto_finestra, schema_eff, finestra, traccia, ka, tools,
-                                    ragionamento, logprobs=logprobs)
+                                    ragionamento, logprobs=logprobs, top_logprobs=top_logprobs)
         else:
             flusso = _stream_openai(client, motore, modello, messaggi, temperatura, max_token, schema_eff, traccia,
-                                    tools, ragionamento, logprobs=logprobs, nome_schema=nome_schema)
+                                    tools, ragionamento, logprobs=logprobs, nome_schema=nome_schema,
+                                    top_logprobs=top_logprobs)
         for ev in flusso:
             if ev.get("tipo") == "testo":
                 coda_testo = (coda_testo + (ev.get("testo") or ""))[-300:]
@@ -812,12 +815,24 @@ def _al_secondo(quanti, durata_ns) -> float | None:
     return round(quanti / (durata_ns / 1e9), 2) if valido else None
 
 
+def _primo_token(voci) -> list[dict] | None:
+    """I token più probabili al posto del primo generato, dalle voci `logprobs` di Ollama o delle API OpenAI."""
+    prima = voci[0] if isinstance(voci, list) and voci else None
+    alternative = prima.get("top_logprobs") if isinstance(prima, dict) else None
+    buone = [{"token": str(a.get("token") or ""), "logprob": float(a["logprob"])}
+             for a in (alternative if isinstance(alternative, list) else [])
+             if isinstance(a, dict) and isinstance(a.get("logprob"), (int, float))
+             and not isinstance(a["logprob"], bool) and math.isfinite(a["logprob"])]
+    return buone or None
+
+
 def _estensioni(traccia):
     return {"trace": traccia} if traccia else None
 
 
 def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, tetto, schema=None, finestra=None,
-                   traccia=None, keep_alive=None, tools=None, ragionamento=False, *, logprobs: bool = False):
+                   traccia=None, keep_alive=None, tools=None, ragionamento=False, *, logprobs: bool = False,
+                   top_logprobs: int = 0):
     finestra = _entro_il_massimo(motore, modello, finestra or finestra_per(messaggi, max_token, tetto))
     corpo = {"model": modello, "messages": _messaggi_ollama(messaggi), "stream": True,
              # Ragionamento spento salvo richiesta esplicita della Chat: con 32k token gemma 4 e
@@ -830,6 +845,9 @@ def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, te
         corpo["keep_alive"] = keep_alive
     if tools:
         corpo["tools"] = tools
+    if top_logprobs:
+        corpo.update(logprobs=True, top_logprobs=top_logprobs)
+    primo_token = None
     inizio = time.monotonic()
     while True:
         with client.stream("POST", f"{motore.url}/api/chat", json=corpo, extensions=_estensioni(traccia)) as r:
@@ -872,6 +890,8 @@ def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, te
                     raise RuntimeError(f"Ollama: {dato['error']}")
                 messaggio = dato.get("message") or {}
                 pezzo = messaggio.get("content") or ""
+                if primo_token is None and top_logprobs:
+                    primo_token = _primo_token(dato.get("logprobs"))
                 for c in messaggio.get("tool_calls") or []:
                     f = (c or {}).get("function") or {}
                     chiamate.append({"name": str(f.get("name") or ""), "arguments": _argomenti(f.get("arguments"))})
@@ -923,6 +943,8 @@ def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, te
                         fine["caricamento_ms"] = round(carico_ns / 1e6, 1)
                     if schema:
                         fine["schema_fallback"] = False
+                    if top_logprobs:
+                        fine["primo_token"] = primo_token
                     yield fine
                     return
             # Flusso chiuso senza l'evento finale: la risposta può essere incompleta.
@@ -951,15 +973,18 @@ def _testo_errore(errore: str) -> str:
 
 
 def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, schema=None, traccia=None, tools=None,
-                   ragionamento=False, *, logprobs: bool = False, nome_schema: str = "passo"):
+                   ragionamento=False, *, logprobs: bool = False, nome_schema: str = "passo",
+                   top_logprobs: int = 0):
     corpo = {"model": modello, "messages": _messaggi_openai(messaggi), "stream": True,
              "temperature": temperatura, "max_tokens": max_token,
              "stream_options": {"include_usage": True}}
     if schema:
         corpo["response_format"] = {"type": "json_schema",
                                     "json_schema": {"name": nome_schema, "strict": True, "schema": schema}}
-    if logprobs:
+    if logprobs or top_logprobs:
         corpo["logprobs"] = True
+    if top_logprobs:
+        corpo["top_logprobs"] = top_logprobs
     if tools:
         corpo["tools"] = tools
     schema_fallback = False
@@ -971,6 +996,7 @@ def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, sc
         ultimo_senza_indice: dict = {"id": None, "indice": -1}
         separa = _SeparaPensiero() if ragionamento else None
         logprob_valori: list[float] = []
+        primo_token = None
         tok_s_server: float | None = None
         lettura_server: float | None = None
         prompt_cache_hit: bool | None = None
@@ -993,6 +1019,7 @@ def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, sc
                     continue
                 if r.status_code == 400 and "logprobs" in corpo and _errore_logprobs_non_supportati(errore):
                     corpo.pop("logprobs")
+                    corpo.pop("top_logprobs", None)
                     continue
                 raise RuntimeError(f"{motore.nome}: HTTP {r.status_code}: {errore_bytes[:300]!r}")
             for riga in r.iter_lines():
@@ -1031,6 +1058,8 @@ def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, sc
                 for scelta in dato.get("choices") or []:
                     delta = scelta.get("delta") or {}
                     pezzo = delta.get("content") or ""
+                    if primo_token is None and top_logprobs and isinstance(scelta.get("logprobs"), dict):
+                        primo_token = _primo_token(scelta["logprobs"].get("content"))
                     if logprobs and isinstance(scelta.get("logprobs"), dict):
                         for voce_lp in scelta["logprobs"].get("content") or []:
                             if isinstance(voce_lp, dict):
@@ -1100,6 +1129,8 @@ def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, sc
         fine["schema_fallback"] = schema_fallback
     if logprobs:
         fine["confidenza"] = _calcola_confidenza(logprob_valori)
+    if top_logprobs:
+        fine["primo_token"] = primo_token
     if tools:
         fine["tool_calls"] = [{"name": v["name"], "arguments": _argomenti(v["arguments"])}
                               for _, v in sorted(parziali.items())]

@@ -46,6 +46,7 @@ from .operators import (
     whole_documents_for,
 )
 from .schema import SCHEMA_VERSION, extract_canonical_quantities, infer_revision_info, normalize_entity_key
+from .second_check import SecondCheck, calibrated_threshold
 from .store import EpistemicStore, SecretMasker, compute_ledger_fingerprint
 
 __all__ = [
@@ -53,12 +54,14 @@ __all__ = [
     "EpistemicSQLTimeoutError",
     "EpistemicStore",
     "SCHEMA_VERSION",
+    "SecondCheck",
     "SecretMasker",
     "VERDICT_CONFLICT",
     "VERDICT_UNKNOWN",
     "VERDICT_VERIFIED",
     "audit_draft_stream",
     "build_verified_context",
+    "calibrated_threshold",
     "check_revision_currency",
     "compile_folder_tier0",
     "compile_project_tier0",

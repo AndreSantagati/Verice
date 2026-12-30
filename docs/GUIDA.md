@@ -54,7 +54,8 @@ verticali sono vestiti (plugin).
 Reciprocal Rank Fusion.
 
 **`scripts/`.** `scripts/benchmark_reali.py` valuta il compilatore epistemico su 8 spazi di lavoro
-multi-formato EN+IT ([misure/reali/readme.md](misure/reali/readme.md)); `scripts/prova_fase1.py`
+multi-formato EN+IT ([misure/reali/readme.md](misure/reali/readme.md)); la prova cieca del controllo delle bozze è in
+[misure/prova_cieca_v03.md](misure/prova_cieca_v03.md); `scripts/prova_fase1.py`
 misura la Fase 1 ([misure/README.md](misure/README.md)); `scripts/benchmark_ab_sicurezza.py`
 confronta modello nudo e `vuln_scanner` ([misure/ab_sicurezza/REPORT_AB_SICUREZZA.md](misure/ab_sicurezza/REPORT_AB_SICUREZZA.md)).
 

@@ -74,7 +74,6 @@ PROMPTS: dict[str, dict[str, str]] = {
             "Return ONLY the requested JSON object."
         ),
         "defender_doubt": "To check: one reading found a conflict here, the next one did not.",
-        "second_check_doubt": "To check: approved at first, but not confirmed by a second check.",
     },
     "it": {
         "chat_system": (
@@ -127,7 +126,6 @@ PROMPTS: dict[str, dict[str, str]] = {
             "Rispondi SOLO con l'oggetto JSON richiesto."
         ),
         "defender_doubt": "Da controllare: una lettura ha trovato un conflitto, quella dopo no.",
-        "second_check_doubt": "Da controllare: approvata all'inizio, ma non confermata da un secondo controllo.",
     },
 }
 

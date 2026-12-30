@@ -16,7 +16,6 @@ from pydantic import BaseModel, Field
 from .. import epistemic as EP
 from .. import export_workpaper as EW
 from .. import i18n, mcp_server
-from ..epistemic.second_check import TOP_TOKENS, chars_for_window
 from ..motori import GRADINI_FINESTRA, MARGINE_RISPOSTA_CHAT, finestra_a_gradini, stima_token
 from ..progetti import budget_documenti_interi
 from ._contesto import ContestoApp, SceltaModello, corpo_json
@@ -255,7 +254,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
 
         def _stream_events():
             with EP.compile_project_tier0(ctx.dati, ctx.progetti, pid) as store:
-                llm_fn, documenti, secondo = None, [], None
+                llm_fn, documenti = None, []
                 if motore is not None and modello is not None:
                     comoda = ctx.finestra_comoda(motore, modello, GRADINI_FINESTRA[-1])
                     frasi = [c["text"] for c in EP.scan_draft(r.draft_text, every_statement=True)[0][:r.max_claims]]
@@ -279,17 +278,6 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                         return txt
 
                     llm_fn = _call
-                    soglia = EP.calibrated_threshold(ctx.digest_modello(motore.url, modello))
-                    if soglia is not None:
-                        def _prime_lettere(msgs: list[dict]) -> list[dict] | None:
-                            _, fine = srv._chat_completa_server(
-                                motore, modello, msgs, temperatura=0.0, max_token=1, top_logprobs=TOP_TOKENS,
-                                finestra=finestra if motore.tipo == "ollama" else None, traccia=controllo.traccia,
-                            )
-                            return fine.get("primo_token")
-
-                        # Stessa finestra della verifica: cambiarla farebbe ricaricare il modello a ogni frase
-                        secondo = EP.SecondCheck(_prime_lettere, soglia, max_chars=chars_for_window(finestra))
 
                 for ev in EP.audit_draft_stream(
                     store,
@@ -299,7 +287,6 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                     max_claims=r.max_claims,
                     should_stop=controllo.annullato.is_set,
                     documents=documenti,
-                    second_check=secondo,
                 ):
                     yield srv._sse(ev)
 

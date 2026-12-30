@@ -24,7 +24,6 @@ from .. import i18n, motori
 from . import operators as OP
 from . import schema as S
 from . import wording as W
-from .second_check import MODEL_APPROVAL_STAGES, SecondCheck
 from .store import EpistemicStore, compute_ledger_fingerprint
 
 VERDICT_VERIFIED = "VERIFIED"
@@ -352,12 +351,10 @@ def verify_claim(
     locale: str = "en",
     top_k: int = 6,
     documents: list[dict] | None = None,
-    second_check: SecondCheck | None = None,
 ) -> dict:
     """Verify a single atomic claim through Ledger -> Invariant Judge -> Prosecutor -> Defender.
 
     `documents`: whole documents for the Prosecutor to read (`whole_documents_for`), besides the best passages.
-    `second_check`: asks the model again about the claims it approved, and can only withdraw the approval.
 
     A human judgment is about the claim and ONE source, not about the claim as a whole:
     - a confirmed conflict holds as long as that source is in force, whatever the other sources say;
@@ -393,13 +390,8 @@ def verify_claim(
     retrieved = lookup(top_k)
     judged = judged_sources(retrieved)
     if not judged:
-        res = _verify_on_evidence(store, claim_text, retrieved, llm_call=llm_call, locale=locale, top_k=top_k,
-                                  documents=documents)
-        if (second_check is not None and res["verdict"] == VERDICT_VERIFIED and res["stage"] in MODEL_APPROVAL_STAGES
-                and second_check.withdraws(store, claim_text, res["evidence_span_id"])):
-            res = {**res, "verdict": VERDICT_UNKNOWN, "stage": "second_check_withdrawn",
-                   "reasoning": f"{i18n.prompt('second_check_doubt', locale)} {res['reasoning']}".strip()}
-        return res
+        return _verify_on_evidence(store, claim_text, retrieved, llm_call=llm_call, locale=locale, top_k=top_k,
+                                   documents=documents)
 
     # Judged sources must not take the place of the ones still to be checked
     retrieved = lookup(top_k + len(judged))
@@ -697,7 +689,6 @@ def audit_draft_stream(
     max_claims: int = 40,
     should_stop: Callable[[], bool] | None = None,
     documents: list[dict] | None = None,
-    second_check: SecondCheck | None = None,
 ) -> Iterator[dict]:
     """Stream claim-by-claim falsification verdicts + final aggregated audit summary.
 
@@ -718,8 +709,7 @@ def audit_draft_stream(
             "claims_found": len(found),
             "claim": item["text"],
         }
-        verdict_obj = verify_claim(store, item["text"], llm_call=llm_call, locale=locale, documents=documents,
-                                   second_check=second_check)
+        verdict_obj = verify_claim(store, item["text"], llm_call=llm_call, locale=locale, documents=documents)
         verdict_obj["claim_index"] = item["claim_index"]
         verdict_obj["section"] = item["section"]
         results.append(verdict_obj)
@@ -741,7 +731,6 @@ def audit_draft_stream(
             "coverage_unknowns": len(unknowns),
             "verified_claims": len(verified),
             "false_alarms_suppressed": suppressed,
-            "second_check_active": second_check is not None and second_check.available,
             "invariant_resolved": sum(1 for r in results if r["stage"] == "invariant_judge"),
             "ledger_resolved": sum(1 for r in results if r["stage"] == "human_ledger"),
             "store_summary": store.summary(),

@@ -482,16 +482,6 @@ class ContestoApp:
             return None
         return hardware.memoria_modello(nome, voce["dimensione"], voce["info"], finestra, self.kv()["tipo"])[0]
 
-    def digest_modello(self, url: str, nome: str) -> str:
-        """L'impronta dei pesi data da Ollama, "" se non si sa: `scelta_modello` crea un Motore che non la porta."""
-        with self.lock_cache:
-            voce = self.cache["modelli"].get((url, nome))
-        if voce is None:
-            self.consiglio()
-            with self.lock_cache:
-                voce = self.cache["modelli"].get((url, nome)) or {}
-        return (voce.get("info") or {}).get("verice.digest") or ""
-
     def prepara_memoria(self, motore: Motore, modello: str, compito: str, finestra: int | None = None) -> list[dict]:
         if motore.tipo != "ollama":
             return []

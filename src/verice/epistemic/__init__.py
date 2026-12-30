@@ -22,6 +22,7 @@ from .compiler import (
     save_project_raw_file,
 )
 from .falsifier import (
+    ANSWER_TOKENS,
     VERDICT_CONFLICT,
     VERDICT_UNKNOWN,
     VERDICT_VERIFIED,
@@ -58,6 +59,7 @@ __all__ = [
     "VERDICT_CONFLICT",
     "VERDICT_UNKNOWN",
     "VERDICT_VERIFIED",
+    "ANSWER_TOKENS",
     "audit_draft_stream",
     "build_verified_context",
     "check_revision_currency",

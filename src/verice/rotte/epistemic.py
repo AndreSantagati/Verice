@@ -270,7 +270,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                             modello,
                             msgs,
                             temperatura=0.0,
-                            max_token=420,
+                            max_token=EP.ANSWER_TOKENS,
                             finestra=finestra if motore.tipo == "ollama" else None,
                             schema=schema,
                             traccia=controllo.traccia,

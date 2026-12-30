@@ -32,6 +32,8 @@
 - In the draft audit, a sentence on which the model's two readings disagree (the first finds a conflict, the second withdraws it) is now left to check instead of being marked as verified. On older test data most of these approvals were wrong; a [blind test](docs/misure/prova_cieca_v03.md) on 240 sentences was inconclusive (4 of 9 wrong approvals stopped, 3 of 82 true ones).
 - In the draft audit, a sentence with another value than the source ("at least 12 characters" where it says 14) is no longer verified because the source satisfies it too: it is flagged, or left to check.
 - The same holds for the number and year of an act ("decree 81/2006" where the source cites 81/2008).
+- In the draft audit the model has room to finish its reasoning (1,000 tokens instead of 420): half of the "not sure" answers were cut replies. A reply that is cut or unreadable is "to check", never a confirmed contradiction.
+- Abbreviations ("n. 81/2008", "art. 5", "D.Lgs. 267/2000", "U.S. Treasury") no longer cut a sentence in two, which could leave its number unchecked.
 - The draft audit checks up to four sentences together. It is faster only if the engine serves several requests at once (Ollama with `OLLAMA_NUM_PARALLEL=4`, which takes more graphics memory).
 - An uploaded PDF has its tables read once instead of twice, and its sources are stored with fewer waits for the disk: on ten public documents, preparing the sources went from 164 to 19 seconds in all, with identical content.
 - Vulnerability Scanner: a Python module named `requirements.py` is no longer read as a list of dependencies; colours, invented addresses and fields that contain their own name are no longer reported as passwords; generic passwords in a Python docstring are reported with low severity.

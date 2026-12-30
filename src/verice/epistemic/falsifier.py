@@ -35,6 +35,9 @@ VERDICT_UNKNOWN = "COVERAGE_UNKNOWN"
 # Claims checked together with a model. An engine that serves one request at a time queues them, at no cost;
 # one that serves four (Ollama with OLLAMA_NUM_PARALLEL=4) took 2.4 s instead of 6.4 for four answers.
 CLAIMS_TOGETHER = 4
+# The model reasons before the verdict, about 280 tokens on average. With 420 at most, 7% of the first readings on 360
+# sentences were cut before the verdict, and so were half of the «not sure» answers.
+ANSWER_TOKENS = 1_000
 PASSAGES_CHARS = 8_000     # best passages plus the text around them: they must fit the smallest window (4,096 tokens)
 
 _NEGATIVE_MARKERS = re.compile(
@@ -51,6 +54,11 @@ _NEGATIVE_STATUS = frozenset({
 })
 _RE_ENTITY_CODE = re.compile(r"\b([A-Z]{2,8}[-_]\d{1,5}(?:[-_.][A-Za-z0-9]+)*)\b")
 _RE_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-ÖØ-Þ0-9\[-])")
+# A full stop that does not end the sentence: «decree n. 81/2008», «art. 5», «D.Lgs. 267/2000», «U.S. Treasury», «Marc D. Hill»
+_RE_ABBREVIATION = re.compile(
+    r"(?:^|[\s(\['’\"«/])(?:(?:[A-Z]\.)+(?:[A-Za-z]{1,4}\.)?|(?i:dr|mr|mrs|ms|prof|dott|ing|avv|sig|geom|arch|vs|cfr|e\.g|i\.e)\.)$")
+_RE_ABBREVIATION_BEFORE_NUMBER = re.compile(
+    r"(?:^|[\s(\['’\"«/])(?i:nn?|nr|no|nos|num|artt?|sec|sez|par|parr|pp?|pag|pagg|cap|ch|cl|co|fig|tab|all|lett|vol|ca|approx|reg|dir)\.$")
 _RE_VERIFIABLE_SIGNAL = re.compile(
     r"(?i)(?:\b\d+\b|\b[A-Z]{2,8}[-_]\d+|\b(?:must|shall|required|mandatory|prohibited|forbidden|"
     r"enabled|disabled|encrypted|daily|weekly|monthly|quarterly|annual|annually|within|every|"
@@ -101,6 +109,18 @@ DEFENDER_SCHEMA: dict = {
 def split_atomic_claims(draft_text: str, *, max_claims: int = 60) -> list[dict]:
     """Decompose a draft document, checklist, or Markdown table into atomic verifiable claims."""
     return scan_draft(draft_text)[0][:max_claims]
+
+
+def _sentences(line: str) -> list[str]:
+    """The sentences of a line. In doubt two stay together: a claim cut before its number is checked without it."""
+    out: list[str] = []
+    for piece in _RE_SENTENCE_SPLIT.split(line):
+        if out and (_RE_ABBREVIATION.search(out[-1])
+                    or (piece[:1].isdigit() and _RE_ABBREVIATION_BEFORE_NUMBER.search(out[-1]))):
+            out[-1] = f"{out[-1]} {piece}"
+        else:
+            out.append(piece)
+    return out
 
 
 def scan_draft(draft_text: str, *, every_statement: bool = False) -> tuple[list[dict], int]:
@@ -157,7 +177,7 @@ def scan_draft(draft_text: str, *, every_statement: bool = False) -> tuple[list[
         in_table = False
         table_headers = []
         bullet_stripped = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line).strip()
-        for sent in _RE_SENTENCE_SPLIT.split(bullet_stripped):
+        for sent in _sentences(bullet_stripped):
             s = sent.strip()
             if len(s) < 15:
                 continue
@@ -206,6 +226,11 @@ def _other_value(claim_text: str, source: str) -> tuple[Any, list[Any]] | None:
     cited = _acts(source)
     other = sorted(_acts(claim_text) - cited)
     return (other[0], sorted(cited)) if other and cited else None
+
+
+def _unseen_act(claim_text: str, read: str) -> bool:
+    cited = _acts(read)
+    return bool(cited) and not _acts(claim_text) <= cited
 
 
 def _status_polarity(text: str) -> str | None:
@@ -604,7 +629,19 @@ def _verify_on_evidence(
         },
     ]
     pros_raw = llm_call(pros_msgs, pros_schema)
-    pros = motori.estrai_json(pros_raw, "verdict") or {}
+    pros = motori.estrai_json(pros_raw, "verdict")
+    if pros is None:
+        return {
+            "claim": claim_text,
+            "verdict": VERDICT_UNKNOWN,
+            "stage": "prosecutor_unreadable",
+            "evidence_span_id": None,
+            "evidence_filename": None,
+            "evidence_verbatim": "",
+            "fingerprint": fp,
+            "defender_suppressed": False,
+            "reasoning": i18n.prompt("unreadable_answer", locale),
+        }
     p_verdict = str(pros.get("verdict") or "not_found")
     p_eid = pros.get("evidence_id")
     chosen_sp = ev_catalog.get(str(p_eid)) if p_eid else None
@@ -635,7 +672,10 @@ def _verify_on_evidence(
         at = next(i for i, sp in enumerate(documents) if sp["span_id"] == chosen_sp["span_id"])
         near = [sp["verbatim_masked"][:600] for i, sp in enumerate(documents[max(0, at - 1):at + 2], max(0, at - 1))
                 if i != at and sp["filename"] == chosen_sp["filename"]]
-    other_value = p_verdict == "supported" and _other_value(claim_text, "\n".join([chosen_sp["verbatim_masked"], *near])) is not None
+    other_value = p_verdict == "supported" and (
+        _other_value(claim_text, "\n".join([chosen_sp["verbatim_masked"], *near])) is not None
+        # The quoted fragment may stop just before «81/2008»: the act must be somewhere in what the model read
+        or _unseen_act(claim_text, "\n".join(sp["verbatim_masked"] for sp in ev_catalog.values())))
     if p_verdict == "supported" and not other_value:
         return {
             "claim": claim_text,
@@ -673,8 +713,11 @@ def _verify_on_evidence(
     ]
     def_raw = llm_call(def_msgs, DEFENDER_SCHEMA)
     def_obj = motori.estrai_json(def_raw, "ruling") or {}
-    ruling = str(def_obj.get("ruling") or "TRUE_CONTRADICTION")
+    # An answer cut halfway or unreadable confirms nothing
+    ruling = str(def_obj.get("ruling") or "INSUFFICIENT_EVIDENCE")
     def_reason = str(def_obj.get("reasoning") or pros.get("reasoning") or "")
+    if not def_obj:
+        def_reason = f"{i18n.prompt('unreadable_answer', locale)} {def_reason}".strip()
 
     if ruling == "COMPATIBLE_OR_OMISSION":
         # Two readings that disagree prove nothing: the alarm is withdrawn, but the analyst has to look

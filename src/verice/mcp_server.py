@@ -442,7 +442,7 @@ def _build_optional_local_llm(model_tag: str):
             chosen_model = engine.modelli[0]
 
     def _call(msgs: list[dict], schema: dict) -> str:
-        txt, _ = motori.chat_completa(engine, chosen_model, msgs, temperatura=0.0, max_token=420, schema=schema)
+        txt, _ = motori.chat_completa(engine, chosen_model, msgs, temperatura=0.0, max_token=EP.ANSWER_TOKENS, schema=schema)
         return txt
 
     return _call

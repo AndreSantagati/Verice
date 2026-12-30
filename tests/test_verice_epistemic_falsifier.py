@@ -1,7 +1,10 @@
 """Tests for Verice v0.3 3-Stage Falsification Engine (Human Ledger -> Invariant Judge -> Prosecutor/Defender)."""
 import json
 
+import pytest
+
 from verice import epistemic as EP
+from verice.epistemic import falsifier as F
 
 
 def _compiled_store() -> EP.EpistemicStore:
@@ -217,3 +220,57 @@ def test_an_act_cited_with_another_number_or_year_is_not_approved():
         assert verdict("legislative decree no. 81/2006") == "CONFIRMED_CONFLICT"
         assert verdict("legislative decree no. 81/2008") == "VERIFIED"
         assert verdict("the law") == "VERIFIED"
+
+
+def test_an_answer_cut_halfway_never_becomes_a_verdict():
+    source = b"The keys of the northern office are held by the local keeper."
+    claim = "The keys of the northern office are held by the night guard."
+    cut = '{"reasoning": "The source says the keys are held by'
+    first = json.dumps({"reasoning": "another person", "evidence_id": "E1", "source_value": "local keeper",
+                        "claimed_value": "night guard", "verdict": "contradicted"})
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="a.txt", data=source)
+        a = EP.verify_claim(s, claim, llm_call=lambda m, sc: cut)
+        b = EP.verify_claim(s, claim, llm_call=lambda m, sc: cut if "ruling" in sc["properties"] else first, locale="it")
+    assert (a["verdict"], a["stage"]) == ("COVERAGE_UNKNOWN", "prosecutor_unreadable") and "did not finish" in a["reasoning"]
+    assert (b["verdict"], b["stage"]) == ("COVERAGE_UNKNOWN", "defender_insufficient") and "non ha finito" in b["reasoning"]
+
+
+@pytest.mark.parametrize("sentence", [
+    "The site keeps the safety papers required by legislative decree n. 81/2006.",
+    "The variation is worth 500.00 euro under article 7 bis of D.Lgs. 267/2000.",
+    "Come stabilito dalla DGR n. 2037/2015 e dalle norme del D.Lgs. 42/2004, serve il parere.",
+    "Per la conservazione l'art. 5 del regolamento richiede il parere del Ministero.",
+    "Holdings of cash and U.S. Treasury Bills stay above 30 billion dollars.",
+    "On February 24, 2024, Marc D. Hamburg signed the annual report as Dr. Smith asked.",
+    "The valve must comply with Reg. 2016/679 and with No. 12 of the annex."])
+def test_an_abbreviation_does_not_cut_a_claim(sentence):
+    assert [c["text"] for c in EP.scan_draft(sentence, every_statement=True)[0]] == [sentence]
+
+
+@pytest.mark.parametrize("text", [
+    "The office opens at 9 every day. 20 people work there all year.",
+    "The keeper holds the only key. The guard holds no key at all.",
+    "La risposta del gestore è stata positiva. Il contratto dura 24 mesi in tutto."])
+def test_two_real_sentences_are_still_two_claims(text):
+    assert len(EP.scan_draft(text, every_statement=True)[0]) == 2
+
+
+def test_an_act_absent_from_everything_the_model_read_is_not_approved():
+    # Two blocks, as in a PDF: the one the model quotes stops just before the number of the act
+    source = (b"The building site keeps a copy of the safety coordination papers for every inspection of the works.\n\n"
+              b"The safety coordination papers are those of legislative decree no. 81/2008 on every building site.")
+
+    def model(msgs, schema):
+        if "ruling" in schema["properties"]:
+            return json.dumps({"reasoning": "same papers", "ruling": "COMPATIBLE_OR_OMISSION"})
+        quoted = next(e for e in schema["properties"]["evidence_id"]["enum"]
+                      if e and "for every inspection" in msgs[1]["content"].split(f"[{e}]", 1)[1].split("\n[E", 1)[0])
+        return json.dumps({"reasoning": "ok", "evidence_id": quoted, "source_value": "", "claimed_value": "", "verdict": "supported"})
+
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="a.txt", data=source)
+        verdict = lambda year: EP.verify_claim(
+            s, f"The building site keeps the safety coordination papers of legislative decree no. 81/{year}.", llm_call=model)
+        assert verdict(2006)["verdict"] == "COVERAGE_UNKNOWN" and verdict(2006)["stage"] == "defender_falsified_alarm"
+        assert F._unseen_act("decree no. 81/2006", "decree no. 81/2008") and not F._unseen_act("decree no. 81/2006", "no act here")

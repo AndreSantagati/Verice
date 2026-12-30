@@ -54,9 +54,11 @@ penalising, what is too slow to use (today below 8 tokens per second).
 - Linking requirements between documents: 64% of Gemini. Code from scratch on multi-file tasks: 5 and 3 tests of 99 against
   99 for Gemini (`gemma4:e4b`, 7 December). Both below the bar.
 - Checking documents against Opus 5.6, 360 sentences on 10 public documents already used in earlier tests: Opus 100% right.
-  `qwen3.5:9b` in Verice 85% right and 2% wrong but certain, one sentence at a time; 84% and 3%, four at a time, with a wait
-  of 57 seconds per document against 11. The same model alone: 52% and 8%. Quality is on the edge of
-  the bar, confident errors are above it at four at a time, time is within the limits.
+  `qwen3.5:9b` in Verice 88% right and 2.5% wrong but certain, one sentence at a time (125 seconds per document); 88% and
+  2.8%, four at a time (64 seconds). The same model alone: 52% and 8%. Quality and time meet the bar, confident errors are
+  just above it. Checking four together does not cause them: 8 of the 9 and 10 errors are the same sentences.
+- Tried on the same sentences and dropped: one-sentence reasoning (errors from 4 to 10 on 4 documents), approval at a glance
+  when the model is sure (6 wrong approvals in 51 at 90%), no presence penalty, word guessing in llama.cpp (at most 8% faster).
 - Scanner: 20 of 20 problems on 8 invented cases. On 44 real Python packages it raised 690 alarms, 454 of them from one
   mistake (a module named `requirements.py` read as a list of dependencies); after the fixes, 223. How many of the
   remaining ones matter, and how many real flaws it misses, is not measured.

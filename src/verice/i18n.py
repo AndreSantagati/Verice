@@ -74,6 +74,7 @@ PROMPTS: dict[str, dict[str, str]] = {
             "Return ONLY the requested JSON object."
         ),
         "defender_doubt": "To check: one reading found a conflict here, the next one did not.",
+        "unreadable_answer": "To check: the model did not finish its answer.",
         "other_value_doubt": "To check: the source gives another value for this, even if the two can be compatible.",
     },
     "it": {
@@ -127,6 +128,7 @@ PROMPTS: dict[str, dict[str, str]] = {
             "Rispondi SOLO con l'oggetto JSON richiesto."
         ),
         "defender_doubt": "Da controllare: una lettura ha trovato un conflitto, quella dopo no.",
+        "unreadable_answer": "Da controllare: il modello non ha finito la risposta.",
         "other_value_doubt": "Da controllare: qui la fonte dà un altro valore, anche se i due possono essere compatibili.",
     },
 }

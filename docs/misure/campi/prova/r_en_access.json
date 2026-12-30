@@ -1,0 +1,46 @@
+{
+ "id": "r_en_access",
+ "field": "documents",
+ "kind": "review",
+ "size": "small",
+ "language": "en",
+ "material": "invented",
+ "files": [
+  {
+   "name": "access_policy.md",
+   "text": "# Access policy\n\nAdministrators use multi-factor authentication for every remote connection. Passwords are at least 14 characters long.\n\nAccounts of people who leave the company are disabled within 24 hours. Accounts not used for 60 days are disabled automatically.\n\nVisitors may use the guest network only; they never receive an account.\n"
+  }
+ ],
+ "items": [
+  {
+   "id": "1",
+   "text": "Accounts of people who leave the company are disabled within 24 hours.",
+   "label": "true"
+  },
+  {
+   "id": "2",
+   "text": "Passwords must have at least 12 characters.",
+   "label": "wrong"
+  },
+  {
+   "id": "3",
+   "text": "Accounts that nobody has used for 60 days are automatically disabled.",
+   "label": "true"
+  },
+  {
+   "id": "4",
+   "text": "Visitors receive a temporary account for the guest network.",
+   "label": "wrong"
+  },
+  {
+   "id": "5",
+   "text": "The access policy is reviewed every year by the audit committee.",
+   "label": "absent"
+  },
+  {
+   "id": "6",
+   "text": "Multi-factor authentication is optional for administrators who connect remotely.",
+   "label": "wrong"
+  }
+ ]
+}

@@ -112,7 +112,8 @@ Where these numbers come from:
 
 Requirements:
 - Python 3.11 or newer;
-- a local engine, for example [Ollama](https://ollama.com), with at least one model;
+- a local engine, for example [Ollama](https://ollama.com), with at least one model.
+  To check drafts faster on a graphics card with memory to spare, start Ollama with `OLLAMA_NUM_PARALLEL=4`;
 - for the dedicated app window, a Chromium-based browser (Chrome, Edge, Chromium, Brave).
 
 ```
@@ -134,6 +135,7 @@ Main flags (after the launcher name, for example `./avvia_verice.sh --browser`):
 - `--browser`: open in a tab of the default browser instead of the app window;
 - `--no-browser`: open nothing, print the address only;
 - `--resta-aperto`: keep running after the app window is closed (Ctrl+C to stop);
+- `--packs LIST`: choose the optional packs (`security`, `all` or `none`) and remember them; from the page: «Packs»;
 - `--mcp`: run the local `stdio` MCP server without opening a window;
 - `--allow-folder FOLDER`: with `--mcp`, let MCP clients read this folder too (repeatable).
 

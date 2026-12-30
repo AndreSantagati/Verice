@@ -114,7 +114,8 @@ Da dove vengono questi numeri:
 
 Requisiti:
 - Python 3.11 o più recente;
-- un motore locale, per esempio [Ollama](https://ollama.com), con almeno un modello;
+- un motore locale, per esempio [Ollama](https://ollama.com), con almeno un modello.
+  Per controllare più in fretta le bozze, se la scheda grafica ha memoria libera, avvia Ollama con `OLLAMA_NUM_PARALLEL=4`;
 - per la finestra dedicata, un browser Chromium (Chrome, Edge, Chromium, Brave).
 
 ```
@@ -137,6 +138,7 @@ Flag principali (dopo il nome del lanciatore, per esempio `./avvia_verice.sh --b
 - `--no-browser`: non apre nulla, stampa solo l'indirizzo;
 - `--resta-aperto`: resta acceso anche dopo la chiusura della finestra dedicata (Ctrl+C per
   fermarlo);
+- `--packs ELENCO`: sceglie i pacchetti facoltativi (`security`, `all` o `none`) e se lo ricorda; dalla pagina: «Pacchetti»;
 - `--mcp`: avvia il server MCP locale su `stdio` senza aprire finestre;
 - `--allow-folder CARTELLA`: con `--mcp`, permette ai client MCP di leggere anche questa cartella
   (ripetibile).

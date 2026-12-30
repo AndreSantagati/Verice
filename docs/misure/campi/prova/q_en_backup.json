@@ -1,0 +1,84 @@
+{
+ "id": "q_en_backup",
+ "field": "documents",
+ "kind": "question",
+ "size": "small",
+ "language": "en",
+ "material": "invented",
+ "files": [
+  {
+   "name": "backup_policy_rev1.md",
+   "text": "# Backup policy, Rev 1 (2024-02-01)\n\nFull backups of the order database run every 7 days. Copies are kept for 30 days.\n"
+  },
+  {
+   "name": "backup_policy_rev2.md",
+   "text": "# Backup policy, Rev 2 (2026-03-10)\n\nThis revision replaces Rev 1.\n\nFull backups of the order database run every day at 02:00. Copies are kept for 90 days in the Lisbon site.\n\nA restore test is carried out every 6 months by the operations team. The security team receives the outcome within 5 working days.\n\n| System | Maximum downtime | Owner |\n|---|---|---|\n| Orders | 4 hours | Operations |\n| Payroll | 2 days | Finance |\n| Website | 8 hours | Marketing |\n"
+  },
+  {
+   "name": "waivers.md",
+   "text": "# Waivers in force\n\nW-07: for the payroll system the restore test is carried out once a year, until 31 December 2027. Approved by the head of finance.\n"
+  }
+ ],
+ "items": [
+  {
+   "id": "1",
+   "question": "For how many days are the copies of the order database kept today?",
+   "accept": [
+    "90"
+   ],
+   "reject": [
+    "30"
+   ]
+  },
+  {
+   "id": "2",
+   "question": "What is the maximum downtime allowed for the website?",
+   "accept": [
+    "8 hours",
+    "eight hours",
+    "8h"
+   ],
+   "reject": [
+    "4 hours",
+    "2 days"
+   ]
+  },
+  {
+   "id": "3",
+   "question": "How often is the restore test of the payroll system carried out in 2026?",
+   "accept": [
+    "once a year",
+    "yearly",
+    "annually",
+    "every year",
+    "every 12 months",
+    "once per year",
+    "annual"
+   ],
+   "reject": [
+    "6 months"
+   ]
+  },
+  {
+   "id": "4",
+   "question": "Which encryption algorithm protects the copies?",
+   "accept": []
+  },
+  {
+   "id": "5",
+   "question": "Who receives the outcome of the restore test?",
+   "accept": [
+    "security team",
+    "security"
+   ],
+   "reject": [
+    "marketing"
+   ]
+  },
+  {
+   "id": "6",
+   "question": "What is the maximum downtime allowed for the email system?",
+   "accept": []
+  }
+ ]
+}

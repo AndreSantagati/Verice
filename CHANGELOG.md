@@ -30,13 +30,19 @@
 - With Ollama, the Chat of a Project reads the most relevant documents whole when they fit and the computer is fast enough, instead of only some passages.
 - With a local model, the draft audit checks every statement, not only the ones with a number or an obligation, and reads the documents the draft is about whole when they fit.
 - In the draft audit, a sentence on which the model's two readings disagree (the first finds a conflict, the second withdraws it) is now left to check instead of being marked as verified. On older test data most of these approvals were wrong; a [blind test](docs/misure/prova_cieca_v03.md) on 240 sentences was inconclusive (4 of 9 wrong approvals stopped, 3 of 82 true ones).
+- In the draft audit, a sentence with another value than the source ("at least 12 characters" where it says 14) is no longer verified because the source satisfies it too: it is flagged, or left to check.
+- The same holds for the number and year of an act ("decree 81/2006" where the source cites 81/2008).
+- The draft audit checks up to four sentences together. It is faster only if the engine serves several requests at once (Ollama with `OLLAMA_NUM_PARALLEL=4`, which takes more graphics memory).
+- An uploaded PDF has its tables read once instead of twice, and its sources are stored with fewer waits for the disk: on ten public documents, preparing the sources went from 164 to 19 seconds in all, with identical content.
+- Vulnerability Scanner: a Python module named `requirements.py` is no longer read as a list of dependencies; colours, invented addresses and fields that contain their own name are no longer reported as passwords; generic passwords in a Python docstring are reported with low severity.
 - In documents too long to read whole, passages are searched with all the words of a sentence instead of the first 14, and in the draft audit each one reaches the model with the text just before and after it ([measured](docs/misure/prova_cieca_v03.md)).
 - The Chat answers in the language of the question (English, Italian, French, Spanish or German) even when the documents are in another one.
 - In a Project too long to read whole, the Chat finds passages written in another language than the question, and looks in each document when a question compares several: the local model first picks the words to search for, with one short extra call made only in these cases.
 - When the Chat has read only some passages of the documents a question is about, the model is told so and asked to say that it did not find something, instead of stating that the document does not contain it.
 
 ### Scope Focus & Archived Experimental Packs
-- Enabled GRC Risk Report and Vulnerability Scanner out of the box without `"Pacchetti"` gating, and disabled host-side generated-code execution during model calibration.
+- Chat, Projects and Documents are always on; the Security pack (Vulnerability Scanner) is optional. It stays on until the user chooses: at the first start, from "Packs" or with `--packs`. Conversations of a pack that is off can still be read.
+- Disabled host-side generated-code execution during model calibration.
 - Archived the experimental `codice` (Programmer), `ai_pentester` and `pentester` plugins and legacy synthetic calibration/catalogue generators to focus on epistemic verification (preserved at git tag `v0.2.0`).
 
 ## v0.2.0

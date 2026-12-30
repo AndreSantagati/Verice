@@ -44,6 +44,7 @@ from .operators import (
     query_table_sql,
     verify_absence_against_coverage,
     whole_documents_for,
+    with_text_around,
 )
 from .schema import SCHEMA_VERSION, extract_canonical_quantities, infer_revision_info, normalize_entity_key
 from .store import EpistemicStore, SecretMasker, compute_ledger_fingerprint
@@ -87,4 +88,5 @@ __all__ = [
     "verify_absence_against_coverage",
     "verify_claim",
     "whole_documents_for",
+    "with_text_around",
 ]

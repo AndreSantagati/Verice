@@ -42,6 +42,7 @@ _FORBIDDEN_SQL_FUNCTIONS = frozenset({
     "edit",
 })
 _RE_TOKEN_WORDS = re.compile(r"[A-Za-z0-9À-ÖØ-öø-ÿ]{2,}(?:[-_.][A-Za-z0-9À-ÖØ-öø-ÿ]+)*")
+MAX_SEARCH_WORDS = 40          # a long sentence often has its number or its condition at the end
 EVIDENCE_LABEL_CHARS = 12      # «[E123]» and the line breaks around each span in a prompt
 _RE_CODE_TOKEN = re.compile(r"\b([A-Z]{2,8}[-_]\d{1,5}(?:[-_.][A-Za-z0-9]+)*)\b")
 _STOPWORDS = frozenset({
@@ -195,7 +196,7 @@ def _fts_match_expression(query: str) -> str:
             safe = re.sub(r'["*^():+-]', " ", tok).strip()
             if safe:
                 tokens.append(f'"{safe}"')
-    return " OR ".join(dict.fromkeys(tokens[:14]))
+    return " OR ".join(list(dict.fromkeys(tokens))[:MAX_SEARCH_WORDS])
 
 
 def follow_waivers_and_xrefs(
@@ -432,6 +433,41 @@ def lookup_entity(
         "xrefs": xrefs_out,
         "superseded_hits": superseded_hits,
     }
+
+
+def with_text_around(store: EpistemicStore, spans: list[dict], *, budget_chars: int, skip: set[str]) -> list[dict]:
+    """`spans` in their order, each prose one between the span before and the one after it in its document.
+
+    A PDF block is often half a sentence: the rest is in the next one. Rows of a table stay alone, and outside PDFs
+    so does what belongs to another section. The added spans are citable like the others and never those in `skip`;
+    one that would take the whole text past `budget_chars` is left out."""
+    left = budget_chars - sum(len(sp["verbatim_masked"]) for sp in spans)
+    seen = {sp["span_id"] for sp in spans} | set(skip)
+    before: dict[str, dict] = {}
+    after: dict[str, dict] = {}
+    for sp in spans:
+        if sp.get("span_kind") != "prose" or sp.get("table_id"):
+            continue
+        for side, compare, order in ((before, "<", "DESC"), (after, ">", "ASC")):
+            with store._lock:
+                row = store.db.execute(
+                    f"""
+                    SELECT s.*, d.filename, d.doc_type, d.revision_label, d.is_superseded, d.read_at
+                    FROM spans s JOIN documents d ON d.doc_id = s.doc_id
+                    WHERE s.doc_id = ? AND s.rowid {compare} (SELECT rowid FROM spans WHERE span_id = ?)
+                    ORDER BY s.rowid {order} LIMIT 1
+                    """,
+                    (sp["doc_id"], sp["span_id"]),
+                ).fetchone()
+            if (row is None or row["span_id"] in seen or row["span_kind"] != "prose" or row["table_id"]
+                    or len(row["verbatim_masked"]) > left):
+                continue
+            if row["doc_type"] != "pdf" and row["section_path"] != sp["section_path"]:
+                continue        # another section is another requirement; in a PDF the section is only a guess
+            side[sp["span_id"]] = dict(row)
+            seen.add(row["span_id"])
+            left -= len(row["verbatim_masked"])
+    return [x for sp in spans for x in (before.get(sp["span_id"]), sp, after.get(sp["span_id"])) if x is not None]
 
 
 def whole_documents_for(store: EpistemicStore, claims: list[str], budget_chars: int) -> list[dict]:

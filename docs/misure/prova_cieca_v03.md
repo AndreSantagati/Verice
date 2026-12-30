@@ -52,6 +52,30 @@ the model approves by mistake, without stopping too many true ones:
 
 For 15 of the 19 true sentences left to check, the model did not find the supporting passage.
 
+## After the test: long documents
+
+Five of the six documents are too long to be read whole, so the model received only the six best passages. Two causes
+of the missed passages were found and fixed:
+
+- the search used only the first 14 words of a sentence, and now uses all of them (up to 40);
+- a PDF passage is often half a sentence, and now comes with the text just before and after it.
+
+Without a model, the evidence given to it contains most of the source text for 168 of the 187 sentences that have one
+in these five documents; before, for 137. The same sentences were then checked again with `qwen3.5:9b`, with a rule fixed before the run:
+
+| 240 sentences | Before | After |
+|---|---:|---:|
+| True, verified (of 100) | 79 | 87 |
+| True, flagged as conflicts | 2 | 2 |
+| Wrong, flagged as conflicts (of 125) | 93 | 109 |
+| Wrong, verified | 5 | 3 |
+| Absent, verified (of 15) | 0 | 0 |
+
+This is **not** a blind result: the causes were found on these same sentences. It shows that nothing got worse here,
+not how large the gain is on other documents. Some answers did change for the worse: 5 true sentences went from
+verified to left to check, and 2 wrong ones from left to check to verified. The 40 sentences on the guide, which is
+read whole, were not run again because this change does not affect them.
+
 ## Limits
 
 - The three planned runs gave identical answers, so they count as one.

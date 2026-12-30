@@ -30,6 +30,8 @@ VERDICT_VERIFIED = "VERIFIED"
 VERDICT_CONFLICT = "CONFIRMED_CONFLICT"
 VERDICT_UNKNOWN = "COVERAGE_UNKNOWN"
 
+PASSAGES_CHARS = 8_000     # best passages plus the text around them: they must fit the smallest window (4,096 tokens)
+
 _NEGATIVE_MARKERS = re.compile(
     r"(?i)\b(?:not|never|no|none|disabled?|prohibited|forbidden|exempt(?:ed)?|waived|without|"
     r"non|mai|nessun[oa]?|disabilitat[oaie]|disattiv[oaie]|vietat[oaie]|proibit[oaie]|esent[ei]|senza)\b"
@@ -442,6 +444,7 @@ def verify_claim(
         **retrieved,
         "spans": others,
         "xrefs": [x for x in retrieved["xrefs"] if x["linked_span_id"] not in dismissed_ids],
+        "dismissed": dismissed_ids,
     }
     res = _verify_on_evidence(store, claim_text, rest, llm_call=llm_call, locale=locale, top_k=top_k,
                               documents=unread)
@@ -532,7 +535,10 @@ def _verify_on_evidence(
         doc_lines.append(f"[{eid}] {sp['verbatim_masked']}")
     read = {sp["span_id"] for sp in documents}
     ev_lines: list[str] = []
-    for sp in active_spans[:top_k]:
+    passages = active_spans[:top_k]
+    if not documents:
+        passages = OP.with_text_around(store, passages, budget_chars=PASSAGES_CHARS, skip=retrieved.get("dismissed") or set())
+    for sp in passages:
         if sp["span_id"] in read:
             continue
         eid = f"E{len(ev_catalog) + 1}"

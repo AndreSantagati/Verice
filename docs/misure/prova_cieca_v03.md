@@ -76,11 +76,39 @@ not how large the gain is on other documents. Some answers did change for the wo
 verified to left to check, and 2 wrong ones from left to check to verified. The 40 sentences on the guide, which is
 read whole, were not run again because this change does not affect them.
 
+## Second blind test: long documents
+
+Run on 2026-12-30 on documents never used before, to see whether the gain above holds. **Result: confirmed**, by a rule
+fixed before the documents were downloaded and the sentences written.
+
+- Compared: the code before the change (`32ce376`) and after it (`c9e2312`), with `qwen3.5:9b` at temperature 0.
+- 360 sentences, 36 for each of ten public documents (40 to 225 pages, five in English and five in Italian), all too long
+  to be read whole.
+- The pages were drawn at random. One Gemini model wrote the sentences without knowing what had changed; the quote behind
+  each true or wrong one had to be in the document word for word; a second Gemini model labelled each one again, and
+  those on which the two disagreed were dropped. The labels stayed closed until both runs were over.
+
+| 360 sentences | Before | After |
+|---|---:|---:|
+| True, verified (of 200) | 143 | 182 |
+| True, flagged as conflicts | 1 | 1 |
+| Wrong, flagged as conflicts (of 140) | 98 | 116 |
+| Wrong, verified | 7 | 8 |
+| Absent, verified (of 20) | 0 | 0 |
+
+44 true sentences were gained and 5 lost (exact one-sided p < 0.001). More true sentences were verified in nine documents
+out of ten; in the tenth, Berkshire Hathaway's annual report, they went from 18 to 17.
+
+**What did not improve:** wrong sentences verified. Five are new and four are gone. Most of the eight differ from the
+source in one detail (a ministry, the year of a decree, the number of an article) that the model does not notice even with
+the right passage in front of it. Four of them are in the insurance document, where there was one before.
+
 ## Limits
 
 - The three planned runs gave identical answers, so they count as one.
 - The 19 sentences that decide the table of the two checks were compared with the documents by an AI assistant, which
   found no clearly wrong label. The other labels were not checked, and no person labelled a sample.
-- One model on one computer. More than half of the sentences were wrong on purpose: real drafts contain fewer
-  errors, so these shares do not carry over to them.
+- One model on one computer. More than half of the sentences of the first test, and 39% of the second, were wrong on
+  purpose: real drafts contain fewer errors, so these shares do not carry over to them.
+- In the second test both labels come from Gemini models, which can share the same mistake. The Chat was not measured.
 - These sentences have now been seen: a later change measured on them is no longer a blind test.

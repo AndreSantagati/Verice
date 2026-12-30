@@ -737,8 +737,46 @@ def test_catalogo_online_spento_di_default_solo_in_avanzata_senza_rete_ne_gergo(
                               impostazioni: await api("/api/impostazioni") });
     })()"""))
     assert esito == {"ricerca": False, "impostazioni": {
-        "locale": "it", "aggiornamenti_catalogo_attivi": False, "ocr_locale_attivo": False}}
+        "locale": "it", "aggiornamenti_catalogo_attivi": False, "ocr_locale_attivo": False,
+        "pacchetto_sicurezza_attivo": True, "pacchetti_scelti": False}}
     pagina.valuta("impostaAvanzata(false)")
+    assert errori == [], errori
+
+
+def test_pacchetti_scelta_al_primo_avvio_spegnere_riaccendere_e_due_lingue(pagina):
+    errori = _ricarica_con_errori(pagina)
+    esito = json.loads(pagina.valuta(ASPETTA_JS + """(async () => {
+      const avviso = $("#avviso-pacchetti"), dlg = $("#pacchetti"), fuori = {};
+      const strumenti = () => stato.vestiti.map((v) => v.id).join();
+      await aspetta(() => !avviso.hidden);
+      fuori.bloccata = !!document.querySelector("dialog[open]");
+      const vecchia = await api("/api/conversazioni", { method: "POST", body: JSON.stringify({ modo: "vuln_scanner" }) });
+      for (const lingua of ["it", "en"]) {
+        await VericeI18n.setLocale(lingua);
+        fuori[lingua] = [$("#pacchetti-btn").textContent, ...[...avviso.querySelectorAll("button")].map((b) => b.textContent)];
+      }
+      avviso.querySelector("button").click();
+      await aspetta(() => dlg.open);
+      fuori.testo = dlg.textContent.includes("Vulnerability Scanner") && !/pack_|packs_/.test(dlg.textContent);
+      dlg.querySelector('[data-pacchetto="sicurezza"]').click();
+      await aspetta(() => !stato.vestiti.some((v) => v.id === "vuln_scanner") && avviso.hidden);
+      fuori.spento = strumenti();
+      dlg.close();
+      stato.conv = await api("/api/conversazioni/" + vecchia.id); impostaModo("vuln_scanner");
+      const accendi = $("#avviso-vestito button");
+      fuori.sola = $("#avviso-vestito").textContent;
+      accendi.click();
+      await aspetta(() => stato.vestiti.some((v) => v.id === "vuln_scanner"));
+      fuori.acceso = strumenti(); fuori.libera = !convSpenta();
+      return JSON.stringify(fuori);
+    })()"""))
+    assert esito["bloccata"] is False and esito["testo"] is True and esito["libera"] is True
+    assert esito["it"] == ["Pacchetti", "Scegli i pacchetti", "Tieni tutto acceso"]
+    assert esito["en"] == ["Packs", "Choose packs", "Keep everything on"]
+    assert "vuln_scanner" not in esito["spento"] and "vuln_scanner" in esito["acceso"]
+    assert "Vulnerability Scanner" in esito["sola"] and "Security" in esito["sola"]
+    for larghezza in (1280, 900, 520):
+        assert _misura(pagina, larghezza) == {"trabocco": False, "fuori": []}, larghezza
     assert errori == [], errori
 
 

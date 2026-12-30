@@ -343,6 +343,23 @@ def ferma_server(server, motivo: str, stampa=print) -> None:
     server.should_exit = True
 
 
+NOMI_PACCHETTI = {"security": "sicurezza"}          # English names accepted by --packs
+
+
+def pacchetti_da_opzione(testo: str) -> set[str]:
+    """«security», «all» or «none», also comma-separated: the ids of the optional packs to switch on."""
+    from .vestiti import PACCHETTI_OPZIONALI
+
+    voci = {NOMI_PACCHETTI.get(v, v) for v in (x.strip().lower() for x in testo.split(",")) if v}
+    if voci == {"all"}:
+        return set(PACCHETTI_OPZIONALI)
+    if voci == {"none"}:
+        return set()
+    if not voci or voci - set(PACCHETTI_OPZIONALI):
+        raise argparse.ArgumentTypeError(f"choose all, none or: {', '.join(NOMI_PACCHETTI)}")
+    return voci
+
+
 def main(argv=None):
     from . import mcp_server
 
@@ -357,16 +374,23 @@ def main(argv=None):
                           help="non aprire nulla: stampa solo l'indirizzo")
     a.add_argument("--resta-aperto", action="store_true",
                    help="resta acceso anche dopo la chiusura della finestra dedicata (Ctrl+C per fermare)")
+    a.add_argument("--packs", type=pacchetti_da_opzione, metavar="LIST",
+                   help="choose the optional packs and remember them: security, all or none")
     mcp_server.add_allow_folder_option(a)
     args = a.parse_args(argv)
     if args.allow_folder and not args.mcp:
         a.error("--allow-folder needs --mcp")
+    if args.packs is not None and args.mcp:
+        a.error("--packs cannot be used with --mcp")
     if args.mcp:
         return mcp_server.run_stdio_server(allowed_folders=args.allow_folder)
     porta = porta_libera(args.porta)
     url = f"http://{HOST}:{porta}"
     print(f"Verice su {url}  (Ctrl+C per fermare)")
     app = crea_app()
+    if args.packs is not None:
+        from .vestiti import PACCHETTI_OPZIONALI
+        app.state.impostazioni.scegli_pacchetti(args.packs, PACCHETTI_OPZIONALI)
     server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=porta, log_level="warning"))
     if not args.non_aprire:
         kw = {}

@@ -296,7 +296,8 @@ def _app(tmp_path, rete=None, installati=None, hw=None):
     return TestClient(app, base_url="http://127.0.0.1:7870", headers={"X-Verice": "1"}), rete.richieste
 
 
-TUTTE_SPENTE = {"aggiornamenti_catalogo_attivi": False, "locale": "en", "ocr_locale_attivo": False}
+TUTTE_SPENTE = {"aggiornamenti_catalogo_attivi": False, "locale": "en", "ocr_locale_attivo": False,
+                "pacchetto_sicurezza_attivo": True, "pacchetti_scelti": False}
 
 
 def test_opt_in_spento_di_default(tmp_path):

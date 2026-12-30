@@ -68,9 +68,10 @@ NUM_CTX_MIN, NUM_CTX_MAX = 2048, 131072
 CATEGORIA_DEFAULT = "Altro"
 CATEGORIA_CHAT = "Generale"
 MAX_CATEGORIA = 24
-# All built-in v0.3 tools (Documents/GRC & Security Evidence) are active out of the box.
+# Packs: «documenti» is always on; the optional ones follow `pacchetto_<id>_attivo` in the settings, chosen at the
+# first start, with `--packs` or from «Pacchetti». Every optional pack needs its key in impostazioni.PREDEFINITE.
 PACCHETTI = {"documenti": "Documenti", "sicurezza": "Sicurezza"}
-PACCHETTI_OPZIONALI = ()
+PACCHETTI_OPZIONALI = ("sicurezza",)
 MAX_BYTE_MANIFEST = 64 * 1024
 # Scelte per messaggio dichiarate nel manifest (selettori compatti accanto all'invio).
 MAX_OPZIONI_MESSAGGIO = 4

@@ -190,6 +190,7 @@ def crea_app(cartella: Path | None = None, scopri_motori=scopri, docker=None, op
 
     app.state.sessione = sessione
     app.state.registro = registro
+    app.state.impostazioni = impostazioni
     app.state.memoria = memoria
     app.state.sottofondo = ctx.sottofondo
     app.state.download = ctx.download

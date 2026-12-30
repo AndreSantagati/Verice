@@ -3,7 +3,9 @@
 Defaults:
 - `locale`: `"en"` (`"en"` or `"it"` supported);
 - `aggiornamenti_catalogo_attivi`: `False` (opt-in online public catalog check);
-- `ocr_locale_attivo`: `False` (opt-in local OCR via Ollama Vision or Tesseract on scanned pages).
+- `ocr_locale_attivo`: `False` (opt-in local OCR via Ollama Vision or Tesseract on scanned pages);
+- `pacchetto_<id>_attivo`: one per optional pack, `True` until the user chooses, so nothing disappears unasked;
+- `pacchetti_scelti`: `False` until the user has chosen the packs (the page offers the choice).
 
 Missing, oversized, or malformed files safely fall back to defaults.
 """
@@ -23,6 +25,8 @@ PREDEFINITE = {
     "locale": DEFAULT_LOCALE,
     "aggiornamenti_catalogo_attivi": False,
     "ocr_locale_attivo": False,
+    "pacchetto_sicurezza_attivo": True,
+    "pacchetti_scelti": False,
 }
 _log = logging.getLogger(__name__)
 
@@ -87,5 +91,8 @@ class Impostazioni:
         return self.leggi()["ocr_locale_attivo"] is True
 
     def pacchetto_attivo(self, pacchetto: str) -> bool:
-        """All active built-in tools in v0.3 (Documents/GRC & Evidence/Vuln) are enabled by default."""
-        return True
+        return self.leggi().get(f"pacchetto_{pacchetto}_attivo") is True
+
+    def scegli_pacchetti(self, accesi: set[str], opzionali: tuple[str, ...]) -> dict:
+        """The whole choice at once (`--packs`): the optional packs not in `accesi` are switched off."""
+        return self.aggiorna({f"pacchetto_{p}_attivo": p in accesi for p in opzionali} | {"pacchetti_scelti": True})

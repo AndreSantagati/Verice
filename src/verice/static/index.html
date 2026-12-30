@@ -16,6 +16,7 @@
   <button id="nuova" data-i18n="new_conversation">＋ Nuova conversazione</button>
   <div id="elenco"></div>
   <div class="piede-barra">
+    <button type="button" id="pacchetti-btn" data-i18n="packs_btn" aria-haspopup="dialog">Pacchetti</button>
     <div class="lingua-riga">
       <div class="tema lingua-switch" id="lang-switch" role="group" aria-label="Language">
         <button type="button" data-lang="en" aria-pressed="true" title="English">EN</button>
@@ -47,6 +48,7 @@
     <label class="interruttore" title="Mostra la scelta manuale del modello e i dettagli del computer"><input type="checkbox" id="avanzata"> <span id="avanzata-lbl"><span class="lungo">Modalità </span>avanzata</span></label>
   </header>
   <div id="computer" class="avanzato"></div>
+  <div id="avviso-pacchetti" role="status" hidden></div>
   <div id="avviso-vestito"></div>
   <div id="avviso-modello"></div>
   <section id="guida" aria-label="Guida" hidden></section>
@@ -71,6 +73,7 @@
 </main>
 <aside id="inspector-pane" aria-label="Source & Evidence Inspector" hidden></aside>
 <dialog id="progetto-dialogo" aria-labelledby="pd-titolo"></dialog>
+<dialog id="pacchetti" aria-labelledby="pacchetti-titolo"></dialog>
 <dialog id="gestione" aria-labelledby="gestione-titolo"></dialog>
 <dialog id="conferma" aria-labelledby="conferma-titolo" aria-describedby="conferma-testo"></dialog>
 <div id="notifica" role="status" aria-live="polite" hidden></div>

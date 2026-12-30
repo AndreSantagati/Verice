@@ -104,6 +104,8 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
 
     @router.patch("/api/impostazioni")
     def cambia_impostazioni(corpo: dict):
+        if any(f"pacchetto_{p}_attivo" in corpo for p in V.PACCHETTI_OPZIONALI):
+            corpo = {**corpo, "pacchetti_scelti": True}
         try:
             return ctx.impostazioni.aggiorna(corpo)
         except ValueError as e:

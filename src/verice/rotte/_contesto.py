@@ -196,7 +196,10 @@ class ContestoApp:
                            for c in (v.manifest["compito_hardware"], v.manifest.get("modello_secondario")) if c}
 
     def avviso_pacchetti(self) -> dict | None:
-        return None
+        """The packs to offer at the first start; None once the user has chosen."""
+        if self.impostazioni.leggi()["pacchetti_scelti"]:
+            return None
+        return {"pacchetti": list(V.PACCHETTI_OPZIONALI)}
 
     def con_codice(self) -> bool:
         """Calibration never executes LLM-generated code on the host in v0.3."""

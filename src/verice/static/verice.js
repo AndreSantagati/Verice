@@ -37,7 +37,7 @@ const stato = { motori: [], vestiti: [CHAT], spenti: [], avvisoPacchetti: null, 
 let aprendoProgetto = false;
 // Gli strumenti dei pacchetti spenti (/api/vestiti, «spenti») non si vedono da nessuna parte, tranne dove una
 // conversazione vecchia li nomina: lì servono il nome vero e il pacchetto da accendere.
-const PACCHETTI = { sviluppo: "Sviluppo", sicurezza: "Sicurezza" };
+const tr = (chiave) => (window.VericeI18n ? window.VericeI18n.t(chiave) : chiave);
 const spento = (modo) => stato.spenti.find((v) => v.id === (stato.alias[modo] || modo)) || null;
 // Una conversazione nata con uno strumento spento è in sola lettura, qualunque strumento si scelga.
 const convSpenta = () => (stato.conv ? spento(stato.conv.modo) : null);
@@ -167,7 +167,60 @@ function sincronizzaIspettore() {
   const pid = stato.progettoAttivo || (stato.conv && stato.conv.progetto_id) || null;
   window.VericeInspector.setProject(pid);
 }
-function disegnaAvvisoPacchetti() {}
+
+// ── Pacchetti: gli strumenti facoltativi, scelti al primo avvio e cambiabili quando si vuole ──
+async function impostaPacchetti(scelte) {
+  const corpo = Object.fromEntries(Object.entries(scelte).map(([id, acceso]) => [`pacchetto_${id}_attivo`, acceso]));
+  try { await api("/api/impostazioni", { method: "PATCH", body: JSON.stringify(corpo) }); }
+  catch (e) { notifica(tr("packs_error") + " " + e.message, "errore"); return false; }
+  stato.opzioni = {}; $("#selezione").dataset.vestito = "";
+  try {
+    await Promise.all([caricaStato(), caricaVestiti()]);
+    await caricaElenco();
+  } catch (e) { notifica("Pagina non aggiornata: " + e.message, "errore"); }
+  return true;
+}
+async function apriPacchetti() {
+  let valori;
+  try { valori = await api("/api/impostazioni"); } catch (e) { notifica(tr("packs_error") + " " + e.message, "errore"); return; }
+  const dlg = $("#pacchetti"); dlg.innerHTML = "";
+  const box = nodo("div", "gestione-box"), testa = nodo("div", "gestione-testa"), titolo = nodo("h2", "", tr("packs_title"));
+  titolo.id = "pacchetti-titolo";
+  const chiudi = nodo("button", "chiudi-dialogo", "×"); chiudi.type = "button"; chiudi.setAttribute("aria-label", tr("close"));
+  chiudi.onclick = () => dlg.close();
+  testa.append(titolo, chiudi);
+  box.append(testa, nodo("p", "gestione-nota", tr("packs_intro")));
+  for (const chiave of Object.keys(valori).filter((k) => /^pacchetto_.+_attivo$/.test(k))) {
+    const id = chiave.slice("pacchetto_".length, -"_attivo".length);
+    const nomi = [...stato.vestiti, ...stato.spenti].filter((v) => v.pacchetto === id).map((v) => v.nome).join(", ");
+    const riga = nodo("div", "pacchetto"), etichetta = nodo("label", "interruttore"), casella = nodo("input");
+    const testo = nodo("p", "", (nomi ? nomi + ": " : "") + tr(`pack_${id}_desc`));
+    casella.type = "checkbox"; casella.dataset.pacchetto = id; casella.checked = valori[chiave] === true;
+    testo.id = `pacchetto-${id}`; casella.setAttribute("aria-describedby", testo.id);
+    casella.onchange = async () => {
+      const acceso = casella.checked;
+      casella.disabled = true;
+      if (!await impostaPacchetti({ [id]: acceso })) casella.checked = !acceso;
+      casella.disabled = false; casella.focus();
+    };
+    etichetta.append(casella, " " + tr(`pack_${id}`)); riga.append(etichetta, testo); box.append(riga);
+  }
+  dlg.append(box);
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
+  if (!dlg.open) dlg.showModal();
+}
+$("#pacchetti-btn").onclick = () => { impostaBarra(false); apriPacchetti(); };
+
+// Al primo avvio: resta finché l'utente non sceglie (il server se lo ricorda). Non blocca la pagina.
+function disegnaAvvisoPacchetti() {
+  const el = $("#avviso-pacchetti"), a = stato.avvisoPacchetti;
+  el.hidden = !a; el.innerHTML = "";
+  if (!a) return;
+  const riga = nodo("div", "riga-pacchetti");
+  riga.append(nodo("span", "", tr("packs_first")), bottone(tr("packs_choose"), apriPacchetti),
+    bottone(tr("packs_keep"), () => impostaPacchetti(Object.fromEntries(a.pacchetti.map((p) => [p, true]))), true));
+  el.appendChild(riga);
+}
 
 function usabile(v) {
   return v.stato === "pronto" || v.stato === "limitato" || (v.stato === "sotto_fascia" && stato.avanzata);
@@ -250,7 +303,8 @@ function impostaModo(modo) {
   const av = $("#avviso-vestito"); av.innerHTML = "";
   if (sola) {
     const riga = nodo("div", "riga-pacchetti");
-    riga.append(nodo("span", "", `Sola lettura: questa conversazione appartiene allo strumento archiviato «${sola.nome}».`));
+    riga.append(nodo("span", "", `«${sola.nome}». ${tr("packs_readonly")} ${tr(`pack_${sola.pacchetto}`)}.`),
+      bottone(tr("packs_turn_on"), () => impostaPacchetti({ [sola.pacchetto]: true })));
     av.appendChild(riga);
   }
   if (v.stato !== "pronto" && v.motivo) {
@@ -558,7 +612,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   chiudiMenuSposta();
   const dlg = $("#progetto-dialogo");
-  if ((dlg && dlg.open) || $("#conferma").open || $("#gestione").open) return;
+  if ((dlg && dlg.open) || $("#conferma").open || $("#gestione").open || $("#pacchetti").open) return;
   if (window.VericeInspector && window.VericeInspector.isOpen()) { window.VericeInspector.close(); return; }
   if (stato.guidaAperta) { stato.guidaAperta = false; disegnaGuida(); $("#guida-btn").focus(); }
   if (document.body.classList.contains("barra-aperta")) { impostaBarra(false); $("#barra-btn").focus(); }
@@ -3238,7 +3292,9 @@ if (window.VericeI18n) {
     onChange: () => {
       const v = vestito(stato.modo) || CHAT;
       if (!v.segnaposto) $("#testo").placeholder = window.VericeI18n.t("placeholder_chat", SEGNAPOSTO);
-      aggiornaInvia();
+      aggiornaInvia(); disegnaAvvisoPacchetti();
+      if ($("#pacchetti").open) apriPacchetti();
+      if (convSpenta()) impostaModo(stato.modo);
     },
   });
 }

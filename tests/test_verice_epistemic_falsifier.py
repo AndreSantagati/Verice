@@ -1,9 +1,11 @@
 """Tests for Verice v0.3 3-Stage Falsification Engine (Human Ledger -> Invariant Judge -> Prosecutor/Defender)."""
 import json
 
+import httpx
 import pytest
 
 from verice import epistemic as EP
+from verice import motori
 from verice.epistemic import falsifier as F
 
 
@@ -233,7 +235,7 @@ def test_an_answer_cut_halfway_never_becomes_a_verdict():
         a = EP.verify_claim(s, claim, llm_call=lambda m, sc: cut)
         b = EP.verify_claim(s, claim, llm_call=lambda m, sc: cut if "ruling" in sc["properties"] else first, locale="it")
     assert (a["verdict"], a["stage"]) == ("COVERAGE_UNKNOWN", "prosecutor_unreadable") and "did not finish" in a["reasoning"]
-    assert (b["verdict"], b["stage"]) == ("COVERAGE_UNKNOWN", "defender_insufficient") and "non ha finito" in b["reasoning"]
+    assert (b["verdict"], b["stage"]) == ("COVERAGE_UNKNOWN", "defender_unreadable") and "non ha finito" in b["reasoning"]
 
 
 @pytest.mark.parametrize("sentence", [
@@ -274,3 +276,108 @@ def test_an_act_absent_from_everything_the_model_read_is_not_approved():
             s, f"The building site keeps the safety coordination papers of legislative decree no. 81/{year}.", llm_call=model)
         assert verdict(2006)["verdict"] == "COVERAGE_UNKNOWN" and verdict(2006)["stage"] == "defender_falsified_alarm"
         assert F._unseen_act("decree no. 81/2006", "decree no. 81/2008") and not F._unseen_act("decree no. 81/2006", "no act here")
+
+
+def _server(kind, lines, status=200):
+    """The real client code against a simulated engine that answers with these lines."""
+    engine = motori.Motore(kind, kind, "http://127.0.0.1:11434", ["m"])
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(status, text="\n".join(lines) + "\n")))
+
+    def call(msgs, schema):
+        with_text = motori.chat_stream(engine, "m", msgs, schema=schema, client=client)
+        return "".join(e["testo"] for e in with_text if e["tipo"] == "testo")
+    return call
+
+
+# As Ollama answers when a model repeats itself without end (seen with gemma4:26b)
+STUCK = {
+    "ollama": ['{"message": {"content": "{\\"reasoning\\": \\"the the the"}, "done": false}',
+               '{"error": "prediction aborted, token repeat limit reached"}'],
+    "openai": ['data: {"choices": [{"delta": {"content": "the the the"}}]}', "",
+               'data: {"error": {"message": "prediction aborted, token repeat limit reached"}}', ""]}
+
+
+@pytest.mark.parametrize("kind", ["ollama", "openai"])
+@pytest.mark.parametrize("step", ["first reading", "second reading"])
+def test_an_answer_the_engine_breaks_off_leaves_only_its_own_sentence_to_check(kind, step):
+    source = (b"The keys of the northern office are held by the local keeper.\n\n"
+              b"The southern warehouse is inspected by the fire brigade every spring.\n\n"
+              b"The visitors of the museum leave their bags in the cloakroom.")
+    draft = ("The northern office has its keys held by the night guard. "
+             "The fire brigade inspects the southern warehouse every spring. "
+             "Bags are left in the cloakroom by the visitors of the museum.")
+    stuck = _server(kind, STUCK[kind])
+
+    def model(msgs, schema):
+        second, keys = "ruling" in schema["properties"], "night guard" in msgs[-1]["content"]
+        if keys and second == (step == "second reading"):
+            return stuck(msgs, schema)
+        return json.dumps({"reasoning": "ok", "evidence_id": "E1", "source_value": "local keeper" if keys else "",
+                           "claimed_value": "", "verdict": "contradicted" if keys else "supported"})
+
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="a.txt", data=source)
+        events = list(EP.audit_draft_stream(s, draft, llm_call=model))
+    verdicts = [e["item"] for e in events if e["type"] == "claim_verdict"]
+    assert [v["verdict"] for v in verdicts] == ["COVERAGE_UNKNOWN", "VERIFIED", "VERIFIED"]
+    assert "did not finish" in verdicts[0]["reasoning"]
+    assert events[-1]["type"] == "complete" and events[-1]["summary"]["claims_unchecked"] == 0
+
+
+@pytest.mark.parametrize("kind", ["ollama", "openai"])
+def test_an_engine_that_refuses_the_request_is_an_error_not_a_sentence_to_check(kind):
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="a.txt", data=b"The keys of the northern office are held by the local keeper.")
+        with pytest.raises(RuntimeError, match="HTTP 500"):
+            EP.verify_claim(s, "The northern office has its keys held by the night guard.",
+                            llm_call=_server(kind, ["model failed to load"], status=500))
+
+
+LEADERS = (b"Business returns " + b". " * 40 + b"28 percent of all the returns filed.\n\n"
+           b"Signature of the taxpayer ____________________ on every return filed.")
+SUPPORTED = json.dumps({"reasoning": "ok", "evidence_id": "E1", "source_value": "", "claimed_value": "", "verdict": "supported"})
+
+
+def test_the_model_never_reads_long_rows_of_dots_but_the_source_keeps_them():
+    """A model that copies a row of dots from a table of the source may never stop."""
+    read = []
+
+    def model(msgs, schema):
+        read.append(msgs[-1]["content"])
+        return SUPPORTED
+
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="a.txt", data=LEADERS)
+        whole = EP.whole_documents_for(s, ["Business returns are 28 percent of all the returns filed."], 100_000)
+        assert whole
+        for documents in (None, whole):
+            v = EP.verify_claim(s, "Of all the returns filed, 28 percent are business returns.", llm_call=model, documents=documents)
+            assert v["verdict"] == "VERIFIED" and ". . . . . . . ." in v["evidence_verbatim"]
+    assert len(read) == 2 and all("Business returns ... 28 percent" in r and "____" not in r for r in read)
+
+
+@pytest.mark.parametrize("text", ["a | | | | | | | | b", "1,,,,,,,,2", "wait... then 3.14.15.92.65.35.89", "0000000000", "- a\n- b\n- c\n- d\n- e\n- f\n- g"])
+def test_shortening_rows_of_signs_does_not_touch_tables_numbers_or_lists(text):
+    assert F._short_rows(text) == text
+
+
+def test_an_answer_broken_off_is_asked_once_more():
+    calls = []
+
+    def model(msgs, schema):
+        calls.append(1)
+        if len(calls) == 1:
+            raise motori.RispostaInterrotta("Ollama: prediction aborted, token repeat limit reached")
+        return SUPPORTED
+
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="a.txt", data=LEADERS)
+        v = EP.verify_claim(s, "Of all the returns filed, 28 percent are business returns.", llm_call=model)
+        assert v["verdict"] == "VERIFIED" and len(calls) == 2
+        calls.clear()
+
+        def always(msgs, schema):
+            calls.append(1)
+            raise motori.RispostaInterrotta("again")
+        v = EP.verify_claim(s, "Of all the returns filed, 28 percent are business returns.", llm_call=always)
+        assert v["stage"] == "prosecutor_unreadable" and len(calls) == 2

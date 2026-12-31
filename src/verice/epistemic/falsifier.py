@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+import logging
 import re
 from typing import Any, Callable, Iterator
 
@@ -28,9 +29,13 @@ from . import schema as S
 from . import wording as W
 from .store import EpistemicStore, compute_ledger_fingerprint
 
+_log = logging.getLogger(__name__)
+
 VERDICT_VERIFIED = "VERIFIED"
 VERDICT_CONFLICT = "CONFIRMED_CONFLICT"
 VERDICT_UNKNOWN = "COVERAGE_UNKNOWN"
+# The model did not finish its answer: the source has not been read, whatever else is known about the claim
+UNREADABLE_STAGES = ("prosecutor_unreadable", "defender_unreadable")
 
 # Claims checked together with a model. An engine that serves one request at a time queues them, at no cost;
 # one that serves four (Ollama with OLLAMA_NUM_PARALLEL=4) took 2.4 s instead of 6.4 for four answers.
@@ -504,7 +509,9 @@ def verify_claim(
     }
     res = _verify_on_evidence(store, claim_text, rest, llm_call=llm_call, locale=locale, top_k=top_k,
                               documents=unread)
-    return still_open(res) if res["verdict"] == VERDICT_CONFLICT else from_ledger(*judged[0])
+    if res["verdict"] == VERDICT_CONFLICT or res["stage"] in UNREADABLE_STAGES:
+        return still_open(res)
+    return from_ledger(*judged[0])
 
 
 def _same_subject(claim_text: str, source: str) -> bool:
@@ -526,6 +533,27 @@ def _from_invariant(claim_text: str, inv: dict) -> dict:
         "defender_suppressed": False,
         "reasoning": inv["reasoning"],
     }
+
+
+# The dots that lead to a page number or a figure, the line of a signature: a model that copies them may never stop.
+# Not «|» and «,»: in a table a row of them is a row of empty cells.
+_RE_ROW_OF_SIGNS = re.compile(r"([.…·•_*=~—–-])(?:[ \t]*\1){5,}")
+
+
+def _short_rows(text: str) -> str:
+    return _RE_ROW_OF_SIGNS.sub(r"\1\1\1", text)
+
+
+def _answer(llm_call: Callable[[list[dict], dict], str], msgs: list[dict], schema: dict) -> str:
+    """The reply of the model. One that the engine breaks off (a model repeating itself) is asked once more, and if it
+    happens again it is empty: that sentence is left to check, the others go on. Any other error of the engine is raised."""
+    msgs = [{**m, "content": _short_rows(m["content"])} for m in msgs]
+    for _ in range(2):
+        try:
+            return llm_call(msgs, schema)
+        except motori.RispostaInterrotta as e:
+            _log.warning("answer broken off by the engine: %s", e)
+    return ""
 
 
 def _verify_on_evidence(
@@ -628,7 +656,7 @@ def _verify_on_evidence(
             ),
         },
     ]
-    pros_raw = llm_call(pros_msgs, pros_schema)
+    pros_raw = _answer(llm_call, pros_msgs, pros_schema)
     pros = motori.estrai_json(pros_raw, "verdict")
     if pros is None:
         return {
@@ -711,7 +739,7 @@ def _verify_on_evidence(
         {"role": "system", "content": i18n.prompt("defender_system", locale)},
         {"role": "user", "content": def_user},
     ]
-    def_raw = llm_call(def_msgs, DEFENDER_SCHEMA)
+    def_raw = _answer(llm_call, def_msgs, DEFENDER_SCHEMA)
     def_obj = motori.estrai_json(def_raw, "ruling") or {}
     # An answer cut halfway or unreadable confirms nothing
     ruling = str(def_obj.get("ruling") or "INSUFFICIENT_EVIDENCE")
@@ -739,7 +767,7 @@ def _verify_on_evidence(
         return {
             "claim": claim_text,
             "verdict": VERDICT_UNKNOWN,
-            "stage": "defender_insufficient",
+            "stage": "defender_insufficient" if def_obj else "defender_unreadable",
             "evidence_span_id": chosen_sp["span_id"],
             "evidence_filename": chosen_sp["filename"],
             "evidence_verbatim": chosen_sp["verbatim_masked"],

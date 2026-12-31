@@ -455,6 +455,11 @@ def avvisi_fine(messaggi, motivo, letti, generati, max_token, finestra=None, sol
     return avvisi
 
 
+class RispostaInterrotta(RuntimeError):
+    """Il motore ha accettato la richiesta e poi ha troncato questa risposta (per esempio perché il modello si ripeteva
+    senza fine). Riguarda solo questa risposta: la prossima richiesta può andare bene."""
+
+
 class ImmaginiNonSupportate(RuntimeError):
     """Il server o il modello rifiuta le immagini allegate: il messaggio è già pronto per l'utente."""
 
@@ -869,7 +874,7 @@ def _stream_ollama(client, motore, modello, messaggi, temperatura, max_token, te
                 if dato.get("error"):
                     if _con_immagini(messaggi) and _errore_immagini(str(dato["error"])):
                         raise ImmaginiNonSupportate(_messaggio_immagini(modello, str(dato["error"])))
-                    raise RuntimeError(f"Ollama: {dato['error']}")
+                    raise RispostaInterrotta(f"Ollama: {dato['error']}")
                 messaggio = dato.get("message") or {}
                 pezzo = messaggio.get("content") or ""
                 for c in messaggio.get("tool_calls") or []:
@@ -1010,7 +1015,7 @@ def _stream_openai(client, motore, modello, messaggi, temperatura, max_token, sc
                     testo_err = str(errore.get("message", errore) if isinstance(errore, dict) else errore)
                     if _con_immagini(messaggi) and _errore_immagini(testo_err):
                         raise ImmaginiNonSupportate(_messaggio_immagini(modello, testo_err))
-                    raise RuntimeError(f"{motore.nome}: {testo_err}")
+                    raise RispostaInterrotta(f"{motore.nome}: {testo_err}")
                 if isinstance(dato.get("usage"), dict):
                     usage = dato["usage"]
                     letti = usage.get("prompt_tokens") or letti

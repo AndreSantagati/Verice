@@ -7,7 +7,7 @@ import threading
 from fastapi.testclient import TestClient
 import pytest
 
-from verice import epistemic as EP
+from verice import epistemic as EP, motori
 from verice import server
 
 FRASE = "Control CT-01: logs must be retained for 90 days."
@@ -232,3 +232,22 @@ def test_dopo_lo_scarto_la_pagina_riceve_il_conflitto_con_l_altra_fonte(tmp_path
     assert secondo["verdict"] == EP.VERDICT_CONFLICT and secondo["evidence_filename"] != primo["evidence_filename"]
     assert audit()["evidence_filename"] == secondo["evidence_filename"]
     assert scarta(secondo)["verdict"] == EP.VERDICT_VERIFIED
+
+
+@pytest.mark.parametrize("bloccata", ["prima lettura", "seconda lettura"])
+@pytest.mark.parametrize("interrotta", [True, False])
+def test_una_risposta_non_finita_su_una_fonte_nuova_non_lascia_verificato(store, bloccata, interrotta):
+    llm = _modello([], ("Rome", "Turin"))
+    EP.compile_tier0(store, filename="a.md", data=b"Backups of the billing system are stored in the Rome data centre.")
+    _giudica(store, EP.verify_claim(store, PROSA, llm_call=llm), "dismiss_false_positive")
+    EP.compile_tier0(store, filename="b.md", data=b"Backups of the billing system are stored in the Turin data centre.")
+
+    def si_blocca(messaggi, schema):
+        if ("ruling" in schema["properties"]) == (bloccata == "seconda lettura"):
+            if interrotta:
+                raise motori.RispostaInterrotta("Ollama: prediction aborted, token repeat limit reached")
+            return '{"reasoning": "the the the'
+        return llm(messaggi, schema)
+    r = EP.verify_claim(store, PROSA, llm_call=si_blocca)
+    assert r["verdict"] == EP.VERDICT_UNKNOWN and "did not finish" in r["reasoning"] and "earlier decision" in r["reasoning"]
+    assert EP.verify_claim(store, PROSA, llm_call=llm)["verdict"] == EP.VERDICT_CONFLICT

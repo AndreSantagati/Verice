@@ -33,6 +33,8 @@
 - In the draft audit, a sentence with another value than the source ("at least 12 characters" where it says 14) is no longer verified because the source satisfies it too: it is flagged, or left to check.
 - The same holds for the number and year of an act ("decree 81/2006" where the source cites 81/2008).
 - In the draft audit the model has room to finish its reasoning (1,000 tokens instead of 420): half of the "not sure" answers were cut replies. A reply that is cut or unreadable is "to check", never a confirmed contradiction.
+- In the draft audit a model no longer gets stuck copying the rows of dots of a table: it reads them shortened, while the source shown stays as it is. An answer that the engine breaks off all the same is asked once more, then its sentence is left to check: the audit goes on instead of stopping.
+- After a dismissed conflict, a claim is no longer shown as verified when the model did not finish its answer about another source: it stays to check.
 - Abbreviations ("n. 81/2008", "art. 5", "D.Lgs. 267/2000", "U.S. Treasury") no longer cut a sentence in two, which could leave its number unchecked.
 - The draft audit checks up to four sentences together. It is faster only if the engine serves several requests at once (Ollama with `OLLAMA_NUM_PARALLEL=4`, which takes more graphics memory).
 - An uploaded PDF has its tables read once instead of twice, and its sources are stored with fewer waits for the disk: on ten public documents, preparing the sources went from 164 to 19 seconds in all, with identical content.

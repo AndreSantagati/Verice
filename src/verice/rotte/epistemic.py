@@ -16,7 +16,8 @@ from pydantic import BaseModel, Field
 from .. import epistemic as EP
 from .. import export_workpaper as EW
 from .. import i18n, mcp_server
-from ..motori import GRADINI_FINESTRA, MARGINE_RISPOSTA_CHAT, finestra_a_gradini, stima_token
+from ..motori import (AVVISO_PROMPT_TRONCATO, GRADINI_FINESTRA, MARGINE_RISPOSTA_CHAT, RispostaInterrotta,
+                      finestra_a_gradini, stima_token)
 from ..progetti import budget_documenti_interi
 from ._contesto import ContestoApp, SceltaModello, corpo_json
 
@@ -265,7 +266,7 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                         yield srv._sse(mem_ev)
 
                     def _call(msgs: list[dict], schema: dict) -> str:
-                        txt, _ = srv._chat_completa_server(
+                        txt, fine = srv._chat_completa_server(
                             motore,
                             modello,
                             msgs,
@@ -275,6 +276,9 @@ def crea_router(ctx: ContestoApp) -> APIRouter:
                             schema=schema,
                             traccia=controllo.traccia,
                         )
+                        if AVVISO_PROMPT_TRONCATO in (fine.get("avvisi") or ()):
+                            # A verdict given on part of the evidence is no verdict: the claim is left to check
+                            raise RispostaInterrotta("the engine cut the prompt: the model read only part of the evidence")
                         return txt
 
                     llm_fn = _call

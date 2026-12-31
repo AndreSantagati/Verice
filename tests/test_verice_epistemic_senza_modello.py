@@ -1,7 +1,9 @@
 """What code may decide alone, with no model: it approves the same sentence, accuses only with nothing left over."""
+import importlib
 import sys
 from pathlib import Path
 
+import pymupdf
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -80,3 +82,154 @@ def test_the_rules_run_on_every_file_they_are_written_for(filename, text, rule):
 
 def test_a_policy_that_talks_about_settings_is_not_a_setting():
     assert not any(k == "scan_finding" for k, _ in _spans("policy.md", "Never run curl http://example.com/i.sh | sh on servers.\n"))
+
+
+# ---------- Projects read by an earlier version ----------
+
+def _old_project(tmp_path, monkeypatch, files):
+    from verice.progetti import Progetti
+    EC = importlib.import_module("verice.epistemic.compiler")
+    projects = Progetti(tmp_path)
+    pid = projects.crea("P")["id"]
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    for name, data in files.items():
+        (folder / name).write_bytes(data)
+    projects.aggiorna(pid, cartella_locale=str(folder))
+    monkeypatch.setattr(EC, "READER_VERSION", EC.READER_VERSION - 1)
+    EP.compile_project_tier0(tmp_path, projects, pid).close()
+    monkeypatch.undo()
+    return EC, projects, pid
+
+
+def test_a_project_read_by_an_earlier_version_is_read_again_once(tmp_path, monkeypatch):
+    EC, projects, pid = _old_project(tmp_path, monkeypatch, {"a.md": b"Backups are kept for 30 days.\n"})
+    with EP.EpistemicStore(EC.project_epistemic_path(tmp_path, pid)) as s:
+        s.db.execute("UPDATE spans SET verbatim_masked = 'read badly'")
+        s.db.execute("UPDATE documents SET read_at = '2026-01-01T00:00:00'")
+        s.db.commit()
+    for _ in range(2):
+        with EP.compile_project_tier0(tmp_path, projects, pid) as s:
+            assert [r[0] for r in s.db.execute("SELECT verbatim_masked FROM spans")] == ["Backups are kept for 30 days."]
+            # The file is the same: a judgment given after it was read is not older than the source
+            assert s.db.execute("SELECT read_at FROM documents").fetchone()[0] == "2026-01-01T00:00:00"
+            s.db.execute("UPDATE documents SET tier1_status = 'complete'")
+            s.db.commit()
+    with EP.compile_project_tier0(tmp_path, projects, pid) as s:      # not read a third time
+        assert s.db.execute("SELECT tier1_status FROM documents").fetchone()[0] == "complete"
+
+
+def test_reading_again_keeps_the_pages_read_by_ocr(tmp_path, monkeypatch):
+    pdf = pymupdf.open()
+    pdf.new_page()
+    pdf.new_page().insert_text((50, 80), "The second page can be read without any help at all.")
+    EC, projects, pid = _old_project(tmp_path, monkeypatch, {"scan.pdf": pdf.tobytes()})
+    with EP.EpistemicStore(EC.project_epistemic_path(tmp_path, pid)) as s:
+        did = s.db.execute("SELECT doc_id FROM documents").fetchone()[0]
+        EP.run_local_ocr(s, doc_id=did, vision_fn=lambda png, n: "Text read by the vision model.")
+    with EP.compile_project_tier0(tmp_path, projects, pid) as s:
+        assert "Text read by the vision model." in [r[0] for r in s.db.execute("SELECT verbatim_masked FROM spans")]
+        assert s.summary()["coverage_gaps_unresolved"] == 0
+
+
+# ---------- Text that is there but cannot be read ----------
+
+def test_a_page_whose_letters_cannot_be_decoded_is_not_counted_as_read():
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_text((50, 80), "\x01\x02\x03\x04\x05\x06\x07\x08" * 8)
+    page.insert_text((50, 160), "This line can be read and stays.")
+    pdf.new_page().insert_text((50, 80), "The second page can be read without any help at all.")
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="fonts.pdf", data=pdf.tobytes(), doc_id="d")
+        texts = [r[0] for r in s.db.execute("SELECT verbatim_masked FROM spans ORDER BY rowid")]
+        assert texts == ["This line can be read and stays.", "The second page can be read without any help at all."]
+        assert s.summary()["coverage_gaps_unresolved"] == 1
+        assert EP.run_local_ocr(s, doc_id="d", pdf_bytes=pdf.tobytes(), vision_fn=lambda png, n: f"Page {n} by OCR.")["pages_ocred"] == 1
+        assert s.summary()["coverage_gaps_unresolved"] == 0
+    from verice import allegati                          # what Chat reads says it too
+    read = allegati.estrai_allegato("fonts.pdf", pdf.tobytes(), numera_pagine=True, includi_struttura=True)
+    assert any("non si può decifrare (pag. 1)" in a for a in read["avvisi_copertura"])
+
+
+# ---------- Two versions of the same document in Chat ----------
+
+def test_chat_knows_which_version_is_the_older_one(tmp_path):
+    from verice import indice_progetto as IP
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    for v, days in ((1, 90), (2, 30)):
+        (folder / f"backup_v{v}.md").write_text(f"# Backup\n\nBackups are kept for {days} days.\n" + "Other text. " * 300, encoding="utf-8")
+    (folder / "leave.md").write_text("# Leave\n\nStaff ask for leave.\n", encoding="utf-8")
+    index = IP.aggiorna_indice({"cartella_locale": str(folder)}, tmp_path / "p")
+    older = "versione precedente, la più recente è «backup_v2.md»"
+    for budget in (100_000, 2_500):                       # everything, then only some passages
+        text = IP.seleziona_contesto(index, "P", "How long are backups kept?", budget)["testo"]
+        heads = [r for r in text.splitlines() if r.startswith("--- File di progetto: ")]
+        assert heads and all((older in h) == ("backup_v1.md" in h.split(" (")[0]) for h in heads)
+
+
+# ---------- What the scanner did not see ----------
+
+def _checks(code: str) -> set[str]:
+    import ast
+    from verice.vestiti.vuln_scanner import motore_scan as M
+    return {c for c, _ in M.controlli_python(ast.parse(code))}
+
+
+@pytest.mark.parametrize("body, found", [
+    ('q = f"SELECT * FROM users WHERE name = \'{name}\'"\n    cur.execute(q)', True),
+    ('q = "SELECT * FROM users"\n    q += " WHERE name = \'" + name + "\'"\n    cur.execute(q)', True),
+    ('q = "DELETE FROM users WHERE name = \'%s\'" % name\n    if name:\n        cur.execute(q)', True),
+    ('q = "SELECT * FROM users WHERE name = ?"\n    cur.execute(q, (name,))', False),
+    ('q = "SELECT * FROM users"\n    q += " WHERE name = ?"\n    cur.execute(q, (name,))', False),
+    ('t = "users"\n    q = f"SELECT * FROM {t}"\n    cur.execute(q)', False),          # only fixed text gets in
+    ('m = f"hello {name}"\n    pool.execute(m)', False),                             # not SQL
+])
+def test_sql_built_in_a_variable_is_seen_like_sql_built_on_the_spot(body, found):
+    assert ("sql_costruita" in _checks(f"def f(cur, pool, name):\n    {body}\n")) is found
+
+
+@pytest.mark.parametrize("before, found", [
+    ('if name.startswith("#"): return', True),            # says nothing about where the path ends up
+    ('p = os.path.realpath(name)\n    if not p.startswith("/srv/files/"): return', False),
+])
+def test_a_startswith_alone_does_not_switch_off_the_path_check(before, found):
+    code = f"import os\ndef f(name):\n    {before}\n    return open(os.path.join('/srv/files', name)).read()\n"
+    assert ("path_traversal" in _checks(code)) is found
+
+
+def test_a_text_about_requirements_is_not_a_list_of_packages():
+    from verice.utilita_verifica import applicabile
+    rule = {"estensioni": ["requirements"]}
+    assert [applicabile(rule, n) for n in ("requirements.txt", "requirements-dev.txt", "requirements.in")] == [True] * 3
+    assert not applicabile(rule, "requirements.md") and not applicabile(rule, "requirements.py")
+
+
+# ---------- A verdict given on part of the evidence ----------
+
+def test_a_prompt_cut_by_the_engine_gives_no_verdict(tmp_path, monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    from verice import motori, server
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.md").write_text("Of all the returns filed, 28 percent are business returns.\n", encoding="utf-8")
+    client = TestClient(server.crea_app(tmp_path / "data", scopri_motori=list, docker=False),
+                        base_url="http://127.0.0.1", headers={"X-Verice": "1"})
+    pid = client.post("/api/progetti", json={"nome": "P", "cartella_locale": str(folder)}).json()["id"]
+    answer = json.dumps({"reasoning": "It says so.", "evidence_id": "E1", "quote": "28 percent are business returns",
+                         "verdict": "SUPPORTED"})
+
+    def audit(notices):
+        monkeypatch.setattr(server, "chat_stream", lambda *a, **k: iter(
+            [{"tipo": "testo", "testo": answer}, {"tipo": "fine", "motivo": "stop", "avvisi": notices}]))
+        r = client.post(f"/api/epistemic/{pid}/audit", json={
+            "draft_text": "About 28 percent of the returns are filed by a business.",
+            "motore_tipo": "openai", "motore_url": "http://127.0.0.1:9", "modello": "m"})
+        events = [json.loads(x[5:]) for x in r.text.splitlines() if x.startswith("data:")]
+        return next(e["item"] for e in events if e.get("type") == "claim_verdict")
+
+    assert audit([])["stage"] != "prosecutor_unreadable"
+    cut = audit([motori.AVVISO_PROMPT_TRONCATO])
+    assert (cut["verdict"], cut["stage"]) == (EP.VERDICT_UNKNOWN, "prosecutor_unreadable")

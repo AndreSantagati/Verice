@@ -14,6 +14,7 @@ import binascii
 import io
 import os
 import re
+import unicodedata
 
 from . import figure_doc, tabelle_doc
 
@@ -146,6 +147,19 @@ def pagine_pypdf(mod, nome: str, dati: bytes) -> list[str]:
         raise ErroreAllegato(PDF_PROTETTO) from e
     except Exception as e:  # noqa: BLE001 — PDF corrotto
         raise ErroreAllegato(f"Impossibile leggere il PDF «{nome}»: {type(e).__name__}.") from e
+
+
+def quota_illeggibile(testo: str) -> float:
+    """Quota di caratteri senza significato: il PDF mostra il testo ma non dice a quali lettere corrispondono i segni.
+
+    Nei PDF comuni resta sotto lo 0,5% della pagina (pallini degli elenchi, simboli)."""
+    segni = "".join(re.sub(r"\(cid:\d+\)", "\ufffd", testo).split())    # «(cid:12)»: come lo scrivono alcuni lettori
+    if not segni:
+        return 0.0
+    return sum(c == "\ufffd" or unicodedata.category(c) in ("Co", "Cn", "Cc") for c in segni) / len(segni)
+
+
+SOGLIA_ILLEGGIBILE = 0.05
 
 
 def _estrai_pdf(nome: str, dati: bytes, *, numera_pagine: bool = False) -> str:
@@ -320,6 +334,12 @@ def estrai_allegato(
                 if av and av not in avvisi_cop:
                     avvisi_cop.append(av)
         n_fig, avvisi_fig = _rileva_avvisi_figure(sicuro, est, dati)
+        if est == ".pdf":
+            parti = re.split(r"(?m)^\[Pagina (\d+)\]$", testo)
+            illeggibili = [n for n, t in zip(parti[1::2], parti[2::2]) if quota_illeggibile(t) > SOGLIA_ILLEGGIBILE]
+            if illeggibili:
+                avvisi_fig.append(f"«{sicuro}»: il testo di alcune pagine non si può decifrare "
+                                  f"(pag. {', '.join(illeggibili[:8])}).")
         for av in avvisi_fig:
             if av and av not in avvisi_cop:
                 avvisi_cop.append(av)

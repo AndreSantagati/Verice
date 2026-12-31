@@ -896,6 +896,7 @@ def aggiorna_indice(progetto: dict, cartella_progetto: Path) -> dict:
             json.dumps({"versione": VERSIONE_INDICE, "voci": manifest_nuovo}, ensure_ascii=False, indent=1),
         )
 
+    _segna_versioni_precedenti(documenti)
     tutti_nodi = [n for d in documenti for n in d.get("nodi", [])]
     avvisi_copertura: list[str] = []
     for d in documenti:
@@ -1009,13 +1010,37 @@ def _punteggi_bm25(nodi: list[dict], domanda: str, *, trattino_e_sigla: bool = T
     return punteggi
 
 
+def _segna_versioni_precedenti(documenti: list[dict]) -> None:
+    """Scrive in `versione_recente` il nome del documento più nuovo della stessa famiglia, con le regole dell'audit.
+
+    La versione precedente resta leggibile (si può chiedere che cosa è cambiato), ma il modello deve sapere che lo è."""
+    from .epistemic.schema import infer_revision_info  # qui e non in testa: `epistemic` importa questo modulo
+
+    famiglie: dict[str, list[tuple[int, dict]]] = {}
+    for d in documenti:
+        d.pop("versione_recente", None)
+        famiglia, grado, _ = infer_revision_info(d["nome"], (d.get("testo_intero") or "")[:600])
+        if famiglia.startswith("family:"):
+            famiglie.setdefault(famiglia, []).append((grado, d))
+    for voci in famiglie.values():
+        grado_max, recente = max(voci, key=lambda v: v[0])
+        for grado, d in voci:
+            if grado < grado_max:
+                d["versione_recente"] = recente["nome"]
+
+
+def _nota_versione(d: dict) -> str:
+    return f"versione precedente, la più recente è «{d['versione_recente']}»" if d.get("versione_recente") else ""
+
+
 def _costruisci_toc(documenti: list[dict], budget_toc: int) -> str:
     if budget_toc < 220 or not documenti:
         return ""
     righe = ["Indice dei documenti del progetto:"]
     for d in documenti:
         info = f" ({d['caratteri']} car." + (f", {d['pagine']} pag." if d.get("pagine") else "") + ")"
-        righe.append(f"- {d['nome']}{info}")
+        nota_v = _nota_versione(d)
+        righe.append(f"- {d['nome']}{info}{' · ' + nota_v if nota_v else ''}")
         for t in (d.get("titoli") or [])[:12]:
             indent = "  " * min(3, max(1, t.get("livello", 1)))
             pag = f" [{t['pagine']}]" if t.get("pagine") else ""
@@ -1242,7 +1267,8 @@ def _documenti_da_leggere_interi(documenti: list[dict], nodi: list[dict], punteg
 
 def _blocco_intero(d: dict) -> str:
     testo_n = _neutralizza_delimitatori(d.get("testo_intero") or "")
-    return f"--- File di progetto: {d['nome']} ---\n{testo_n}\n--- Fine file: {d['nome']} ---"
+    nota_v = _nota_versione(d)
+    return f"--- File di progetto: {d['nome']}{f' ({nota_v})' if nota_v else ''} ---\n{testo_n}\n--- Fine file: {d['nome']} ---"
 
 
 AVVISO_SEGRETI = "Nei file di progetto ci sono credenziali: il modello le vede nascoste."
@@ -1310,6 +1336,7 @@ def seleziona_contesto(
     # Corsia 2: progetto grande -> TOC + passaggi mirati + espansione 1-salto
     nodi = indice.get("nodi") or []
     nodi_per_id = {n["id"]: n for n in nodi}
+    precedenti = {d["nome"]: _nota_versione(d) for d in documenti if d.get("versione_recente")}
     grafo = indice.get("grafo") or {}
     rimanda_da = grafo.get("rimanda_da") or {}
 
@@ -1351,7 +1378,7 @@ def seleziona_contesto(
         posizione = {n["id"]: i for i, n in enumerate(nodi)}
         ordine = [posizione[nid] for nid in ordine_piano if nid in posizione]
     elif ha_match:
-        ordine = sorted(range(len(nodi)), key=lambda i: (-punteggi[i], i))
+        ordine = sorted(range(len(nodi)), key=lambda i: (-punteggi[i], nodi[i]["file"] in precedenti, i))
     else:
         # Domanda generica / panoramica: prendi l'inizio di ciascun documento a giro
         per_doc: dict[str, list[int]] = {}
@@ -1366,7 +1393,7 @@ def seleziona_contesto(
 
     def _formatta_nodo(n: dict, ruolo: str = "") -> str:
         pag = f" · {n['pagine']}" if n.get("pagine") else ""
-        nota_r = f" · {ruolo}" if ruolo else ""
+        nota_r = "".join(f" · {x}" for x in (ruolo, precedenti.get(n["file"])) if x)
         testa = f"--- File di progetto: {n['file']} ({n['sezione']}{pag}{nota_r}) ---"
         coda = f"--- Fine file: {n['file']} ---"
         corpo = _neutralizza_delimitatori(n.get("testo") or "")
@@ -1392,7 +1419,8 @@ def seleziona_contesto(
             return True
         if forza_taglio and spazio_resid - sep >= MIN_PASSAGGIO_TAGLIO:
             pag = f" · {n['pagine']}" if n.get("pagine") else ""
-            testa = f"--- File di progetto: {n['file']} ({n['sezione']}{pag}) ---\n"
+            nota_v = f" · {precedenti[n['file']]}" if n["file"] in precedenti else ""
+            testa = f"--- File di progetto: {n['file']} ({n['sezione']}{pag}{nota_v}) ---\n"
             coda = f"\n[… passaggio abbreviato per limite di spazio]\n--- Fine file: {n['file']} ---"
             disp = spazio_resid - sep - len(testa) - len(coda)
             if disp >= 80:

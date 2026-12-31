@@ -130,6 +130,46 @@ def save_project_raw_file(cartella_dati: Path, pid: str, fid: str, filename: str
 
 # ---------- Tier-0 Deterministic Compilation ----------
 
+# To raise whenever a change in this file makes the same document read differently: Projects already read are read again.
+READER_VERSION = 1
+_OLD_READING = "old-reading:"
+
+
+def _forget_old_readings(store: EpistemicStore) -> None:
+    """Mark what an earlier version of the reader compiled, so that unchanged files are not skipped."""
+    with store._lock, store.db:
+        if store.db.execute("PRAGMA application_id").fetchone()[0] == READER_VERSION:
+            return
+        store.db.execute(
+            "UPDATE documents SET sha256 = ? || sha256, mtime = NULL WHERE sha256 != '' AND sha256 NOT LIKE ? || '%'",
+            (_OLD_READING, _OLD_READING),
+        )
+        store.db.execute(f"PRAGMA application_id = {READER_VERSION}")
+
+
+def _added_after_reading(store: EpistemicStore, doc_id: str) -> tuple[str, list]:
+    """When the document was read and the pages read by OCR: the same file read again must not lose them."""
+    with store._lock:
+        doc = store.db.execute("SELECT read_at FROM documents WHERE doc_id = ?", (doc_id,)).fetchone()
+        pages = store.db.execute(
+            "SELECT verbatim_masked, section_path, page_num FROM spans WHERE doc_id = ? AND span_kind = 'ocr_page' "
+            "ORDER BY rowid", (doc_id,)).fetchall()
+    return doc["read_at"], pages
+
+
+def _put_back(store: EpistemicStore, doc_id: str, read_at: str, pages: list) -> None:
+    with store._lock, store.db:
+        store.db.execute("UPDATE documents SET read_at = ? WHERE doc_id = ?", (read_at, doc_id))
+        missing = {r["page_num"] for r in store.db.execute(
+            "SELECT page_num FROM coverage_gaps WHERE doc_id = ? AND gap_type = 'scanned_page_unocred'", (doc_id,))}
+    for p in pages:
+        if p["page_num"] in missing:
+            sid = store.insert_span(doc_id=doc_id, verbatim=p["verbatim_masked"], span_kind="ocr_page",
+                                    section_path=p["section_path"], page_num=p["page_num"])
+            _extract_prose_xrefs(store, sid, p["verbatim_masked"])
+            store.mark_ocr_resolved(doc_id, p["page_num"])
+
+
 def compile_tier0(
     store: EpistemicStore,
     *,
@@ -152,6 +192,7 @@ def compile_tier0(
         prev = store.db.execute("SELECT sha256 FROM documents WHERE doc_id = ?", (did,)).fetchone()
     if prev is not None and prev["sha256"] == digest:
         return {"doc_id": did, "filename": filename, "skipped_unchanged": True}
+    kept = _added_after_reading(store, did) if prev is not None and prev["sha256"] == _OLD_READING + digest else None
 
     ext = os.path.splitext(filename)[1].lower()
     # The hash is saved only at the end: a compilation interrupted halfway is done again, not taken as complete.
@@ -159,6 +200,8 @@ def compile_tier0(
         ext, _compile_text_or_security)
     with store.many_writes():
         info = compile_as(store, did, filename, data, "", source_kind, source_path, mtime)
+        if kept is not None:
+            _put_back(store, did, *kept)
     with store._lock, store.db:
         store.db.execute("UPDATE documents SET sha256 = ? WHERE doc_id = ?", (digest, did))
 
@@ -416,6 +459,7 @@ def _compile_pdf(
 
         section_path = filename
         prose_spans = 0
+        unreadable_pages: set[int] = set()
         for p_idx in range(page_count):
             page = pdf[p_idx]
             page_num = p_idx + 1
@@ -431,6 +475,13 @@ def _compile_pdf(
                 )
                 continue
 
+            unreadable = allegati.quota_illeggibile(raw_page_text) > allegati.SOGLIA_ILLEGGIBILE
+            if unreadable:              # the letters are drawn, not written: only OCR can read them
+                unreadable_pages.add(page_num)
+                store.insert_coverage_gap(
+                    doc_id=doc_id, page_num=page_num, gap_type="scanned_page_unocred",
+                    detail=f"{filename} p.{page_num}: the text of this page cannot be decoded (font without letters).",
+                )
             if images_on_page:
                 store.insert_coverage_gap(
                     doc_id=doc_id,
@@ -445,7 +496,7 @@ def _compile_pdf(
                     continue
                 x0, y0, x1, y1, btext = blk[0], blk[1], blk[2], blk[3], str(blk[4] or "").strip()
                 btype = blk[6] if len(blk) > 6 else 0
-                if btype != 0 or not btext:
+                if btype != 0 or not btext or (unreadable and allegati.quota_illeggibile(btext) > 0.5):
                     continue
                 normalized = re.sub(r"[ \t]+", " ", btext.replace("\r\n", "\n")).strip()
                 first_line = normalized.split("\n", 1)[0].strip()
@@ -467,6 +518,8 @@ def _compile_pdf(
     tables_loaded = 0
     try:
         for p_idx, extracted in enumerate(_pdf_tables(data), 1):
+            if p_idx in unreadable_pages:
+                continue
             for t_idx, raw_tbl in enumerate(extracted, 1):
                 caption, names, rows = _split_table(raw_tbl)
                 if rows and len(names) >= 2:
@@ -893,6 +946,7 @@ def _compile_project_tier0(cartella_dati: Path, progetti, pid: str) -> Epistemic
     proj = progetti.leggi(pid)
     db_path = project_epistemic_path(cartella_dati, pid)
     store = EpistemicStore(db_path)
+    _forget_old_readings(store)
 
     active_upload_ids: set[str] = set()
     for fmeta in proj.get("file") or ():

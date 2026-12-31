@@ -843,12 +843,64 @@ def _stringa_dinamica(nodo, sicuri: set[str] | None = None) -> bool:
     return False
 
 
+_PAROLE_SQL = re.compile(r"(?i)\b(?:select|insert\s+into|update|delete\s+from|create|alter|drop|replace\s+into|truncate|merge)\b")
+
+
+def _sql_in_variabile(albero, sicuri: dict[int, set[str]]) -> dict[int, bool]:
+    """id(Call) → il primo argomento è una variabile che, prima e nello stesso ambito, ha ricevuto SQL costruito."""
+    trovati: dict[int, bool] = {}
+
+    def nodi_dell_ambito(corpo):
+        for n in corpo:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue
+            yield n
+            yield from nodi_dell_ambito(ast.iter_child_nodes(n))
+
+    for ambito in ast.walk(albero):
+        if not isinstance(ambito, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        nodi = list(nodi_dell_ambito(ambito.body))
+        chiamate = [n for n in nodi if isinstance(n, ast.Call) and n.args and isinstance(n.args[0], ast.Name)]
+        if not chiamate:
+            continue
+        assegnati: dict[str, list] = {}
+        for n in nodi:
+            bersagli = n.targets if isinstance(n, ast.Assign) else \
+                [n.target] if isinstance(n, (ast.AugAssign, ast.AnnAssign)) and n.value is not None else []
+            for t in bersagli:
+                if isinstance(t, ast.Name):
+                    assegnati.setdefault(t.id, []).append(n)
+        # Un nome che riceve solo testi fissi non porta dentro niente: «TABELLA = "utenti"».
+        fissi = {nome for nome, vv in assegnati.items()
+                 if all(isinstance(v.value, ast.Constant) and not isinstance(v, ast.AugAssign) for v in vv)}
+        for c in chiamate:
+            prima = [v for v in assegnati.get(c.args[0].id, ()) if v.lineno <= c.lineno]
+            sql = any(isinstance(x, ast.Constant) and isinstance(x.value, str) and _PAROLE_SQL.search(x.value)
+                      for v in prima for x in ast.walk(v.value))
+            sic = sicuri.get(id(c), set()) | fissi
+            trovati[id(c)] = sql and any(_stringa_dinamica(v.value, sic) and _incolla_un_valore(v.value, sic) for v in prima)
+    return trovati
+
+
+def _incolla_un_valore(nodo, sicuri: set[str]) -> bool:
+    """Nella stringa costruita entra qualcosa che non è un testo fisso né un valore sicuro."""
+    if isinstance(nodo, ast.JoinedStr):
+        return _stringa_dinamica(nodo, sicuri)
+    if isinstance(nodo, ast.BinOp) and isinstance(nodo.op, (ast.Add, ast.Mod)):
+        return _incolla_un_valore(nodo.left, sicuri) or _incolla_un_valore(nodo.right, sicuri)
+    if isinstance(nodo, ast.Tuple):
+        return any(_incolla_un_valore(x, sicuri) for x in nodo.elts)
+    return not isinstance(nodo, ast.Constant) and not _e_valore_sql_sicuro(nodo, sicuri)
+
+
 # Path traversal (CWE-22): «open(os.path.join("/srv/files", filename))» con `filename` parametro
 # della funzione e nessun confinamento nella cartella di base. Su app_vuln.py nessuna delle 37
 # regole lo vedeva (prova dal vivo 12/12). Le chiamate che confinano il percorso fanno saltare
 # tutta la funzione: se c'è un resolve/relative_to/basename, il controllo non è un falso positivo
 # da segnalare (meglio tacere che gridare su src/verice).
-_CONFINAMENTO = frozenset({"resolve", "relative_to", "is_relative_to", "startswith", "abspath", "realpath",
+# `startswith` da solo non confina («/srv/files/../x» comincia per «/srv/files»): chi confina davvero normalizza prima.
+_CONFINAMENTO = frozenset({"resolve", "relative_to", "is_relative_to", "abspath", "realpath",
                            "commonpath", "commonprefix", "basename", "safe_join", "secure_filename", "samefile",
                            "normpath", "relpath"})
 _APERTURE = {"open", "io.open", "codecs.open", "gzip.open", "aiofiles.open"}
@@ -902,6 +954,7 @@ _TUTTE = {"0.0.0.0", "::", ""}
 def controlli_python(albero) -> list[tuple[str, int]]:
     """[(controllo, riga)] trovati nell'albero."""
     alias, trovati, sql_sicuri = _alias(albero), [], _mappa_sql_sicuri(albero)
+    sql_variabili = _sql_in_variabile(albero, sql_sicuri)
     for n in ast.walk(albero):
         if isinstance(n, ast.Assign):
             for t in n.targets:
@@ -924,7 +977,7 @@ def controlli_python(albero) -> list[tuple[str, int]]:
             trovati.append(("os_system", n.lineno))
         if (attr in ("execute", "executemany", "executescript", "raw", "mogrify") or
                 nome in ("sqlalchemy.text", "sqlalchemy.sql.text")) and n.args \
-                and _stringa_dinamica(n.args[0], sql_sicuri.get(id(n))):
+                and (_stringa_dinamica(n.args[0], sql_sicuri.get(id(n))) or sql_variabili.get(id(n))):
             trovati.append(("sql_costruita", n.lineno))
         if nome in _DESERIALIZZA or nome.endswith(".read_pickle"):
             trovati.append(("pickle_loads", n.lineno))

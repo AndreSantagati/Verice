@@ -93,6 +93,10 @@ ESTENSIONI_CODICE = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".sh",
                      ".swift", ".scala", ".lua", ".pl", ".pm", ".r", ".dart", ".vue", ".svelte"}
 
 
+# «requirements.md» è un testo che parla di requisiti, non un elenco di pacchetti.
+_ESTENSIONI_TESTI = {".md", ".markdown", ".rst", ".adoc", ".html", ".htm", ".pdf", ".docx", ".odt"}
+
+
 def applicabile(regola: dict, nome: str) -> bool:
     """La regola vale per un file con questo nome (senza cartelle)?"""
     b = nome.lower()
@@ -104,7 +108,7 @@ def applicabile(regola: dict, nome: str) -> bool:
             if b.endswith(e) or b == e or b.startswith(e + "."):
                 return True
         # «requirements-dev.txt» sì, «requirements.py» no: è un modulo Python con quel nome.
-        elif b == e or (b.startswith(e) and Path(b).suffix not in ESTENSIONI_CODICE):
+        elif b == e or (b.startswith(e) and Path(b).suffix not in ESTENSIONI_CODICE | _ESTENSIONI_TESTI):
             return True
     return False
 

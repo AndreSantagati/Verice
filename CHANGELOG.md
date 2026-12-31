@@ -33,9 +33,14 @@
 - «50 m» is a length, no longer 50 minutes; metres, centimetres and square metres are compared with each other.
 - A Markdown or text document that quotes an HTTP response or an Nmap scan keeps its own text: before, only the findings were read.
 - Files added to a Project are checked with all the security rules written for them, Dockerfile and requirements included; the rules valid for every kind of file were skipped.
+- Projects already read are read again by themselves, once, when a new version reads documents better. Pages read by OCR and the analyst's judgments are kept.
+- When a Project holds two versions of a document, Chat and the GRC tools tell the model which one is older. Before, the two looked the same.
+- A PDF page whose letters cannot be decoded is reported as not read, and OCR can read it. Before, it counted as read.
+- The scanner sees SQL built in a variable before being run, no longer skips the path check because of an unrelated «startswith», and no longer takes «requirements.md» for a list of packages.
+- If the engine cuts a prompt that is too long, the draft audit gives no verdict on that claim and leaves it to check.
 - If the engine stops in the middle of an audit, what was checked stays and the rest is counted as not checked.
 - Tables in PDFs keep all the names of their columns: headings on several rows, merged cells and captions are joined, so a
-  figure reaches the model with what it refers to. Before, only the first row was kept. Existing Projects need their files read again.
+  figure reaches the model with what it refers to. Before, only the first row was kept.
 - The search inside a Project finds more of the right passages: a number is searched whole («16,400», no longer «16» or «400»), another form of a word matches too, and a title repeated in every sentence no longer hides the words that matter.
 - The draft audit and the risk report ask every model for its reasons before its verdict. Some models filled the form in alphabetical order and gave the verdict first.
 - In the draft audit, what the source does not mention is no longer called a contradiction, and the second reading sees all the passages of the first.

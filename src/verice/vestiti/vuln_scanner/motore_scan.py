@@ -30,8 +30,9 @@ from pathlib import Path, PurePosixPath
 
 # Le regole e il mascheramento dei segreti stanno nel nucleo (li usa anche documenti_mirati.py). Qui si
 # riespongono con gli stessi nomi: chi importa questo modulo non cambia.
-from ...utilita_verifica import (CATEGORIE, CONTROLLI, MIN_REGOLE, ORDINE_SEVERITA, PERCORSO_REGOLE,  # noqa: F401
-                                 SEVERITA, ErroreRegole, Libreria, carica_regole, valida_regole)
+from ...utilita_verifica import (CATEGORIE, CONTROLLI, ESTENSIONI_CODICE, MIN_REGOLE, ORDINE_SEVERITA, PERCORSO_REGOLE,  # noqa: F401
+                                 SEVERITA, ErroreRegole, Libreria, applicabile, carica_regole,
+                                 valida_regole)
 from .._sicurezza import nmap as NMAP
 from .._sicurezza.grafo_fatti import CLASSE_CREDENZIALI, Mascheratore, classe_di, nascondi_valori
 from .._sicurezza.evidenze import maschera_credenziali
@@ -70,11 +71,6 @@ ESTENSIONI_BINARIE = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", 
                       ".xz", ".7z", ".rar", ".tar", ".exe", ".dll", ".so", ".dylib", ".bin", ".pyc", ".pyo", ".whl",
                       ".jar", ".class", ".war", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".mov",
                       ".avi", ".wav", ".sqlite", ".db", ".parquet", ".pkl", ".npy", ".onnx", ".gguf", ".safetensors"}
-ESTENSIONI_CODICE = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".sh", ".bash", ".zsh", ".php", ".rb",
-                     ".go", ".java", ".cs", ".ps1", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".rs", ".kt", ".kts",
-                     ".swift", ".scala", ".lua", ".pl", ".pm", ".r", ".dart", ".vue", ".svelte"}
-
-
 class ErroreInput(ValueError):
     """Ingresso non utilizzabile (percorso inesistente, troppo grande…): detto all'utente così com'è."""
 
@@ -630,21 +626,6 @@ def itera_da_percorso(percorso: str, scansione: Scansione, *, max_file: int | No
 
 
 # ---------- abbinamento regole ↔ file ----------
-
-def applicabile(regola: dict, nome: str) -> bool:
-    b = nome.lower()
-    for e in regola["estensioni"]:
-        e = e.lower()
-        if e == "*":
-            return True
-        if e.startswith("."):
-            if b.endswith(e) or b == e or b.startswith(e + "."):
-                return True
-        # «requirements-dev.txt» sì, «requirements.py» no: è un modulo Python con quel nome.
-        elif b == e or (b.startswith(e) and Path(b).suffix not in ESTENSIONI_CODICE):
-            return True
-    return False
-
 
 def tipo_di(nome: str) -> str:
     b = nome.lower()

@@ -1134,6 +1134,24 @@ def estrai_json(testo: str, chiave: str | None = None) -> dict | None:
     return None
 
 
+def modulo(campi: dict[str, dict]) -> dict:
+    """Lo schema JSON di un modulo da compilare nell'ordine dei `campi`: a_…, b_…, c_….
+
+    Con alcuni modelli i campi escono in ordine alfabetico: coi nomi semplici il verdetto verrebbe scritto prima
+    delle prove su cui si basa. Con la lettera davanti i due ordini coincidono. Si rilegge con `leggi_modulo`."""
+    con_lettera = {f"{chr(97 + i)}_{nome}": regola for i, (nome, regola) in enumerate(campi.items())}
+    return {"type": "object", "properties": con_lettera, "required": list(con_lettera), "additionalProperties": False}
+
+
+def leggi_modulo(testo: str, campo: str) -> dict | None:
+    """Il modulo compilato, coi nomi senza lettera: il primo oggetto JSON che contiene `campo`, con o senza lettera."""
+    for nome in dict.fromkeys(re.findall(rf'"((?:[a-z]_)?{campo})"\s*:', testo or "")):
+        dato = estrai_json(testo, nome)
+        if dato is not None:
+            return {re.sub(r"^[a-z]_", "", k): v for k, v in dato.items()}
+    return None
+
+
 def chat_completa(motore, modello, messaggi, tools: list[dict] | None = None, *,
                   schema_json: dict | None = None, logprobs: bool = False, **kw) -> tuple[str, dict]:
     """Versione non in streaming: (testo, evento di fine). Con `tools` l'evento di fine porta

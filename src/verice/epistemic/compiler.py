@@ -54,6 +54,7 @@ _RE_HEADING_CLAUSE = re.compile(
     r"annex|appendix|allegato|appendice)\s+[A-Za-z0-9_.-]+|\d+(?:\.\d+){0,3}\.?)\s+[:.\-–—]?\s*[A-ZÀ-ÖØ-Þ].{1,110}$",
     re.IGNORECASE,
 )
+_RE_NUMBERED_SENTENCE = re.compile(r"\d[\d.]*\s+(?:\S+\s+){5,}\S*[.;:,?!]$|\d+\.?\s.*\n", re.DOTALL)
 _RE_WAIVER_EDGE = re.compile(
     r"(?i)\b(?:waiv(?:es?|ed|er)|exempt(?:s|ed|ion)?|derog(?:a|he|ato)|eccezion[ei]|esclus[oaei]|override[sn]?)"
     r"[^.\n]{0,90}?\b([A-Z]{2,8}[-_]\d{1,5}(?:[-_.][A-Za-z0-9]+)*|(?:art\.?|section|sez\.?|annex|allegato)\s+[A-Za-z0-9.]+)"
@@ -240,6 +241,12 @@ def _extract_prose_xrefs(store: EpistemicStore, span_id: str, text: str) -> None
                     store.insert_xref(src_span_id=span_id, dst_target=other, edge_type=edge)
 
 
+def _is_heading(text: str) -> bool:
+    """A clause title. A numbered paragraph («2. The clerk shall keep the log for 30 days.») is not one: taken for a
+    title, it would hide the article it belongs to."""
+    return bool(_RE_HEADING_CLAUSE.match(text.split("\n", 1)[0].strip())) and not _RE_NUMBERED_SENTENCE.match(text)
+
+
 def _chunk_paragraph(text: str, max_chars: int = MAX_PROSE_SPAN_CHARS) -> list[str]:
     clean = text.strip()
     if not clean:
@@ -282,6 +289,93 @@ def _pdf_tables(data: bytes) -> Iterator[list]:
     with pdfplumber.open(io.BytesIO(data)) as pdf:
         for page in pdf.pages:
             yield page.extract_tables() or []
+
+
+_RE_NUMBER_CELL = re.compile(r"[(\-–−+]?[$€£]?\s?\d[\d.,]*\s?%?\)?")
+_MAX_HEAD_ROWS = 6
+_MAX_NAME_CHARS = 100       # longer than this, a cell under the first row is a sentence, often one begun on the page before
+
+
+def _is_numbers(cell: str) -> bool:
+    return bool(cell) and all(_RE_NUMBER_CELL.fullmatch(x) for x in cell.split())
+
+
+def _split_table(raw: list[list[str | None]]) -> tuple[str, list[str], list[list[str]]]:
+    """Caption, column names and data rows of a table read from a page.
+
+    The names of the columns often take several rows ("GDP" above "2021 | 2022 | 2023") and merged cells: a cell covered by
+    another arrives as None, an empty one as "". Only the shape is looked at: where text gives way to values.
+    """
+    width = max((len(r) for r in raw), default=0)
+    grid = []
+    for row in raw:
+        cells = [None if c is None else str(c).strip() for c in row or []]
+        if any(cells):
+            grid.append(cells + [""] * (width - len(cells)))
+    caption: list[str] = []
+    while len(grid) > 2 and grid[0][0] and not any(grid[0][1:]) and not _is_numbers(grid[0][0]) and any(grid[1][1:]):
+        caption.append(" ".join(grid.pop(0)[0].split()))
+    if not grid:
+        return " ".join(caption), [], []
+
+    numeric = [
+        sum(_is_numbers(r[i] or "") for r in grid) * 2 > sum(bool(r[i]) for r in grid) for i in range(width)
+    ]
+
+    used = sum(any(r[i] for r in grid) for i in range(width))
+
+    def in_head(row: list[str | None]) -> bool:
+        filled = [i for i in range(width) if row[i]]
+        if any(len(row[i] or "") > _MAX_NAME_CHARS for i in filled):
+            return False
+        values = [i for i in filled if _is_numbers(row[i] or "")]
+        if not row[0]:      # under the first name there is nothing: years or counts, not amounts, or more words
+            return all(re.fullmatch(r"\d{1,4}", x) for i in values for x in (row[i] or "").split())
+        late = not any(r[0] for r in grid[:size]) and len(filled) * 2 >= max(used, 5)       # the first name comes lower down
+        return not values and len(filled) > 1 and (late or any(numeric[i] for i in filled))
+
+    size = 1
+    while size < min(len(grid) - 1, _MAX_HEAD_ROWS) and in_head(grid[size]):
+        size += 1
+
+    names: list[list[str]] = [[] for _ in range(width)]
+    group = [0] * width                             # columns under the same merged cell of the row above
+    for row in grid[:size]:
+        now = list(range(1, width + 1))
+        for i in range(width):
+            text = row[i]
+            if text is None and i and group[i] == group[i - 1]:
+                text, now[i] = row[i - 1], now[i - 1]
+                row[i] = text                       # merged with the cell on its left
+            text = " ".join((text or "").split())
+            if text and text not in names[i]:
+                names[i].append(text)
+        group = now
+
+    rows: list[list[str]] = []
+    for row in grid[size:]:
+        cells = [c or "" for c in row]
+        lines = [c.split("\n") for c in cells if c]
+        if len(lines[0]) > 1 and all(len(x) == len(lines[0]) and all(map(_is_numbers, x)) for x in lines):
+            rows += [[c.split("\n")[k] if c else "" for c in cells] for k in range(len(lines[0]))]  # rows with no line between
+        else:
+            rows.append([" ".join(c.split()) for c in cells])
+    keep: list[list[int]] = []                      # one value laid out over thin columns ("$" | "5,093") is one column
+    for i in range(width):
+        if not names[i] and not any(r[i] for r in rows):
+            continue
+        same = keep and names[i] and names[keep[-1][0]] == names[i]
+        if same and all(sum(any(map(str.isalnum, r[k])) for k in (*keep[-1], i)) <= 1 for r in rows):
+            keep[-1].append(i)
+        else:
+            keep.append([i])
+    if len(keep) == 1:
+        keep = [[i] for i in keep[0]]
+    return (
+        " ".join(caption),
+        [" · ".join(names[k[0]]) for k in keep],
+        [[" ".join(r[i] for i in k if r[i]) for k in keep] for r in rows],
+    )
 
 
 def _compile_pdf(
@@ -355,7 +449,7 @@ def _compile_pdf(
                     continue
                 normalized = re.sub(r"[ \t]+", " ", btext.replace("\r\n", "\n")).strip()
                 first_line = normalized.split("\n", 1)[0].strip()
-                if len(normalized) <= 130 and _RE_HEADING_CLAUSE.match(first_line):
+                if len(normalized) <= 130 and _is_heading(normalized):
                     section_path = first_line
                 for chunk in _chunk_paragraph(normalized):
                     sid = store.insert_span(
@@ -374,18 +468,14 @@ def _compile_pdf(
     try:
         for p_idx, extracted in enumerate(_pdf_tables(data), 1):
             for t_idx, raw_tbl in enumerate(extracted, 1):
-                cleaned = [
-                    [(c or "").replace("\n", " ").strip() for c in (row or [])]
-                    for row in raw_tbl
-                    if row and any((c or "").strip() for c in row)
-                ]
-                if len(cleaned) >= 2 and max(len(r) for r in cleaned) >= 2:
+                caption, names, rows = _split_table(raw_tbl)
+                if rows and len(names) >= 2:
                     store.materialize_table(
                         doc_id=doc_id,
-                        headers=cleaned[0],
-                        rows=cleaned[1:],
+                        headers=names,
+                        rows=rows,
                         title=f"{filename} p.{p_idx} Table {t_idx}",
-                        sheet_or_section=f"Page {p_idx} · Table {t_idx}",
+                        sheet_or_section=f"Page {p_idx} · Table {t_idx}" + (f" · {caption[:160]}" if caption else ""),
                         page_num=p_idx,
                     )
                     tables_loaded += 1
@@ -508,7 +598,7 @@ def _compile_docx(
             lvl = int(m_lvl.group(1)) if m_lvl else 1
             headings = headings[: max(0, lvl - 1)] + [txt[:120]]
             continue
-        if len(txt) <= 120 and _RE_HEADING_CLAUSE.match(txt):
+        if len(txt) <= 120 and _is_heading(txt):
             headings = [txt]
         sec = " > ".join(headings) if headings else filename
         for chunk in _chunk_paragraph(txt):
@@ -603,7 +693,10 @@ def _compile_text_or_security(
 ) -> dict:
     text = allegati._decodifica_testo(filename, data)
     sec_fmt = IS.detect_security_format(filename, text)
-    if sec_fmt:
+    ext = os.path.splitext(filename)[1].lower().lstrip(".") or "txt"
+    # The output of a tool can be quoted inside a document: its findings are read, and the text around them stays.
+    quoted = sec_fmt in ("nmap_text", "http_headers") and ext in ("md", "markdown", "rst", "txt")
+    if sec_fmt and not quoted:
         store.upsert_document(
             doc_id=doc_id, filename=filename, sha256=digest, doc_type=sec_fmt,
             source_kind=source_kind, source_path=source_path, mtime=mtime,
@@ -612,7 +705,6 @@ def _compile_text_or_security(
         res = IS.ingest_security_artifact(store, doc_id=doc_id, filename=filename, text=text, fmt=sec_fmt)
         return {"doc_id": doc_id, "filename": filename, "doc_type": sec_fmt, "spans": res["findings"], "tables": 1 if res["findings"] else 0}
 
-    ext = os.path.splitext(filename)[1].lower().lstrip(".") or "txt"
     store.upsert_document(
         doc_id=doc_id, filename=filename, sha256=digest, doc_type=ext,
         source_kind=source_kind, source_path=source_path, mtime=mtime,
@@ -621,6 +713,8 @@ def _compile_text_or_security(
 
     # Also check static security rules if code/config
     sec_hits = IS.scan_code_or_config_rules(store, doc_id=doc_id, filename=filename, text=text)
+    if quoted:
+        sec_hits += IS.ingest_security_artifact(store, doc_id=doc_id, filename=filename, text=text, fmt=sec_fmt)["findings"]
 
     # Parse Markdown headings, Markdown pipe tables, and prose paragraphs
     lines = text.splitlines()
@@ -690,7 +784,7 @@ def _compile_text_or_security(
         if not sline:
             flush_para()
             continue
-        if not para_buf and len(sline) <= 120 and _RE_HEADING_CLAUSE.match(sline):
+        if not para_buf and len(sline) <= 120 and _is_heading(sline):
             headings = [sline]
         para_buf.append(line)
 

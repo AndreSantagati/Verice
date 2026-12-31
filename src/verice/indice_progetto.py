@@ -23,6 +23,7 @@ from pathlib import Path
 from . import allegati
 from .lingua import altra_lingua
 from .ricerca_mirata import Piano, alterna
+from .utilita_verifica import nascondi_segreti
 
 VERSIONE_INDICE = 2
 MAX_FILE_CARTELLA = 200
@@ -1244,6 +1245,17 @@ def _blocco_intero(d: dict) -> str:
     return f"--- File di progetto: {d['nome']} ---\n{testo_n}\n--- Fine file: {d['nome']} ---"
 
 
+AVVISO_SEGRETI = "Nei file di progetto ci sono credenziali: il modello le vede nascoste."
+
+
+def _senza_segreti(testo: str, avvisi: list[str]) -> str:
+    """Ultimo passo prima del modello, per la Chat e per gli altri usi: le fonti dell'audit li nascondono già."""
+    pulito = nascondi_segreti(testo)
+    if pulito != testo:
+        avvisi.insert(0, AVVISO_SEGRETI)
+    return pulito
+
+
 def seleziona_contesto(
     indice: dict,
     nome_progetto: str,
@@ -1286,7 +1298,7 @@ def seleziona_contesto(
     tutto = "\n\n".join(_blocco_intero(d) for d in documenti)
     if len(tutto) <= max(budget_caratteri, budget_interi):
         return {
-            "testo": tutto,
+            "testo": _senza_segreti(tutto, avvisi),
             "corsia": 1,
             "avvisi": avvisi,
             "nota_trasparenza": "",
@@ -1460,7 +1472,7 @@ def seleziona_contesto(
     avvisi.append(nota)
 
     return {
-        "testo": testo_finale,
+        "testo": _senza_segreti(testo_finale, avvisi),
         "corsia": 2,
         "avvisi": avvisi,
         "nota_trasparenza": nota,

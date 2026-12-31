@@ -231,6 +231,13 @@ _BYTES_MULT: dict[str, float] = {
     "gb": 1024.0 ** 3, "gib": 1024.0 ** 3,
     "tb": 1024.0 ** 4, "tib": 1024.0 ** 4,
 }
+# "m" alone is not here: «15m» is a time, «15 m» a length (see `_num_unit`).
+_LENGTH_TO_METRES: dict[str, float] = {
+    "mm": 0.001, "cm": 0.01, "mt": 1.0, "metre": 1.0, "metres": 1.0, "meter": 1.0, "meters": 1.0, "metro": 1.0, "metri": 1.0,
+    "km": 1000.0,
+}
+_AREAS = frozenset({"mq", "m2", "m²", "sqm", "metro quadrato", "metri quadrati", "metri quadri", "square metres", "square meters"})
+_VOLUMES = frozenset({"mc", "m3", "m³", "metro cubo", "metri cubi", "cubic metres", "cubic meters"})
 _CURRENCIES: dict[str, str] = {
     "€": "CUR:EUR", "eur": "CUR:EUR", "euro": "CUR:EUR",
     "$": "CUR:USD", "usd": "CUR:USD",
@@ -246,20 +253,24 @@ _WORD_NUMBERS: dict[str, float] = {
     "sessanta": 60.0, "novanta": 90.0,
 }
 _ALL_UNITS = sorted(
-    {*_TIME_TO_SECONDS, *_TIME_TO_MONTHS, *_BYTES_MULT, "eur", "euro", "usd", "gbp", "%",
+    {*_TIME_TO_SECONDS, *_TIME_TO_MONTHS, *_BYTES_MULT, *_LENGTH_TO_METRES, *_AREAS, *_VOLUMES, "eur", "euro", "usd", "gbp", "%",
      "char", "chars", "character", "characters", "carattere", "caratteri"},
     key=len,
     reverse=True,
 )
 _RE_PRE_CURRENCY = re.compile(r"([€$£])\s*(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)")
 _RE_NUM_UNIT = re.compile(
-    rf"(?<![A-Za-z0-9_.-])(\d{{1,3}}(?:[.,]\d{{3}})+|\d+(?:[.,]\d+)?)\s*(%|{'|'.join(re.escape(u) for u in _ALL_UNITS)})(?![A-Za-z0-9_])",
+    rf"(?<![A-Za-z0-9_.-])(\d{{1,3}}(?:[.,]\d{{3}})+|\d+(?:[.,]\d+)?)\s*(%|{'|'.join(re.escape(u) for u in _ALL_UNITS)})(?![A-Za-z0-9_²³])",
     re.IGNORECASE,
 )
 _RE_WORD_UNIT = re.compile(
     rf"\b({'|'.join(sorted((re.escape(k) for k in _WORD_NUMBERS), key=len, reverse=True))})"
-    rf"(?:\s+|['’]\s?)({'|'.join(re.escape(u) for u in _ALL_UNITS if u != '%')})\b",
+    rf"(?:\s+|['’]\s?)({'|'.join(re.escape(u) for u in _ALL_UNITS if len(u) > 1)})\b",
     re.IGNORECASE,
+)
+# «cm 90», «mt. 10,00», «mq. 60»: the unit first, as Italian rules on buildings write it
+_RE_PRE_LENGTH = re.compile(
+    r"(?<![\w.,/'’])(m|mt|cm|mq)\.?\s+(\d+(?:[.,]\d+)?)(?![\w²³])(?!\s*(?:mt?|cm|mq|m²|metri)(?![\w]))"
 )
 _RE_HALF_HOUR = re.compile(r"(?i)\b(?:half\s+an\s+hour|mezz['’]?\s?ora)\b")
 _RE_ISO_DATE = re.compile(r"(?<![0-9-])(20\d{2}|19\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![0-9-])")
@@ -305,9 +316,27 @@ def _unit_to_canonical(num: float, unit_raw: str) -> tuple[float, str] | None:
         return round(num * _TIME_TO_MONTHS[u], 4), "TIME:MONTH"
     if u in _BYTES_MULT:
         return round(num * _BYTES_MULT[u], 4), "SIZE:BYTE"
+    if u in _LENGTH_TO_METRES:
+        return round(num * _LENGTH_TO_METRES[u], 6), "LEN:METRE"
+    if u in _AREAS:
+        return round(num, 4), "AREA:M2"
+    if u in _VOLUMES:
+        return round(num, 4), "VOL:M3"
     if u in {"char", "chars", "character", "characters", "carattere", "caratteri"}:
         return round(num, 4), "LEN:CHAR"
     return None
+
+
+def _num_unit(m: re.Match, text: str) -> str | None:
+    """The unit of a number, or None when the letter after it is only a letter («point 2 d)»)."""
+    unit = m.group(2).lower()
+    if len(unit) == 1 and unit.isalpha() and text.startswith(")", m.end()):
+        before = text[: m.start()]
+        if before.count("(") <= before.count(")"):
+            return None
+    if unit == "m" and (m.group(0)[len(m.group(1))].isspace() or not m.group(1).isdigit()):
+        return "metre"
+    return unit
 
 
 def extract_canonical_quantities(text: str) -> list[dict]:
@@ -335,11 +364,16 @@ def extract_canonical_quantities(text: str) -> list[dict]:
             items.append({"unit": _CURRENCIES[m.group(1)], "num": round(val, 4), "raw": m.group(0)})
 
     for m in _RE_NUM_UNIT.finditer(t):
-        # Avoid matching `m`/`s`/`b`/`d` inside dates or technical identifiers
-        val = parse_number(m.group(1))
-        if val is None:
+        val, unit = parse_number(m.group(1)), _num_unit(m, t)
+        if val is None or unit is None:
             continue
-        conv = _unit_to_canonical(val, m.group(2))
+        conv = _unit_to_canonical(val, unit)
+        if conv is not None:
+            items.append({"unit": conv[1], "num": conv[0], "raw": m.group(0)})
+
+    for m in _RE_PRE_LENGTH.finditer(t):
+        val = parse_number(m.group(2))
+        conv = None if val is None else _unit_to_canonical(val, "metre" if m.group(1) == "m" else m.group(1))
         if conv is not None:
             items.append({"unit": conv[1], "num": conv[0], "raw": m.group(0)})
 

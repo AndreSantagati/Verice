@@ -38,9 +38,13 @@ _RE_MODERN_TOKENS = re.compile(
     r"\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{16,}|gh[poursa]_[A-Za-z0-9]{16,}"
     r"|github_pat_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})"
 )
+# The name can have something before it («db_password», «- password», «export PASSWORD»). A value made only of letters is a
+# secret when the line ends with it: in «Password: minimum 12 characters» it is a word of the rule, and must stay readable.
 _RE_KV_SECRET_LINE = re.compile(
-    r"(?im)^(\s*(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access_token|private_key)"
-    r"\s*[=:]\s*[\"'`]?)([^\"'`\s#;]{4,})([\"'`]?)"
+    r"(?im)^([ \t]*(?:export[ \t]+|[-*][ \t]+)?(?:[\w.-]*[_.-])?"
+    r"(?:password|passwd|pwd|secret|secret[_-]?key|api[_-]?key|access[_-]?token|private[_-]?key)"
+    r"[ \t]*[=:][ \t]*[\"'`]?)(?!\$\{|\{\{|<)"
+    r"((?=[^\"'`\s#;]*[^\"'`\s#;.,A-Za-z\u00c0-\u024f])[^\"'`\s#;]{4,}|[^\"'`\s#;]{4,}(?=[\"'`]|[ \t]*(?:[#;]|$)))([\"'`]?)"
 )
 _RE_SQL_IDENT = re.compile(r"[^a-z0-9_]+")
 _RE_ENTITY_CODE = re.compile(r"\b([A-Z]{2,8}[-_]\d{1,5}(?:[-_.][A-Za-z0-9]+)*)\b")
@@ -93,7 +97,7 @@ def _safe_sql_columns(headers: list[str], count: int) -> list[dict]:
             sql_name = f"{base}_{suffix}"
             suffix += 1
         used.add(sql_name)
-        cols.append({"index": idx, "label": raw[:120], "sql_name": sql_name, "sql_type": "TEXT"})
+        cols.append({"index": idx, "label": raw[:240], "sql_name": sql_name, "sql_type": "TEXT"})
     return cols
 
 

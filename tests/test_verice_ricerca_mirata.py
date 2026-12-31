@@ -162,7 +162,7 @@ def test_anche_le_citazioni_seguono_il_piano():
     with EP.EpistemicStore(":memory:") as s:
         for nome, testo in (("Rules_7150.2.md", REGOLE), ("Handbook.md", GUIDA)):
             EP.compile_tier0(s, filename=nome, data=testo.encode())
-        domanda = "Qual è il limite di complessità per le pompe?"
+        domanda = "Quanto possono essere complicate le pompe?"
         prima = EP.build_verified_context(s, domanda, budget_chars=5500, top_k=10)
         assert LIMITE not in prima["context_text"]
         # Verice salva «Rules-7150.2.md» con un altro separatore: il documento è lo stesso

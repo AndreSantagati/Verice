@@ -18,6 +18,7 @@ from itertools import zip_longest
 from pathlib import Path
 
 from .lingua import NOMI, altra_lingua, lingua_documento
+from .utilita_verifica import nascondi_segreti
 
 _log = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ def messaggi_piano(domanda: str, documenti: list[dict]) -> list[dict]:
     for i, d in enumerate(documenti[:MAX_DOCUMENTI_ELENCO], 1):
         testo = d.get("testo_intero") or ""
         # I segnaposto di pagina che Verice mette nel testo non dicono nulla del documento
-        inizio = " ".join(re.sub(r"\[Pagina \d+\]", " ", testo[:1200]).split())[:220]
+        inizio = " ".join(re.sub(r"\[Pagina \d+\]", " ", nascondi_segreti(testo[:1200])).split())[:220]
         lingua = NOMI.get(lingua_documento(testo) or "", "unknown language")
         righe.append(f"{i}. {d['nome']} ({lingua}): {inizio}")
     return [{"role": "system", "content": _ISTRUZIONI},

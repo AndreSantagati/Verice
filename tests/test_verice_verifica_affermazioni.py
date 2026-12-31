@@ -212,7 +212,7 @@ def test_livello2_llm_schema_ordine_anti_invenzione_e_errore_parziale():
     def finto_llm(sistema, utente, *, schema_json=None, logprobs=False):
         chiamate.append({"utente": utente, "schema": schema_json, "logprobs": logprobs})
         idx = len(chiamate)
-        enum_ev = schema_json["properties"]["id_evidenza"]["enum"]
+        enum_ev = schema_json["properties"]["b_id_evidenza"]["enum"]
         prima_ev = next(x for x in enum_ev if isinstance(x, str))
         if idx == 1:
             # 1ª affermazione: contraddizione reale con valore_fonte realmente presente nell'evidenza
@@ -244,10 +244,8 @@ def test_livello2_llm_schema_ordine_anti_invenzione_e_errore_parziale():
 
     # Verifica ordine schema: motivazione, id_evidenza, valore_fonte PRIMA di esito
     chiavi_schema = list(chiamate[0]["schema"]["properties"].keys())
-    assert chiavi_schema.index("motivazione") < chiavi_schema.index("esito")
-    assert chiavi_schema.index("id_evidenza") < chiavi_schema.index("esito")
-    assert chiavi_schema.index("valore_fonte") < chiavi_schema.index("esito")
-    assert None in chiamate[0]["schema"]["properties"]["id_evidenza"]["enum"]
+    assert chiavi_schema == ["a_motivazione", "b_id_evidenza", "c_valore_fonte", "d_valore_affermato", "e_esito"]
+    assert None in chiamate[0]["schema"]["properties"]["b_id_evidenza"]["enum"]
 
     # Esiti delle 3 affermazioni: 1 contraddetta reale, 1 degradata a da_verificare, 1 errore
     esiti = [a["esito"] for a in res["affermazioni"]]
@@ -289,7 +287,7 @@ def test_max_chiamate_llm_superato_marca_non_verificate_budget_senza_omissioni()
 
     def llm_ok(sistema, utente, *, schema_json=None, logprobs=False):
         chiamate.append(1)
-        ev = next(x for x in schema_json["properties"]["id_evidenza"]["enum"] if isinstance(x, str))
+        ev = next(x for x in schema_json["properties"]["b_id_evidenza"]["enum"] if isinstance(x, str))
         return {
             "testo": json.dumps({
                 "motivazione": "Coerente con l'evidenza.",
@@ -381,8 +379,8 @@ def test_revisore_bozza_usa_verifica_affermazioni_copertura_md_json_e_id_globali
     )
 
     def chiama_rev(sistema, utente, schema=None):
-        if "id_evidenza" in schema["properties"]:
-            ev = next((x for x in schema["properties"]["id_evidenza"]["enum"] if isinstance(x, str)), None)
+        if "b_id_evidenza" in schema["properties"]:
+            ev = next((x for x in schema["properties"]["b_id_evidenza"]["enum"] if isinstance(x, str)), None)
             return {
                 "testo": json.dumps({
                     "motivazione": "Frequenza backup coerente (24 ore).",
@@ -599,7 +597,7 @@ def test_contraddetta_senza_riferimento_lo_chiede_una_volta_e_resta_da_verificar
     assert len(r["tracce"]) == 2
     schema = chiamate[1]["schema"]
     assert schema["properties"]["id_evidenza"]["enum"] == ["E1", "E2"]      # niente null
-    assert "esito" not in schema["properties"]                              # il giudizio non si può cambiare
+    assert not any("esito" in nome for nome in schema["properties"])       # il giudizio non si può cambiare
     assert "contraddetta: L'ordine è diverso." in chiamate[1]["utente"]
     assert "poi scegli 'esito'" not in chiamate[1]["utente"]
 
@@ -668,7 +666,7 @@ def test_esecuzione_il_conflitto_ricollegato_e_da_verificare_e_non_conta_fra_le_
 
     def llm(sistema, utente, *, schema_json=None, logprobs=False):
         chiamate.append(schema_json)
-        dato = rif if "esito" not in schema_json["properties"] else _giudizio(**(rif if riferimento_proprio else {}))
+        dato = rif if "e_esito" not in schema_json["properties"] else _giudizio(**(rif if riferimento_proprio else {}))
         return {"testo": json.dumps(dato, ensure_ascii=False), "durata_ms": 1}
 
     res = VA.esegui_verifica_affermazioni(

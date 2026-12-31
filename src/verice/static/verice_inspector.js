@@ -605,6 +605,9 @@
             if (listEl) listEl.appendChild(buildAuditCardNode(ev.item, container));
           } else if (ev.type === "complete") {
             auditSummary = ev.summary || null;
+            if (auditSummary && auditSummary.engine_error && notifyFn) {
+              notifyFn(`${tr("audit_engine_stopped", "The engine stopped before the end of the audit")}: ${auditSummary.engine_error}`, "errore");
+            }
           }
         }
         if (done) break;

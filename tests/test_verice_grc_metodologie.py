@@ -923,8 +923,8 @@ def test_una_bozza_alla_volta_annullabile_e_niente_rapporto_nel_frattempo(tmp_pa
 
 def _risposta_fasi(utente, schema):
     p = schema["properties"]
-    if "id_evidenza" in p:
-        ev = next((x for x in p["id_evidenza"]["enum"] if isinstance(x, str)), None)
+    if "b_id_evidenza" in p:
+        ev = next((x for x in p["b_id_evidenza"]["enum"] if isinstance(x, str)), None)
         return {"motivazione": "Coerente con la documentazione.", "id_evidenza": ev,
                 "valore_fonte": "", "valore_affermato": "", "esito": "supportata"}
     if "rilievi" in p:

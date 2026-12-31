@@ -37,11 +37,27 @@ _RE_EXCEPTION = re.compile(
     r"esclus\w*|esent\w*|derog\w*|tuttavia|solo|soltanto)\b"
 )
 _CODE = re.compile(r"[a-z]{2,8}[-_]\d[\w.-]*")
+# A single letter that is a name, not an article or a unit: «Annex A», «Class: E», «point 2 d)». Not «A log is kept»,
+# nor «24 H» or «(within 2 d)».
+_RE_LETTER = re.compile(
+    r"(?<![\w'’.])(?:(?<!\d )([A-Z])(?![\w'’])|([a-z])(?=\)))"
+)
+
+
+def _mark_letters(text: str) -> str:
+    def mark(m: re.Match) -> str:
+        before = text[: m.start()].rstrip()
+        if m[1] and (not before or before[-1] in ".!?;") and re.match(r"\s+[a-zà-ÿ]", text[m.end():]):
+            return m[0]                             # the first word of a sentence
+        if m[2] and before.count("(") > before.count(")") and before[-1:].isdigit():
+            return m[0]
+        return f"letter-{m[0].lower()}"
+    return _RE_LETTER.sub(mark, text)
 
 
 def canonical_tokens(text: str) -> list[str]:
     """Words in order, with neutral words dropped and each quantity replaced by its canonical value."""
-    low = (text or "").lower()
+    low = _mark_letters(text or "").lower()
     quantities = sorted(S.extract_canonical_quantities(low), key=lambda q: -len(q["raw"]))
     marks: list[str] = []
     for q in quantities:
@@ -155,6 +171,15 @@ _FUNCTION_WORDS = frozenset(
 )
 
 
+# They introduce a duty or its value and never say what it is about: «CT-01 requires…», «the interval is…».
+_FRAME_WORDS = frozenset(
+    "require requires required requiring must shall should provides prescribes establishes sets states deadline interval "
+    "period frequency duration limit term "
+    "richiede richiedono prevede prevedono deve devono stabilisce impone dispone scadenza intervallo periodo frequenza "
+    "durata limite termine".split()
+)
+
+
 def names_row(claim: str, row: str) -> bool:
     """True when the claim contains the whole first cell of the row, i.e. it is about that row."""
     cells = parse_row(row)
@@ -171,10 +196,12 @@ def named_cell(claim: str, row: str) -> str:
 def unread_share(claim: str, source: str) -> float:
     """Share of the claim's words that the source never uses.
 
-    Codes, function words and the values under comparison (quantities, statuses) are not counted."""
+    Codes, function words, the words that only introduce a duty and the values under comparison (quantities,
+    statuses) are not counted."""
     words = [
         w for w in canonical_tokens(claim)
-        if not _is_quantity(w) and not _CODE.fullmatch(w) and w not in _FUNCTION_WORDS and w not in _STATUS
+        if not _is_quantity(w) and not _CODE.fullmatch(w) and w not in _STATUS
+        and w not in _FUNCTION_WORDS and w not in _FRAME_WORDS
     ]
     if not words:
         return 0.0

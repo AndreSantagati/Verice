@@ -243,7 +243,7 @@ def test_una_risposta_non_finita_su_una_fonte_nuova_non_lascia_verificato(store,
     EP.compile_tier0(store, filename="b.md", data=b"Backups of the billing system are stored in the Turin data centre.")
 
     def si_blocca(messaggi, schema):
-        if ("ruling" in schema["properties"]) == (bloccata == "seconda lettura"):
+        if ("b_ruling" in schema["properties"]) == (bloccata == "seconda lettura"):
             if interrotta:
                 raise motori.RispostaInterrotta("Ollama: prediction aborted, token repeat limit reached")
             return '{"reasoning": "the the the'

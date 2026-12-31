@@ -14,6 +14,7 @@ tests/test_verice_utilita_verifica.py).
 Solo libreria standard, nessuna rete, nessun import da altri moduli di Verice.
 """
 import ast
+import functools
 import json
 import re
 from pathlib import Path
@@ -87,6 +88,27 @@ def carica_regole(percorso: Path = PERCORSO_REGOLE) -> dict:
     return valida_regole(dati)
 
 
+ESTENSIONI_CODICE = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".sh", ".bash", ".zsh", ".php", ".rb",
+                     ".go", ".java", ".cs", ".ps1", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".rs", ".kt", ".kts",
+                     ".swift", ".scala", ".lua", ".pl", ".pm", ".r", ".dart", ".vue", ".svelte"}
+
+
+def applicabile(regola: dict, nome: str) -> bool:
+    """La regola vale per un file con questo nome (senza cartelle)?"""
+    b = nome.lower()
+    for e in regola["estensioni"]:
+        e = e.lower()
+        if e == "*":
+            return True
+        if e.startswith("."):
+            if b.endswith(e) or b == e or b.startswith(e + "."):
+                return True
+        # «requirements-dev.txt» sì, «requirements.py» no: è un modulo Python con quel nome.
+        elif b == e or (b.startswith(e) and Path(b).suffix not in ESTENSIONI_CODICE):
+            return True
+    return False
+
+
 class Libreria:
     """Le regole compilate una volta, più il mascheramento dei segreti che ne deriva."""
 
@@ -119,6 +141,17 @@ class Libreria:
 
 def _nascondi(s: str) -> str:
     return (s[:4] + "…[nascosto]") if len(s) >= 12 else "[nascosto]"
+
+
+@functools.lru_cache(maxsize=1)
+def _mascheratore():
+    from .epistemic.store import SecretMasker    # qui dentro: quel modulo importa questo
+    return SecretMasker()
+
+
+def nascondi_segreti(testo: str) -> str:
+    """Il testo di un file da dare a un modello, con le credenziali nascoste come nelle fonti dell'audit."""
+    return _mascheratore()(testo)
 
 
 # ---------- implementazioni finte: controllo deterministico sul codice ----------

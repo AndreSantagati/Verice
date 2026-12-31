@@ -414,8 +414,8 @@ def test_revisore_bozza_schema_problema_prima_di_tipo_e_valid_set_fonti_id(tmp_p
 
     def stream(motore, modello, messaggi, schema=None, **kw):
         registro.append({"schema": schema, "kw": kw})
-        if "id_evidenza" in schema["properties"]:
-            ev = next((x for x in schema["properties"]["id_evidenza"]["enum"] if isinstance(x, str)), None)
+        if "b_id_evidenza" in schema["properties"]:
+            ev = next((x for x in schema["properties"]["b_id_evidenza"]["enum"] if isinstance(x, str)), None)
             out = {
                 "motivazione": "La bozza richiama il requisito senza contraddire la tabella.",
                 "id_evidenza": ev,
@@ -766,8 +766,8 @@ def test_revisiona_bozza_integra_verifica_affermazioni_markdown_json_e_telemetri
 
     def stream(motore, modello, messaggi, schema=None, **kw):
         registro.append({"schema": schema, "utente": messaggi[-1]["content"], "kw": kw})
-        if "id_evidenza" in schema["properties"]:
-            ev = next((x for x in schema["properties"]["id_evidenza"]["enum"] if isinstance(x, str)), None)
+        if "b_id_evidenza" in schema["properties"]:
+            ev = next((x for x in schema["properties"]["b_id_evidenza"]["enum"] if isinstance(x, str)), None)
             if "365 giorni" in messaggi[-1]["content"] and "90 giorni" in messaggi[-1]["content"]:
                 out = {
                     "motivazione": "La bozza indica 365 giorni per la rotazione chiavi, ma la tabella T1 impone 90 giorni.",
@@ -863,8 +863,8 @@ def test_revisore_bozza_budget_verifica_e_istruzioni_sobrissime():
 
     def chiama_cattura(sis, ute, schema=None):
         prompt_catturati.append(ute)
-        if "id_evidenza" in schema["properties"]:
-            ev = next((x for x in schema["properties"]["id_evidenza"]["enum"] if isinstance(x, str)), None)
+        if "b_id_evidenza" in schema["properties"]:
+            ev = next((x for x in schema["properties"]["b_id_evidenza"]["enum"] if isinstance(x, str)), None)
             return {
                 "testo": json.dumps({
                     "motivazione": "Coerente.",

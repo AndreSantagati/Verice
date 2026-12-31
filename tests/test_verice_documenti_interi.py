@@ -57,6 +57,34 @@ def test_se_il_documento_non_ci_sta_restano_i_passaggi_di_prima(tmp_path):
     assert dopo["interi"] == [] and dopo["testo"] == prima["testo"] and len(dopo["testo"]) <= piccolo
 
 
+def test_il_modello_non_vede_le_credenziali_dei_file(tmp_path):
+    from verice.ricerca_mirata import messaggi_piano
+
+    segreto = "finta-ma-lunga-123"
+    regola = "Password: minimum 12 characters, changed every 90 days."
+    nota = f"# Accesso\ndb_password: {segreto}\n{regola}\n"
+    for altro in ("Testo breve.", MANUALE):                     # documenti dati interi, e solo i passaggi
+        cartella = tmp_path / str(len(altro))
+        cartella.mkdir()
+        ind = _indice(cartella, accesso=nota, altro=altro)
+        sel = IP.seleziona_contesto(ind, "P", "Quali sono le regole di accesso e la password?", budget_caratteri(32768))
+        assert segreto not in sel["testo"] and regola in sel["testo"]
+        assert sel["avvisi"].count(IP.AVVISO_SEGRETI) == 1
+        assert segreto not in messaggi_piano("Confronta i file", ind["documenti"])[1]["content"]
+    pulito = _indice(tmp_path, altro="Password: required for every account.")
+    assert IP.AVVISO_SEGRETI not in IP.seleziona_contesto(pulito, "P", "password", 8000)["avvisi"]
+
+
+@pytest.mark.parametrize("riga, resta", [
+    ("Password: minimum 12 characters.", True), ("Secret: information that only the board may read", True),
+    ("password: ${DB_PASSWORD}", True), ("Password:\nMinimum twelve characters", True),
+    ("password: hunter", False), ("password = 'hunter'", False), ("pwd=finta99 user=anna", False),
+    ("  - db_password: finta-lunga-9  # vecchia", False), ("export API_KEY=finta-lunga-9", False),
+])
+def test_una_regola_sulle_password_non_e_una_password(riga, resta):
+    assert (EP.SecretMasker()(riga) == riga) is resta
+
+
 def test_l_ordine_dei_documenti_interi_non_dipende_dalla_domanda(tmp_path):
     ind = _indice(tmp_path, alfa="Il budget di alfa e di beta. " * 40, beta="Il budget di beta e di alfa. " * 40,
                   manuale=MANUALE)
@@ -133,11 +161,11 @@ def _modello(visti, id_di, verdetto="contradicted"):
     def chiama(msgs, schema):
         testo = msgs[-1]["content"]
         visti.append(testo)
-        if "ruling" in schema["properties"]:
+        if "b_ruling" in schema["properties"]:
             return json.dumps({"reasoning": "diverso", "ruling": "TRUE_CONTRADICTION"})
         riga = next((r for r in testo.splitlines() if id_di in r and r.startswith("[E")), None)
         eid = riga[1:riga.index("]")] if riga else None
-        assert eid is None or eid in schema["properties"]["evidence_id"]["enum"]
+        assert eid is None or eid in schema["properties"]["b_evidence_id"]["enum"]
         return json.dumps({"reasoning": "r", "evidence_id": eid, "source_value": id_di, "claimed_value": "x",
                            "verdict": verdetto if eid else "not_found"})
     return chiama

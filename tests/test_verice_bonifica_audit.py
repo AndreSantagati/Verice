@@ -184,7 +184,7 @@ def test_bug2_id_globali_univoci_tra_sezioni_e_attribuzione_file_corretta():
     id_visti_per_sezione: list[list[str]] = []
 
     def chiama_rev(sistema, utente, schema=None):
-        if "esito" in schema["properties"]:
+        if "e_esito" in schema["properties"]:
             return {
                 "testo": json.dumps({
                     "motivazione": "Nessuna contraddizione aggiuntiva.",
@@ -264,10 +264,10 @@ def test_bug3_errore_seconda_coppia_conserva_primo_conflitto_e_stato_non_verific
     chiamate_confronto = {"n": 0}
 
     def chiama_parziale(sistema, utente, schema=None):
-        if "id_evidenza" in schema["properties"]:
+        if "b_id_evidenza" in schema["properties"]:
             chiamate_confronto["n"] += 1
             if chiamate_confronto["n"] == 1:
-                ev = next(x for x in schema["properties"]["id_evidenza"]["enum"] if isinstance(x, str))
+                ev = next(x for x in schema["properties"]["b_id_evidenza"]["enum"] if isinstance(x, str))
                 if "365 giorni" in utente and "90 giorni" in utente:
                     va, vb = "365 giorni", "90 giorni"
                 else:

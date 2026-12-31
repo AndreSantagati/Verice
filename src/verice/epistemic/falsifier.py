@@ -80,33 +80,22 @@ def _acts(text: str) -> set[str]:
 
 
 def make_prosecutor_schema(valid_evidence_ids: list[str]) -> dict:
-    enum_ids: list[str | None] = [*valid_evidence_ids, None]
-    return {
-        "type": "object",
-        "properties": {
-            "reasoning": {"type": "string"},
-            "evidence_id": {"type": ["string", "null"], "enum": enum_ids},
-            "source_value": {"type": "string"},
-            "claimed_value": {"type": "string"},
-            "verdict": {"type": "string", "enum": ["supported", "contradicted", "not_found"]},
-        },
-        "required": ["reasoning", "evidence_id", "source_value", "claimed_value", "verdict"],
-        "additionalProperties": False,
-    }
-
-
-DEFENDER_SCHEMA: dict = {
-    "type": "object",
-    "properties": {
+    return motori.modulo({
         "reasoning": {"type": "string"},
-        "ruling": {
-            "type": "string",
-            "enum": ["TRUE_CONTRADICTION", "COMPATIBLE_OR_OMISSION", "INSUFFICIENT_EVIDENCE"],
-        },
+        "evidence_id": {"type": ["string", "null"], "enum": [*valid_evidence_ids, None]},
+        "source_value": {"type": "string"},
+        "claimed_value": {"type": "string"},
+        "verdict": {"type": "string", "enum": ["supported", "contradicted", "not_found"]},
+    })
+
+
+DEFENDER_SCHEMA: dict = motori.modulo({
+    "reasoning": {"type": "string"},
+    "ruling": {
+        "type": "string",
+        "enum": ["TRUE_CONTRADICTION", "COMPATIBLE_OR_OMISSION", "SOURCE_IS_SILENT", "INSUFFICIENT_EVIDENCE"],
     },
-    "required": ["reasoning", "ruling"],
-    "additionalProperties": False,
-}
+})
 
 
 # ---------- Atomic Claim Decomposition ----------
@@ -324,10 +313,11 @@ def evaluate_deterministic_invariants(
             continue
 
         # A mismatch is meaningful only if the source is about what the claim says: either the claim names the
-        # column, or the source uses most of the claim's words.
+        # column, or the source uses all of the claim's words. «Logs are reviewed every 30 days» does not contradict
+        # «keys are rotated every 90 days», even under the same control: with a word left over, the model reads.
         compared = W.named_cell(claim_text, verbatim)
         if not compared:
-            if W.unread_share(claim_text, verbatim) >= 0.5:
+            if W.unread_share(claim_text, verbatim) > 0:
                 continue
             compared = verbatim
 
@@ -544,15 +534,21 @@ def _short_rows(text: str) -> str:
     return _RE_ROW_OF_SIGNS.sub(r"\1\1\1", text)
 
 
+class EngineStopped(RuntimeError):
+    """The engine does not answer any more: out of reach, out of memory, model gone."""
+
+
 def _answer(llm_call: Callable[[list[dict], dict], str], msgs: list[dict], schema: dict) -> str:
     """The reply of the model. One that the engine breaks off (a model repeating itself) is asked once more, and if it
-    happens again it is empty: that sentence is left to check, the others go on. Any other error of the engine is raised."""
+    happens again it is empty: that sentence is left to check, the others go on. Any other error is an `EngineStopped`."""
     msgs = [{**m, "content": _short_rows(m["content"])} for m in msgs]
     for _ in range(2):
         try:
             return llm_call(msgs, schema)
         except motori.RispostaInterrotta as e:
             _log.warning("answer broken off by the engine: %s", e)
+        except Exception as e:
+            raise EngineStopped(str(e) or type(e).__name__) from e
     return ""
 
 
@@ -657,7 +653,7 @@ def _verify_on_evidence(
         },
     ]
     pros_raw = _answer(llm_call, pros_msgs, pros_schema)
-    pros = motori.estrai_json(pros_raw, "verdict")
+    pros = motori.leggi_modulo(pros_raw, "verdict")
     if pros is None:
         return {
             "claim": claim_text,
@@ -730,6 +726,10 @@ def _verify_on_evidence(
     )
     if near:
         def_user += "\nTEXT JUST BEFORE AND AFTER IT:\n" + "\n[…]\n".join(near) + "\n"
+    elif len(ev_catalog) > 1 and not documents:
+        # The rule may be in one passage and the article that allows it in another
+        def_user += "\nTHE OTHER PASSAGES THE FIRST REVIEWER READ:\n" + "\n\n".join(
+            f"({sp['filename']} · {sp['section_path']}) {sp['verbatim_masked']}" for sp in ev_catalog.values() if sp is not chosen_sp) + "\n"
     if waiver_context:
         def_user += f"\nJOINED WAIVERS / EXCEPTIONS:\n{waiver_context}\n"
     if src_quote:
@@ -740,7 +740,7 @@ def _verify_on_evidence(
         {"role": "user", "content": def_user},
     ]
     def_raw = _answer(llm_call, def_msgs, DEFENDER_SCHEMA)
-    def_obj = motori.estrai_json(def_raw, "ruling") or {}
+    def_obj = motori.leggi_modulo(def_raw, "ruling") or {}
     # An answer cut halfway or unreadable confirms nothing
     ruling = str(def_obj.get("ruling") or "INSUFFICIENT_EVIDENCE")
     def_reason = str(def_obj.get("reasoning") or pros.get("reasoning") or "")
@@ -762,7 +762,7 @@ def _verify_on_evidence(
             "reasoning": f"{i18n.prompt('other_value_doubt' if other_value else 'defender_doubt', locale)} {def_reason}".strip(),
         }
 
-    if ruling == "INSUFFICIENT_EVIDENCE":
+    if ruling in ("SOURCE_IS_SILENT", "INSUFFICIENT_EVIDENCE"):
         cov = OP.verify_absence_against_coverage(store, claim_text)
         return {
             "claim": claim_text,
@@ -803,12 +803,13 @@ def audit_draft_stream(
     """Stream claim-by-claim falsification verdicts + final aggregated audit summary.
 
     With a model every statement of the draft is checked; `documents` are the whole documents it reads.
-    The summary always says how many claims of the draft were not checked (limit reached or audit stopped).
+    The summary always says how many claims of the draft were not checked (limit reached, audit or engine stopped).
     With a model several claims are checked together; the verdicts still come out in the order of the draft."""
     found, left_out = scan_draft(draft_text, every_statement=llm_call is not None)
     atomic = found[:max_claims]
     total = len(atomic)
     results: list[dict] = []
+    engine_error: str | None = None
 
     def check(item: dict) -> dict | None:
         if should_stop is not None and should_stop():
@@ -828,7 +829,13 @@ def audit_draft_stream(
                 "claims_found": len(found),
                 "claim": item["text"],
             }
-            verdict_obj = result()
+            try:
+                verdict_obj = result()
+            except EngineStopped as e:          # what was checked so far stays, the rest is counted as not checked
+                if should_stop is None or not should_stop():
+                    engine_error = store.masker(str(e))[:300]
+                    _log.warning("audit ended by the engine at claim %d of %d: %s", idx, total, engine_error)
+                break
             if verdict_obj is None:
                 break
             verdict_obj["claim_index"] = item["claim_index"]
@@ -852,6 +859,7 @@ def audit_draft_stream(
             "claims_found": len(found),
             "claims_unchecked": len(found) - len(results),
             "sentences_not_checkable": left_out,
+            "engine_error": engine_error,
             "confirmed_conflicts": len(conflicts),
             "coverage_unknowns": len(unknowns),
             "verified_claims": len(verified),

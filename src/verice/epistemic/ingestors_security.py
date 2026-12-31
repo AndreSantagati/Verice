@@ -9,6 +9,7 @@ Pure Python 3.11+ stdlib + `verice.utilita_verifica` (zero imports from `verice.
 from __future__ import annotations
 
 import json
+import os
 import re
 import xml.etree.ElementTree as ET
 
@@ -468,6 +469,9 @@ def _ingest_http_headers(store: EpistemicStore, doc_id: str, filename: str, text
     return {"findings": len(rows)}
 
 
+_SETTINGS_EXT = frozenset({".yaml", ".yml", ".json", ".toml", ".ini", ".cfg", ".conf", ".env", ".properties", ".tf", ".xml"})
+
+
 def scan_code_or_config_rules(
     store: EpistemicStore,
     *,
@@ -477,23 +481,22 @@ def scan_code_or_config_rules(
     libreria: UV.Libreria | None = None,
 ) -> int:
     """Apply Verice's built-in core `regole_sicurezza.json` patterns to code/config files on import."""
-    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    if ext not in {".py", ".js", ".ts", ".yaml", ".yml", ".json", ".toml", ".ini", ".cfg", ".conf", ".sh", ".env"}:
-        return 0
+    name = re.split(r"[\\/]", filename)[-1]
     lib = libreria or store.masker.libreria
+    # Code and settings only: in a policy or a report the same words are text, not a setting.
+    if os.path.splitext(name)[1].lower() not in UV.ESTENSIONI_CODICE | _SETTINGS_EXT and not any(
+        "*" not in r["estensioni"] and UV.applicabile(r, name) for r in lib.regole
+    ):
+        return 0
     lines = (text or "").splitlines()
     findings = 0
     for rule in lib.regole:
-        if ext not in rule.get("estensioni", ()):
+        pat, skip = lib._re.get(rule["id"]), lib._escludi.get(rule["id"])
+        if pat is None or not UV.applicabile(rule, name):
             continue
-        pat = rule.get("_re")
-        if pat is None:
-            raw_pat = rule.get("pattern")
-            if not raw_pat:
-                continue
-            pat = re.compile(raw_pat)
         for line_no, line in enumerate(lines, 1):
-            if pat.search(line):
+            if any(not (skip and skip.search(m.group("segreto") if "segreto" in pat.groupindex and m.group("segreto") else m.group(0)))
+                   for m in pat.finditer(line)):
                 sev = _norm_sev(rule.get("severita"))
                 cwe = str(rule.get("cwe") or "")
                 rid = str(rule.get("id") or "rule")

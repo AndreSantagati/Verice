@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from verice import epistemic as EP
-from verice import motori
+from verice import i18n, motori
 from verice.epistemic import falsifier as F
 
 
@@ -64,7 +64,7 @@ def test_adversarial_defender_kills_sycophantic_omission_false_alarms_and_keeps_
         calls.append(schema)
         user_msg = messages[-1]["content"]
         # Prosecutor call (has 'verdict' in schema)
-        if "verdict" in schema.get("properties", {}):
+        if "e_verdict" in schema.get("properties", {}):
             # Simulates v0.2's 42% false-positive problem: Prosecutor nitpicks a valid summary for omitting vault details!
             return json.dumps({
                 "reasoning": "Draft omits that evidence packages must be signed in the vault.",
@@ -140,7 +140,7 @@ def test_a_different_limit_is_never_approved_because_the_source_satisfies_it_too
 
         def llm(messages, schema):
             calls.append(messages)
-            if "verdict" in schema["properties"]:
+            if "e_verdict" in schema["properties"]:
                 return json.dumps({"reasoning": "14 satisfies it", "evidence_id": "E1", "source_value": "at least 14 characters",
                                    "claimed_value": "x", "verdict": "supported"})
             return json.dumps({"reasoning": "ok", "ruling": ruling})
@@ -211,7 +211,7 @@ def test_an_act_cited_with_another_number_or_year_is_not_approved():
     source = b"The safety papers required by legislative decree no. 81/2008 are kept on the building site."
 
     def model(msgs, schema):
-        if "ruling" in schema["properties"]:
+        if "b_ruling" in schema["properties"]:
             return json.dumps({"reasoning": "another year", "ruling": "TRUE_CONTRADICTION"})
         return json.dumps({"reasoning": "ok", "evidence_id": "E1", "source_value": "", "claimed_value": "", "verdict": "supported"})
 
@@ -264,9 +264,9 @@ def test_an_act_absent_from_everything_the_model_read_is_not_approved():
               b"The safety coordination papers are those of legislative decree no. 81/2008 on every building site.")
 
     def model(msgs, schema):
-        if "ruling" in schema["properties"]:
+        if "b_ruling" in schema["properties"]:
             return json.dumps({"reasoning": "same papers", "ruling": "COMPATIBLE_OR_OMISSION"})
-        quoted = next(e for e in schema["properties"]["evidence_id"]["enum"]
+        quoted = next(e for e in schema["properties"]["b_evidence_id"]["enum"]
                       if e and "for every inspection" in msgs[1]["content"].split(f"[{e}]", 1)[1].split("\n[E", 1)[0])
         return json.dumps({"reasoning": "ok", "evidence_id": quoted, "source_value": "", "claimed_value": "", "verdict": "supported"})
 
@@ -309,7 +309,7 @@ def test_an_answer_the_engine_breaks_off_leaves_only_its_own_sentence_to_check(k
     stuck = _server(kind, STUCK[kind])
 
     def model(msgs, schema):
-        second, keys = "ruling" in schema["properties"], "night guard" in msgs[-1]["content"]
+        second, keys = "b_ruling" in schema["properties"], "night guard" in msgs[-1]["content"]
         if keys and second == (step == "second reading"):
             return stuck(msgs, schema)
         return json.dumps({"reasoning": "ok", "evidence_id": "E1", "source_value": "local keeper" if keys else "",
@@ -381,3 +381,47 @@ def test_an_answer_broken_off_is_asked_once_more():
             raise motori.RispostaInterrotta("again")
         v = EP.verify_claim(s, "Of all the returns filed, 28 percent are business returns.", llm_call=always)
         assert v["stage"] == "prosecutor_unreadable" and len(calls) == 2
+
+
+def test_an_engine_that_goes_away_leaves_what_was_checked_so_far():
+    draft = "\n".join(f"Of all the returns filed, {n} percent are business returns." for n in (28, 29, 30, 31, 32, 33, 34, 35))
+    seen = []
+
+    def model(msgs, schema):
+        seen.append(1)
+        if len(seen) > 3:
+            raise ConnectionError("connection refused by http://anna:finta-lunga-9@localhost:11434")
+        return SUPPORTED
+
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="a.txt", data=LEADERS)
+        events = list(EP.audit_draft_stream(s, draft, llm_call=model))
+        end = events[-1]
+        assert end["type"] == "complete" and "connection refused" in end["summary"]["engine_error"]
+        assert "finta-lunga-9" not in end["summary"]["engine_error"]
+        done = [e for e in events if e["type"] == "claim_verdict"]
+        assert end["summary"]["total_claims"] == len(done) < 8 and end["summary"]["claims_unchecked"] == 8 - len(done)
+        events = list(EP.audit_draft_stream(s, draft, llm_call=lambda m, sc: SUPPORTED))
+        assert events[-1]["summary"]["engine_error"] is None and events[-1]["summary"]["claims_unchecked"] == 0
+
+
+def test_the_form_asks_for_the_evidence_before_the_verdict_even_in_alphabetical_order():
+    # Some engines sort the names: a model that writes the verdict first then finds reasons for it
+    for form, last in ((F.make_prosecutor_schema(["E1"]), "verdict"), (F.DEFENDER_SCHEMA, "ruling")):
+        assert list(form["properties"]) == sorted(form["properties"]) == form["required"]
+        assert form["required"][0].endswith("reasoning") and form["required"][-1].endswith(last)
+    for locale in ("en", "it"):
+        assert all(name in i18n.prompt("prosecutor_system", locale) for name in F.make_prosecutor_schema([])["required"])
+        assert all(r in i18n.prompt("defender_system", locale) for r in F.DEFENDER_SCHEMA["properties"]["b_ruling"]["enum"])
+
+
+def test_what_the_source_does_not_say_is_not_a_contradiction():
+    def model(msgs, schema):
+        if "b_ruling" in schema["properties"]:
+            return json.dumps({"a_reasoning": "No deadline there.", "b_ruling": "SOURCE_IS_SILENT"})
+        return json.dumps({"a_reasoning": "x", "b_evidence_id": "E1", "c_source_value": "in writing",
+                           "d_claimed_value": "within 30 days", "e_verdict": "contradicted"})
+    with EP.EpistemicStore(":memory:") as s:
+        EP.compile_tier0(s, filename="rules.md", data=b"# Complaints\nThe office must answer every complaint in writing.\n")
+        v = EP.verify_claim(s, "The office must answer every complaint within 30 days.", llm_call=model)
+    assert (v["verdict"], v["reasoning"]) == ("COVERAGE_UNKNOWN", "No deadline there.")

@@ -44,6 +44,9 @@ _FORBIDDEN_SQL_FUNCTIONS = frozenset({
 _RE_TOKEN_WORDS = re.compile(r"[A-Za-z0-9À-ÖØ-öø-ÿ]{2,}(?:[-_.][A-Za-z0-9À-ÖØ-öø-ÿ]+)*")
 MAX_SEARCH_WORDS = 40          # a long sentence often has its number or its condition at the end
 EVIDENCE_LABEL_CHARS = 12      # «[E123]» and the line breaks around each span in a prompt
+RAREST_WORDS = 4               # of a sentence, for the search by its rarest words alone
+MERGE_RANK = 10                # merging the searches: how much a first place counts more than a tenth
+_RE_WHOLE_NUMBER = re.compile(r"\d+(?:[.,]\d+)+")
 _RE_CODE_TOKEN = re.compile(r"\b([A-Z]{2,8}[-_]\d{1,5}(?:[-_.][A-Za-z0-9]+)*)\b")
 _STOPWORDS = frozenset({
     "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "what", "which",
@@ -51,6 +54,11 @@ _STOPWORDS = frozenset({
     "che", "con", "per", "una", "uno", "del", "della", "dei", "delle", "nel", "nella", "sono",
     "come", "quale", "quali", "dove", "quando", "questo", "questa", "tutti", "tutte", "deve",
 })
+_SMALL_WORDS = _STOPWORDS | frozenset(
+    "a an of in on to at by or as is be it its if no not but than then there their they he she can may has have had been "
+    "being who whom whose while whenever according also only such these those "
+    "il lo la le li gli un di da su al allo alla ai agli alle dal dallo dalla dai dagli dalle nello nei negli nelle sul "
+    "sullo sulla sui sugli sulle ed od se si ne non ma chi cui più tra fra essere ha hanno questi queste".split())
 
 
 class EpistemicSQLError(ValueError):
@@ -197,6 +205,23 @@ def _fts_match_expression(query: str) -> str:
             if safe:
                 tokens.append(f'"{safe}"')
     return " OR ".join(list(dict.fromkeys(tokens))[:MAX_SEARCH_WORDS])
+
+
+def _search_terms(query: str) -> list[str]:
+    """The words of `query` for a second search: a number whole («16,400», not «16» or «400»), no small words, and
+    the beginning of each long word, so that another form of it matches too («reintegrare», «reintegrazione»)."""
+    terms = [f'"{re.sub(r"[.,]", " ", m.group(0))}"' for m in _RE_WHOLE_NUMBER.finditer(query or "")]
+    for m in _RE_TOKEN_WORDS.finditer(_RE_WHOLE_NUMBER.sub(" ", query or "")):
+        word = m.group(0)
+        if len(word) >= 2 and S.ascii_fold(word).lower() not in _SMALL_WORDS:
+            terms.append(f'"{word[:max(5, len(word) - 2)]}"*' if word.isalpha() and len(word) >= 6 else f'"{word}"')
+    return list(dict.fromkeys(terms))[:MAX_SEARCH_WORDS]
+
+
+def _rarest(store: EpistemicStore, terms: list[str]) -> list[str]:
+    """The few `terms` that the fewest passages contain: a title repeated in every sentence no longer hides them."""
+    seen = {t: store.db.execute("SELECT count(*) FROM spans_fts WHERE spans_fts MATCH ?", (t,)).fetchone()[0] for t in terms}
+    return sorted((t for t in terms if seen[t]), key=seen.__getitem__)[:RAREST_WORDS]
 
 
 def follow_waivers_and_xrefs(
@@ -374,33 +399,36 @@ def lookup_entity(
                 score = 4.0 if sr["is_superseded"] else 20.0
                 span_scores[sr["span_id"]] = max(span_scores.get(sr["span_id"], 0.0), score)
 
-        # 3. FTS5 BM25 lexical retrieval across all spans
-        fts_expr = _fts_match_expression(q)
-        superseded_hits = 0
-        if fts_expr:
-            try:
-                fts_rows = store.db.execute(
-                    """
-                    SELECT f.span_id, bm25(spans_fts) AS rank, d.is_superseded
-                    FROM spans_fts f
-                    JOIN documents d ON d.doc_id = f.doc_id
-                    WHERE spans_fts MATCH ?
-                    ORDER BY rank
-                    LIMIT ?
-                    """,
-                    (fts_expr, top_k * 3),
-                ).fetchall()
-            except sqlite3.OperationalError:
-                fts_rows = []
+        # 3. FTS5 BM25 lexical retrieval across all spans, by three sets of words of the same query
+        terms = _search_terms(q)
+        searches = dict.fromkeys(filter(None, [_fts_match_expression(q), " OR ".join(terms), " OR ".join(_rarest(store, terms))]))
+        superseded: set[str] = set()
+        merged: dict[str, float] = {}
+        for expression in searches or [""]:
+            scores = dict(span_scores)
+            fts_rows = store.db.execute(
+                """
+                SELECT f.span_id, bm25(spans_fts) AS rank, d.is_superseded
+                FROM spans_fts f
+                JOIN documents d ON d.doc_id = f.doc_id
+                WHERE spans_fts MATCH ?
+                ORDER BY rank
+                LIMIT ?
+                """,
+                (expression, max(top_k, 30) * 3),
+            ).fetchall() if expression else []
             for idx, fr in enumerate(fts_rows):
                 if fr["is_superseded"]:
-                    superseded_hits += 1
+                    superseded.add(fr["span_id"])
                     if not include_superseded:
                         continue
                 fts_score = max(1.0, 12.0 - idx * 0.4) * (0.35 if fr["is_superseded"] else 1.0)
-                span_scores[fr["span_id"]] = span_scores.get(fr["span_id"], 0.0) + fts_score
+                scores[fr["span_id"]] = scores.get(fr["span_id"], 0.0) + fts_score
+            for place, sid in enumerate(sorted(scores, key=lambda x: -scores[x])[:max(top_k, 30)], 1):
+                merged[sid] = merged.get(sid, 0.0) + 1.0 / (MERGE_RANK + place)
+        superseded_hits = len(superseded)
 
-        ranked_ids = [sid for sid, _ in sorted(span_scores.items(), key=lambda kv: -kv[1])[:top_k]]
+        ranked_ids = sorted(merged, key=lambda x: -merged[x])[:top_k]
         spans_out: list[dict] = []
         if ranked_ids:
             ph_s = ",".join("?" for _ in ranked_ids)
@@ -420,7 +448,7 @@ def lookup_entity(
                 if sid in raw_spans:
                     item = raw_spans[sid]
                     item["bbox"] = json.loads(item["bbox_json"]) if item.get("bbox_json") else None
-                    item["score"] = round(span_scores[sid], 3)
+                    item["score"] = round(merged[sid], 3)
                     spans_out.append(item)
 
     xrefs_out: list[dict] = []

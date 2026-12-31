@@ -27,6 +27,18 @@
 - Unreadable files, unavailable or partly read folders and claims left unchecked are reported in the interface, over MCP and in the exported workpaper.
 - Revisions are ordered by version, then by full date; drafts and files marked as obsolete never replace the one in force. Existing projects are compiled again once, keeping the analyst's judgments.
 - A workpaper exported without an audit says so and no longer marks its rows as `VERIFIED`.
+- A short numbered paragraph («2. The clerk shall keep the log for 30 days.») is no longer taken for a heading: it keeps the article it belongs to.
+- In Chat, and in the GRC tools that read a Project, the credentials found in its files are hidden from the model, as the draft audit already did. «Password: minimum 12 characters» is a rule, not a password, and stays readable; «db_password: …» is now hidden.
+- Without asking a model, the draft audit no longer takes «Annex A» for «Annex E» nor «point 2 a)» for «2 e)», and no longer sees a conflict between two different duties of the same control.
+- «50 m» is a length, no longer 50 minutes; metres, centimetres and square metres are compared with each other.
+- A Markdown or text document that quotes an HTTP response or an Nmap scan keeps its own text: before, only the findings were read.
+- Files added to a Project are checked with all the security rules written for them, Dockerfile and requirements included; the rules valid for every kind of file were skipped.
+- If the engine stops in the middle of an audit, what was checked stays and the rest is counted as not checked.
+- Tables in PDFs keep all the names of their columns: headings on several rows, merged cells and captions are joined, so a
+  figure reaches the model with what it refers to. Before, only the first row was kept. Existing Projects need their files read again.
+- The search inside a Project finds more of the right passages: a number is searched whole («16,400», no longer «16» or «400»), another form of a word matches too, and a title repeated in every sentence no longer hides the words that matter.
+- The draft audit and the risk report ask every model for its reasons before its verdict. Some models filled the form in alphabetical order and gave the verdict first.
+- In the draft audit, what the source does not mention is no longer called a contradiction, and the second reading sees all the passages of the first.
 - With Ollama, the Chat of a Project reads the most relevant documents whole when they fit and the computer is fast enough, instead of only some passages.
 - With a local model, the draft audit checks every statement, not only the ones with a number or an obligation, and reads the documents the draft is about whole when they fit.
 - In the draft audit, a sentence on which the model's two readings disagree (the first finds a conflict, the second withdraws it) is now left to check instead of being marked as verified. On older test data most of these approvals were wrong; a [blind test](docs/misure/prova_cieca_v03.md) on 240 sentences was inconclusive (4 of 9 wrong approvals stopped, 3 of 82 true ones).
